@@ -146,8 +146,12 @@ dist
 
 # Test files
 TEST-OUTPUT.md
+TEST-DOCUMENT.md
 CLAUDE-test.md
 CLAUDE-reordered.md
 
 # IDE workspace files
 *.code-workspace
+
+# ESLint cache
+.eslintcache

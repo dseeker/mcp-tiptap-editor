@@ -158,7 +158,7 @@ class TipTapClient {
    */
   positionToLineColumn(documentId: string, pos: number): Position {
     const editor = this.getEditor(documentId);
-    const text = editor.getText();
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
     const lines = text.split('\n');
 
     let currentPos = 0;
@@ -185,7 +185,7 @@ class TipTapClient {
    */
   lineColumnToPosition(documentId: string, position: Position): number {
     const editor = this.getEditor(documentId);
-    const text = editor.getText();
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
     const lines = text.split('\n');
 
     if (position.line < 1 || position.line > lines.length) {
@@ -306,7 +306,7 @@ class TipTapClient {
   deleteRange(documentId: string, range: Range): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to);
+    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
 
     editor.commands.deleteRange({ from, to });
     log.info(`Deleted range in document ${documentId}`);
@@ -318,7 +318,7 @@ class TipTapClient {
   getTextInRange(documentId: string, range: Range): string {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to);
+    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
 
     return editor.state.doc.textBetween(from, to);
   }
@@ -329,7 +329,7 @@ class TipTapClient {
   replaceRange(documentId: string, range: Range, text: string): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to);
+    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
 
     editor.chain()
       .deleteRange({ from, to })
@@ -394,7 +394,7 @@ class TipTapClient {
    */
   findText(documentId: string, searchText: string, caseSensitive: boolean = false): Position[] {
     const editor = this.getEditor(documentId);
-    const text = editor.getText();
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
     const positions: Position[] = [];
 
     const searchPattern = caseSensitive
@@ -418,7 +418,8 @@ class TipTapClient {
    */
   replaceAll(documentId: string, searchText: string, replaceText: string, caseSensitive: boolean = false): number {
     const editor = this.getEditor(documentId);
-    const text = editor.getText();
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
+    const lines = text.split('\n');
 
     // Find all occurrences
     const positions = this.findText(documentId, searchText, caseSensitive);
@@ -431,14 +432,19 @@ class TipTapClient {
     const sortedPositions = [...positions].reverse();
 
     for (const pos of sortedPositions) {
-      const range: Range = {
-        from: pos,
-        to: {
-          line: pos.line,
-          column: pos.column + searchText.length,
-        },
-      };
-      this.replaceRange(documentId, range, replaceText);
+      try {
+        const from = this.lineColumnToPosition(documentId, pos);
+        const to = from + searchText.length;
+
+        // Direct replacement without using replaceRange (which adds +1)
+        editor.chain()
+          .deleteRange({ from, to })
+          .insertContentAt(from, replaceText)
+          .run();
+      } catch (error) {
+        // Skip invalid positions (e.g., trailing empty lines)
+        continue;
+      }
     }
 
     return positions.length;
