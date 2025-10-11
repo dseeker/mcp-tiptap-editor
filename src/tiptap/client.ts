@@ -189,7 +189,10 @@ class TipTapClient {
    */
   lineColumnToPosition(documentId: string, position: Position): number {
     const editor = this.getEditor(documentId);
-    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
+    const doc = editor.state.doc;
+
+    // Get text content to count lines
+    const text = this.getContent(documentId, 'text') as string;
     const lines = text.split('\n');
 
     if (position.line < 1 || position.line > lines.length) {
@@ -205,13 +208,41 @@ class TipTapClient {
       );
     }
 
-    let pos = 0;
-    for (let i = 0; i < lineIndex; i++) {
-      pos += lines[i].length + 1; // +1 for newline
-    }
-    pos += position.column - 1;
+    // Walk through document nodes to find the actual position
+    let proseMirrorPos = 1; // Start inside doc node
+    let currentLine = 0;
 
-    return pos;
+    doc.descendants((node, pos) => {
+      if (currentLine >= lineIndex) {
+        return false; // Stop traversal
+      }
+
+      if (node.type.name === 'paragraph' || node.type.name === 'heading') {
+        if (currentLine === lineIndex) {
+          // Found our line, add column offset
+          proseMirrorPos = pos + 1 + (position.column - 1);
+          return false;
+        }
+        currentLine++;
+      }
+      return true;
+    });
+
+    // Handle the target line
+    if (currentLine === lineIndex) {
+      doc.descendants((node, pos) => {
+        if (node.type.name === 'paragraph' || node.type.name === 'heading') {
+          if (currentLine === lineIndex) {
+            proseMirrorPos = pos + 1 + (position.column - 1);
+            return false;
+          }
+          currentLine++;
+        }
+        return true;
+      });
+    }
+
+    return proseMirrorPos;
   }
 
   /**
@@ -316,7 +347,8 @@ class TipTapClient {
   deleteRange(documentId: string, range: Range): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
+    // Range.to is inclusive, but ProseMirror deleteRange is exclusive, so add 1
+    const to = this.lineColumnToPosition(documentId, range.to) + 1;
 
     editor.commands.deleteRange({ from, to });
     log.info(`Deleted range in document ${documentId}`);
@@ -328,7 +360,8 @@ class TipTapClient {
   getTextInRange(documentId: string, range: Range): string {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
+    // Range.to is inclusive, but textBetween is exclusive, so add 1
+    const to = this.lineColumnToPosition(documentId, range.to) + 1;
 
     return editor.state.doc.textBetween(from, to);
   }
@@ -339,7 +372,8 @@ class TipTapClient {
   replaceRange(documentId: string, range: Range, text: string): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
+    // Range.to is inclusive, but deleteRange is exclusive, so add 1
+    const to = this.lineColumnToPosition(documentId, range.to) + 1;
 
     editor.chain().deleteRange({ from, to }).insertContentAt(from, text).run();
 

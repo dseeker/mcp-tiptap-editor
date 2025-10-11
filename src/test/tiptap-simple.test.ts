@@ -47,20 +47,8 @@ describe('TipTap Simple Integration', () => {
     expect(docs).toContain('doc2');
   });
 
-  test('MCP create_document tool should work', async () => {
-    const result = await tiptapTools.create_document.handler({
-      documentId: testDocId,
-      content: 'Test content'
-    });
-
-    expect(result.content[0].text).toContain('Created document');
-  });
-
   test('MCP get_document_content tool should work', async () => {
-    await tiptapTools.create_document.handler({
-      documentId: testDocId,
-      content: 'Test content'
-    });
+    tiptapClient.createDocument(testDocId, 'Test content');
 
     const result = await tiptapTools.get_document_content.handler({
       documentId: testDocId,

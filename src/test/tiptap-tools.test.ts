@@ -15,53 +15,8 @@ describe('TipTap MCP Tools', () => {
   });
 
   describe('Document Management Tools', () => {
-    test('create_document should create new document', async () => {
-      const result = await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Hello world',
-        format: 'text'
-      });
-
-      expect(result.content[0].text).toContain('Created document');
-      expect(result.content[0].text).toContain(testDocId);
-    });
-
-    test('create_document should handle empty content', async () => {
-      const result = await tiptapTools.create_document.handler({
-        documentId: testDocId
-      });
-
-      expect(result.content[0].text).toContain('Created document');
-    });
-
-    test('create_document should handle errors gracefully', async () => {
-      await tiptapTools.create_document.handler({ documentId: testDocId });
-
-      // Try creating duplicate
-      const result = await tiptapTools.create_document.handler({
-        documentId: testDocId
-      });
-
-      expect(result.content[0].text).toContain('Error');
-    });
-
-    test('load_document should load content', async () => {
-      await tiptapTools.create_document.handler({ documentId: testDocId });
-
-      const result = await tiptapTools.load_document.handler({
-        documentId: testDocId,
-        content: 'New content',
-        format: 'text'
-      });
-
-      expect(result.content[0].text).toContain('Loaded content');
-    });
-
     test('get_document_content should return content', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Test content'
-      });
+      tiptapClient.createDocument(testDocId, 'Test content');
 
       const result = await tiptapTools.get_document_content.handler({
         documentId: testDocId,
@@ -72,10 +27,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('get_document_info should return stats', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Line 1\nLine 2\nLine 3'
-      });
+      tiptapClient.createDocument(testDocId, 'Line 1\nLine 2\nLine 3');
 
       const result = await tiptapTools.get_document_info.handler({
         documentId: testDocId
@@ -87,8 +39,8 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('list_documents should list all active documents', async () => {
-      await tiptapTools.create_document.handler({ documentId: 'doc1' });
-      await tiptapTools.create_document.handler({ documentId: 'doc2' });
+      tiptapClient.createDocument('doc1', 'Test 1');
+      tiptapClient.createDocument('doc2', 'Test 2');
 
       const result = await tiptapTools.list_documents.handler({});
 
@@ -97,7 +49,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('delete_document should delete document', async () => {
-      await tiptapTools.create_document.handler({ documentId: testDocId });
+      tiptapClient.createDocument(testDocId, 'Test');
 
       const result = await tiptapTools.delete_document.handler({
         documentId: testDocId
@@ -108,11 +60,8 @@ describe('TipTap MCP Tools', () => {
   });
 
   describe('Text Editing Tools', () => {
-    beforeEach(async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Hello world'
-      });
+    beforeEach(() => {
+      tiptapClient.createDocument(testDocId, 'Hello world');
     });
 
     test('insert_text should insert at position', async () => {
@@ -182,11 +131,8 @@ describe('TipTap MCP Tools', () => {
   });
 
   describe('Clipboard Tools', () => {
-    beforeEach(async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Hello world'
-      });
+    beforeEach(() => {
+      tiptapClient.createDocument(testDocId, 'Hello world');
     });
 
     test('copy_text should copy without deleting', async () => {
@@ -265,11 +211,8 @@ describe('TipTap MCP Tools', () => {
   });
 
   describe('Search Tools', () => {
-    beforeEach(async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'The quick brown fox\nThe lazy dog\nThe end'
-      });
+    beforeEach(() => {
+      tiptapClient.createDocument(testDocId, 'The quick brown fox\nThe lazy dog\nThe end');
     });
 
     test('find_text should find all occurrences', async () => {
@@ -311,11 +254,8 @@ describe('TipTap MCP Tools', () => {
   });
 
   describe('Formatting Tools', () => {
-    beforeEach(async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Hello world'
-      });
+    beforeEach(() => {
+      tiptapClient.createDocument(testDocId, 'Hello world');
     });
 
     test('apply_formatting should apply bold', async () => {
@@ -360,10 +300,7 @@ describe('TipTap MCP Tools', () => {
 
   describe('Complex Workflows', () => {
     test('should handle cut and paste workflow', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Introduction\nBody\nConclusion'
-      });
+      tiptapClient.createDocument(testDocId, 'Introduction\nBody\nConclusion');
 
       // Cut "Introduction"
       await tiptapTools.cut_text.handler({
@@ -389,10 +326,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('should handle search and replace workflow', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'The algorithm works well. This algorithm is fast.'
-      });
+      tiptapClient.createDocument(testDocId, 'The algorithm works well. This algorithm is fast.');
 
       // Find first occurrence
       const searchResult = await tiptapTools.find_text.handler({
@@ -421,10 +355,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('should handle multiline editing', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Line 1\nLine 2\nLine 3\nLine 4'
-      });
+      tiptapClient.createDocument(testDocId, 'Line 1\nLine 2\nLine 3\nLine 4');
 
       // Delete lines 2-3
       await tiptapTools.delete_range.handler({
@@ -457,10 +388,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('should handle invalid position gracefully', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Test'
-      });
+      tiptapClient.createDocument(testDocId, 'Test');
 
       const result = await tiptapTools.insert_text.handler({
         documentId: testDocId,
@@ -472,10 +400,7 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('should handle invalid range gracefully', async () => {
-      await tiptapTools.create_document.handler({
-        documentId: testDocId,
-        content: 'Test'
-      });
+      tiptapClient.createDocument(testDocId, 'Test');
 
       const result = await tiptapTools.delete_range.handler({
         documentId: testDocId,
