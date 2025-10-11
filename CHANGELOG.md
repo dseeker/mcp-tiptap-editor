@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/dseeker/mcp-tiptap-editor/compare/v1.0.0...v1.0.1) (2025-10-11)
+
+
+### Bug Fixes
+
+* Add Bun setup and build step to release workflow ([d74b7e2](https://github.com/dseeker/mcp-tiptap-editor/commit/d74b7e244b5b51a349c6f4b37e6604ba259a1ad6))
+
 # 1.0.0 (2025-10-11)
 
 
