@@ -122,7 +122,7 @@ describe('TipTap MCP Tools', () => {
         documentId: testDocId,
         range: {
           from: { line: 1, column: 1 },
-          to: { line: 1, column: 6 }
+          to: { line: 1, column: 6 } // Range is [inclusive, exclusive)
         }
       });
 
@@ -561,12 +561,12 @@ describe('TipTap MCP Tools', () => {
 
     test('expand_selection expands to different levels', async () => {
       // Test that expand_selection returns a range
-      // Line 9 has "Here's a [link to Google]..."
+      // Line 8 has "Here's a line with a [link to Google]..."
       const result = await tiptapTools.expand_selection.handler({
         documentId: testDocId,
-        fromLine: 9,
+        fromLine: 8,
         fromColumn: 1,
-        toLine: 9,
+        toLine: 8,
         toColumn: 10,
         level: 'sentence'
       });
@@ -704,11 +704,11 @@ describe('TipTap MCP Tools', () => {
     });
 
     test('convert_list_type - successfully toggles list format', async () => {
-      // TEST-DOCUMENT.md has bullet list at lines 39-41
+      // TEST-DOCUMENT.md has bullet list at lines 22-24
       const result = await tiptapTools.convert_list_type.handler({
         documentId: testDocId,
-        startLine: 39,
-        endLine: 41
+        startLine: 22,
+        endLine: 24
       });
 
       expect(result.content[0].text).toContain('Converted list type for 3 line');

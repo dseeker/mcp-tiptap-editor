@@ -159,39 +159,41 @@ class TipTapClient {
 
   /**
    * Convert ProseMirror position to line:column
+   * Maps ProseMirror positions (with paragraph structure) to logical plain text line:column
    */
   positionToLineColumn(documentId: string, pos: number): Position {
-    const editor = this.getEditor(documentId);
-    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
+    const text = this.getContent(documentId, 'text') as string;
     const lines = text.split('\n');
 
-    let currentPos = 0;
-    for (let line = 0; line < lines.length; line++) {
-      const lineLength = lines[line].length + 1; // +1 for newline
-      if (currentPos + lineLength > pos) {
-        return {
-          line: line + 1, // 1-indexed
-          column: pos - currentPos + 1 // 1-indexed
-        };
-      }
-      currentPos += lineLength;
+    // Build a mapping of plain text offset to line:column
+    let plainTextOffset = 0;
+    let currentLine = 1;
+    let currentCol = 1;
+
+    // Convert ProseMirror position to plain text offset first
+    const editor = this.getEditor(documentId);
+    const doc = editor.state.doc;
+
+    if (pos < 0 || pos > doc.content.size) {
+      throw new PositionError(
+        `Position ${pos} is out of bounds for document size ${doc.content.size}`
+      );
     }
 
-    // Position is at end
-    return {
-      line: lines.length,
-      column: lines[lines.length - 1].length + 1
-    };
+    // Get text up to this ProseMirror position
+    const textBefore = doc.textBetween(0, pos, '\n');
+    const textBeforeLines = textBefore.split('\n');
+    const line = textBeforeLines.length;
+    const column = textBeforeLines[textBeforeLines.length - 1].length + 1;
+
+    return { line, column };
   }
 
   /**
    * Convert line:column to ProseMirror position
+   * Maps logical plain text line:column to ProseMirror positions (with paragraph structure)
    */
   lineColumnToPosition(documentId: string, position: Position): number {
-    const editor = this.getEditor(documentId);
-    const doc = editor.state.doc;
-
-    // Get text content to count lines
     const text = this.getContent(documentId, 'text') as string;
     const lines = text.split('\n');
 
@@ -208,41 +210,34 @@ class TipTapClient {
       );
     }
 
-    // Walk through document nodes to find the actual position
-    let proseMirrorPos = 1; // Start inside doc node
-    let currentLine = 0;
+    // Calculate the plain text offset (as if newlines were actual characters)
+    let plainTextOffset = 0;
+    for (let i = 0; i < lineIndex; i++) {
+      plainTextOffset += lines[i].length + 1; // +1 for newline
+    }
+    plainTextOffset += position.column - 1;
 
-    doc.descendants((node, pos) => {
-      if (currentLine >= lineIndex) {
-        return false; // Stop traversal
+    // Now convert plain text offset to ProseMirror position
+    // We need to scan through ProseMirror positions to find the matching plain text offset
+    const editor = this.getEditor(documentId);
+    const doc = editor.state.doc;
+
+    for (let pmPos = 0; pmPos <= doc.content.size; pmPos++) {
+      const textBefore = doc.textBetween(0, pmPos, '\n');
+      const currentPlainTextOffset = textBefore.length;
+
+      if (currentPlainTextOffset === plainTextOffset) {
+        return pmPos;
       }
 
-      if (node.type.name === 'paragraph' || node.type.name === 'heading') {
-        if (currentLine === lineIndex) {
-          // Found our line, add column offset
-          proseMirrorPos = pos + 1 + (position.column - 1);
-          return false;
-        }
-        currentLine++;
+      if (currentPlainTextOffset > plainTextOffset) {
+        // We've gone past - return the previous position
+        return pmPos - 1;
       }
-      return true;
-    });
-
-    // Handle the target line
-    if (currentLine === lineIndex) {
-      doc.descendants((node, pos) => {
-        if (node.type.name === 'paragraph' || node.type.name === 'heading') {
-          if (currentLine === lineIndex) {
-            proseMirrorPos = pos + 1 + (position.column - 1);
-            return false;
-          }
-          currentLine++;
-        }
-        return true;
-      });
     }
 
-    return proseMirrorPos;
+    // Return end of document if we didn't find it
+    return doc.content.size;
   }
 
   /**
@@ -343,12 +338,12 @@ class TipTapClient {
 
   /**
    * Delete range
+   * Range is [inclusive, exclusive) - includes 'from' position, excludes 'to' position
    */
   deleteRange(documentId: string, range: Range): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    // Range.to is inclusive, but ProseMirror deleteRange is exclusive, so add 1
-    const to = this.lineColumnToPosition(documentId, range.to) + 1;
+    const to = this.lineColumnToPosition(documentId, range.to);
 
     editor.commands.deleteRange({ from, to });
     log.info(`Deleted range in document ${documentId}`);
@@ -356,12 +351,12 @@ class TipTapClient {
 
   /**
    * Get text in range
+   * Range is [inclusive, exclusive) - includes 'from' position, excludes 'to' position
    */
   getTextInRange(documentId: string, range: Range): string {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    // Range.to is inclusive, but textBetween is exclusive, so add 1
-    const to = this.lineColumnToPosition(documentId, range.to) + 1;
+    const to = this.lineColumnToPosition(documentId, range.to);
 
     return editor.state.doc.textBetween(from, to);
   }
@@ -372,8 +367,7 @@ class TipTapClient {
   replaceRange(documentId: string, range: Range, text: string): void {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
-    // Range.to is inclusive, but deleteRange is exclusive, so add 1
-    const to = this.lineColumnToPosition(documentId, range.to) + 1;
+    const to = this.lineColumnToPosition(documentId, range.to);
 
     editor.chain().deleteRange({ from, to }).insertContentAt(from, text).run();
 
@@ -434,17 +428,24 @@ class TipTapClient {
    * Find text and return all positions
    */
   findText(documentId: string, searchText: string, caseSensitive: boolean = false): Position[] {
-    const editor = this.getEditor(documentId);
-    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
+    // Get plain text representation (what users see)
+    const text = this.getContent(documentId, 'text') as string;
     const positions: Position[] = [];
 
     const searchPattern = caseSensitive ? searchText : searchText.toLowerCase();
     const documentText = caseSensitive ? text : text.toLowerCase();
 
-    let index = 0;
-    while ((index = documentText.indexOf(searchPattern, index)) !== -1) {
-      positions.push(this.positionToLineColumn(documentId, index));
-      index += searchText.length;
+    // Find all occurrences in plain text
+    let plainTextIndex = 0;
+    while ((plainTextIndex = documentText.indexOf(searchPattern, plainTextIndex)) !== -1) {
+      // Convert plain text index to line:column
+      const textBeforeMatch = text.substring(0, plainTextIndex);
+      const lines = textBeforeMatch.split('\n');
+      const line = lines.length;
+      const column = lines[lines.length - 1].length + 1;
+
+      positions.push({ line, column });
+      plainTextIndex += searchText.length;
     }
 
     return positions;
@@ -531,7 +532,7 @@ class TipTapClient {
     let end = offset;
 
     // Word characters: letters, numbers, underscore, hyphen
-    const isWordChar = (char: string) => /[\w-]/.test(char);
+    const isWordChar = (char: string) => /["\w-"]/.test(char);
 
     // If we're on a non-word character, find the next word character first
     if (offset < text.length && !isWordChar(text[offset])) {
@@ -1491,10 +1492,10 @@ class TipTapClient {
       [];
 
     // Regex for inline links: [text](url)
-    const inlineLinkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
+    const inlineLinkRegex = /'\[([^\]]+)\]\(([^)]+)\)'/g;
     // Regex for reference links: [text][ref] and [ref]: url
-    const refLinkRegex = /\[([^\]]+)\]\[([^\]]+)\]/g;
-    const refDefRegex = /^\[([^\]]+)\]:\s*(.+)$/;
+    const refLinkRegex = /'\[([^\]]+)\]\[([^\]]+)\]'/g;
+    const refDefRegex = /^'\[([^\]]+)\]:\s*(.+)$'/;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -1534,7 +1535,7 @@ class TipTapClient {
     const images: Array<{ line: number; alt: string; url: string }> = [];
 
     // Regex for images: ![alt](url)
-    const imageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+    const imageRegex = /!\'\[([^\]]*)\]\(([^)]+)\)'/g;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -1586,7 +1587,7 @@ class TipTapClient {
       const indent = '  '.repeat(heading.level - 1);
       const link = heading.text
         .toLowerCase()
-        .replace(/[^\w\s-]/g, '')
+        .replace(/[^".\w\s-"]+/g, '')
         .replace(/\s+/g, '-');
       tocLines.push(`${indent}- [${heading.text}](#${link})`);
     }
@@ -1628,7 +1629,7 @@ class TipTapClient {
     // Count list items
     let listItemCount = 0;
     for (const line of lines) {
-      if (/^[\s]*[-*+]\s/.test(line) || /^[\s]*\d+\.\s/.test(line)) {
+      if (/^["\s"]*[-*+]\s/.test(line) || /^["\s"]*\d+\.\s/.test(line)) {
         listItemCount++;
       }
     }
@@ -1702,7 +1703,7 @@ class TipTapClient {
       }
 
       // Check for malformed links [text](url)
-      if (/\[[^\]]+\]\([^)]*$/.test(line) || /\[[^\]]+$\([^)]+\)/.test(line)) {
+      if (/'\[[^\]]+\]\([^)]*$/.test(line) || /'\[[^\]]+\$\([^)]+\)\'/.test(line)) {
         errors.push({
           line: i + 1,
           message: 'Malformed link syntax'

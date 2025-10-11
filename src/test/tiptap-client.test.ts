@@ -92,12 +92,12 @@ describe('TipTap Client', () => {
       const pos1 = tiptapClient.positionToLineColumn(testDocId, 0);
       expect(pos1).toEqual({ line: 1, column: 1 });
 
-      // Position 7 = start of "Line 2" (after newline)
-      const pos2 = tiptapClient.positionToLineColumn(testDocId, 7);
+      // Position 9 = start of "Line 2" (after paragraph boundary)
+      const pos2 = tiptapClient.positionToLineColumn(testDocId, 9);
       expect(pos2).toEqual({ line: 2, column: 1 });
 
-      // Position 14 = start of "Line 3"
-      const pos3 = tiptapClient.positionToLineColumn(testDocId, 14);
+      // Position 17 = start of "Line 3"
+      const pos3 = tiptapClient.positionToLineColumn(testDocId, 17);
       expect(pos3).toEqual({ line: 3, column: 1 });
     });
 
@@ -106,13 +106,13 @@ describe('TipTap Client', () => {
       const pos1 = tiptapClient.lineColumnToPosition(testDocId, { line: 1, column: 1 });
       expect(pos1).toBe(0);
 
-      // Start of line 2
+      // Start of line 2 (after paragraph boundary)
       const pos2 = tiptapClient.lineColumnToPosition(testDocId, { line: 2, column: 1 });
-      expect(pos2).toBe(7);
+      expect(pos2).toBe(9);
 
       // Start of line 3
       const pos3 = tiptapClient.lineColumnToPosition(testDocId, { line: 3, column: 1 });
-      expect(pos3).toBe(14);
+      expect(pos3).toBe(17);
     });
 
     test('should throw error for invalid line', () => {
@@ -167,7 +167,7 @@ describe('TipTap Client', () => {
     test('should get text in range', () => {
       const text = tiptapClient.getTextInRange(testDocId, {
         from: { line: 1, column: 1 },
-        to: { line: 1, column: 6 }
+        to: { line: 1, column: 6 } // Range is [inclusive, exclusive), so column 6 excludes the space
       });
       expect(text).toBe('Hello');
     });
