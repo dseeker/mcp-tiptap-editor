@@ -29,7 +29,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ddubovski/mcp-tiptap-editor.git"
+    "url": "git+https://github.com/dseeker/mcp-tiptap-editor.git"
   },
   "license": "MIT",
   "keywords": [
@@ -44,9 +44,9 @@
     "wysiwyg"
   ],
   "bugs": {
-    "url": "https://github.com/ddubovski/mcp-tiptap-editor/issues"
+    "url": "https://github.com/dseeker/mcp-tiptap-editor/issues"
   },
-  "homepage": "https://github.com/ddubovski/mcp-tiptap-editor#readme",
+  "homepage": "https://github.com/dseeker/mcp-tiptap-editor#readme",
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
     "@eslint/js": "^9.37.0",
