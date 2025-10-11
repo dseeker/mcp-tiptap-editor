@@ -144,9 +144,8 @@ dist
 .wrangler/
 .claude/settings.local.json
 
-# Test files
+# Test output files (generated during tests)
 TEST-OUTPUT.md
-TEST-DOCUMENT.md
 CLAUDE-test.md
 CLAUDE-reordered.md
 

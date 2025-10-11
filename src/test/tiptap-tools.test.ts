@@ -3,8 +3,12 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { join } from 'path';
 import { tiptapTools } from '../tools/tiptap';
 import { tiptapClient } from '../tiptap/client';
+
+// Helper to get test document path
+const getTestDocPath = () => join(__dirname, 'TEST-DOCUMENT.md');
 
 describe('TipTap MCP Tools', () => {
   const testDocId = 'test-doc';
@@ -418,7 +422,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -449,7 +453,7 @@ describe('TipTap MCP Tools', () => {
     test('replace_all should be case-sensitive when specified', async () => {
       await tiptapTools.load_from_file.handler({
         documentId: 'case-test',
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
 
       // Add test content with different cases
@@ -535,7 +539,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -580,7 +584,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -653,7 +657,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -723,7 +727,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -770,7 +774,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
@@ -817,7 +821,7 @@ describe('TipTap MCP Tools', () => {
     beforeEach(async () => {
       await tiptapTools.load_from_file.handler({
         documentId: testDocId,
-        filePath: 'D:\\Dados\\Code\\mcp-tiptap-editor\\TEST-DOCUMENT.md'
+        filePath: getTestDocPath()
       });
     });
 
