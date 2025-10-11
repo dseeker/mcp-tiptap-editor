@@ -16,7 +16,7 @@ beforeAll(() => {
   (global as any).HTMLElement = dom.window.HTMLElement;
 
   // Mock requestAnimationFrame
-  (global as any).requestAnimationFrame = (callback: Function) => {
+  (global as any).requestAnimationFrame = (callback: (timestamp: number) => void) => {
     setTimeout(callback, 0);
     return 0;
   };

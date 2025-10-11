@@ -276,7 +276,6 @@ class TipTapClient {
    * Get document info/stats
    */
   getDocumentInfo(documentId: string): DocumentInfo {
-    const editor = this.getEditor(documentId);
     // Use our custom text extraction to get accurate line count
     const text = this.getContent(documentId, 'text') as string;
     const lines = text.split('\n');
@@ -418,8 +417,6 @@ class TipTapClient {
    */
   replaceAll(documentId: string, searchText: string, replaceText: string, caseSensitive: boolean = false): number {
     const editor = this.getEditor(documentId);
-    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
-    const lines = text.split('\n');
 
     // Find all occurrences
     const positions = this.findText(documentId, searchText, caseSensitive);
@@ -614,7 +611,6 @@ class TipTapClient {
    * Promote heading (decrease level: h3 → h2)
    */
   promoteHeading(documentId: string, line: number): void {
-    const editor = this.getEditor(documentId);
     const lines = this.getContent(documentId, 'text').split('\n');
     if (line < 1 || line > lines.length) {
       throw new PositionError(`Line ${line} out of bounds`);
@@ -640,7 +636,6 @@ class TipTapClient {
    * Demote heading (increase level: h2 → h3)
    */
   demoteHeading(documentId: string, line: number): void {
-    const editor = this.getEditor(documentId);
     const lines = this.getContent(documentId, 'text').split('\n');
     if (line < 1 || line > lines.length) {
       throw new PositionError(`Line ${line} out of bounds`);
@@ -666,7 +661,6 @@ class TipTapClient {
    * Convert lines to list (bullet or numbered)
    */
   convertToList(documentId: string, startLine: number, endLine: number, listType: 'bullet' | 'numbered'): void {
-    const editor = this.getEditor(documentId);
     const lines = this.getContent(documentId, 'text').split('\n');
 
     if (startLine < 1 || endLine > lines.length || startLine > endLine) {
@@ -695,7 +689,6 @@ class TipTapClient {
    * Convert list type (bullet ↔ numbered)
    */
   convertListType(documentId: string, startLine: number, endLine: number): void {
-    const editor = this.getEditor(documentId);
     const lines = this.getContent(documentId, 'text').split('\n');
 
     if (startLine < 1 || endLine > lines.length || startLine > endLine) {

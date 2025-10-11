@@ -26,17 +26,15 @@ const simpleLogger = {
     }
 };
 
-let logger: any;
+let logger: any = simpleLogger; // Default to simple logger, upgrade if possible
 
-if (isCloudflareWorker) {
-    // Use simple console logging in Cloudflare Worker
-    logger = simpleLogger;
-} else {
+// Asynchronously initialize the full-featured Node.js logger
+async function initializeNodeLogger() {
     try {
-        // Try to import winston for Node.js environments
-        const winston = require('winston');
-        const path = require('path');
-        const fs = require('fs');
+        // Use dynamic imports for Node.js-specific modules
+        const winston = await import('winston');
+        const path = await import('path');
+        const fs = await import('fs');
 
         // Get the project root directory (cross-platform with env override)
         const projectRoot = process.env.MCP_LOG_PATH || process.cwd();
@@ -67,12 +65,11 @@ if (isCloudflareWorker) {
             ),
             defaultMeta: { service: 'mcp-workflowy-remote' },
             transports: [
-                // Write all logs to simple files (no rotation)
-                new winston.transports.File({ 
-                    filename: path.join(logsDir, 'error.log'), 
+                new winston.transports.File({
+                    filename: path.join(logsDir, 'error.log'),
                     level: 'error'
                 }),
-                new winston.transports.File({ 
+                new winston.transports.File({
                     filename: path.join(logsDir, 'combined.log')
                 }),
             ],
@@ -88,11 +85,26 @@ if (isCloudflareWorker) {
             }));
         }
 
+        // Overwrite the simple logger with the winston instance
         logger = winstonLogger;
+        
+        // Log initialization now that the logger is ready
+        log.info('Logger initialized', { 
+            environment: 'nodejs',
+            hasWinston: true,
+            level: process.env.MCP_LOG_LEVEL || 'info',
+            console: process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true'
+        });
+
     } catch (error) {
-        // Fallback to simple console logging if winston is not available
-        logger = simpleLogger;
+        console.error('Failed to initialize Winston logger, falling back to simple console logger.', error);
+        // If initialization fails, logger will remain the simpleLogger instance
     }
+}
+
+// If in a Node.js environment, attempt to initialize the full logger
+if (!isCloudflareWorker) {
+    initializeNodeLogger();
 }
 
 // Helper functions for common logging patterns
@@ -205,15 +217,6 @@ export const log = {
     }
 };
 
-// Log the initialization if we have a proper logger
-if (!isCloudflareWorker && typeof process !== 'undefined' && process.cwd) {
-    log.info('Logger initialized', { 
-        environment: isCloudflareWorker ? 'cloudflare-worker' : 'nodejs',
-        hasWinston: !!logger.info,
-        level: process.env.MCP_LOG_LEVEL || 'info',
-        console: process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true'
-    });
-}
 
 export { logger };
 export default log;
