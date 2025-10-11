@@ -75,10 +75,14 @@
     "@tiptap/extension-text-align": "^2.10.3",
     "@tiptap/pm": "^2.10.3",
     "@tiptap/starter-kit": "^2.10.3",
+    "@valibot/to-json-schema": "^1.0.0",
+    "arktype": "^2.1.16",
     "dotenv": "^16.5.0",
+    "effect": "^3.14.5",
     "fastmcp": "^1.23.2",
     "jsdom": "^25.0.1",
     "winston": "^3.17.0",
-    "zod": "^3.24.1"
+    "zod": "^3.24.1",
+    "zod-to-json-schema": "^3.24.5"
   }
 }
