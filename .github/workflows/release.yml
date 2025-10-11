@@ -17,7 +17,21 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - run: bun install
+
+      - name: Install dependencies with retry
+        run: |
+          # Remove conflicting lockfiles
+          rm -f package-lock.json
+
+          # Try bun install, ignore lockfile warnings
+          bun install || true
+
+          # Verify critical dependencies are installed
+          if ! bun pm ls | grep -q "fastmcp"; then
+            echo "Dependencies not fully installed, retrying..."
+            bun install --force
+          fi
+
       - run: bun run format:check
       - run: bun test
       - run: bun run build
@@ -43,8 +57,14 @@ jobs:
         with:
           node-version: "lts/*"
           cache: 'npm'
-      - name: Install dependencies
-        run: npm install
+
+      - name: Install dependencies with retry
+        run: |
+          # Remove conflicting lockfiles
+          rm -f package-lock.json
+
+          # Install with npm (semantic-release needs npm)
+          npm install --legacy-peer-deps || npm install --force
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
