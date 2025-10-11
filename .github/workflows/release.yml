@@ -57,6 +57,11 @@ jobs:
         with:
           node-version: "lts/*"
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
       - name: Install dependencies with retry
         run: |
           # Remove conflicting lockfiles
@@ -64,6 +69,10 @@ jobs:
 
           # Install with npm (semantic-release needs npm)
           npm install --legacy-peer-deps || npm install --force
+
+      - name: Build before release
+        run: npm run build
+
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
