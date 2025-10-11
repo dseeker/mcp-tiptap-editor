@@ -62,7 +62,9 @@ class TipTapClient {
 
   constructor() {
     // Create virtual DOM for headless operation
-    this.dom = new JSDOM('<!DOCTYPE html><html><body><div id="editor-container"></div></body></html>');
+    this.dom = new JSDOM(
+      '<!DOCTYPE html><html><body><div id="editor-container"></div></body></html>'
+    );
 
     // Set global document for TipTap (needed for bundled environments)
     if (typeof document === 'undefined') {
@@ -107,12 +109,14 @@ class TipTapClient {
       // Plain text - preserve line structure
       // Empty lines stay as empty paragraphs, non-empty lines as regular paragraphs
       const lines = initialContent.split('\n');
-      const paragraphs = lines.map(line => {
-        if (line.trim() === '') {
-          return '<p></p>'; // Empty paragraph for blank lines
-        }
-        return `<p>${line}</p>`;
-      }).join('');
+      const paragraphs = lines
+        .map((line) => {
+          if (line.trim() === '') {
+            return '<p></p>'; // Empty paragraph for blank lines
+          }
+          return `<p>${line}</p>`;
+        })
+        .join('');
       content = paragraphs;
     }
 
@@ -122,19 +126,19 @@ class TipTapClient {
       extensions: [
         StarterKit,
         TextAlign.configure({
-          types: ['heading', 'paragraph'],
+          types: ['heading', 'paragraph']
         }),
         Placeholder.configure({
-          placeholder: 'Start typing...',
-        }),
+          placeholder: 'Start typing...'
+        })
       ],
-      content: content || '<p></p>',
+      content: content || '<p></p>'
     });
 
     // Create document state
     const docState: DocumentState = {
       editor,
-      clipboard: '',
+      clipboard: ''
     };
 
     this.documents.set(documentId, docState);
@@ -167,7 +171,7 @@ class TipTapClient {
       if (currentPos + lineLength > pos) {
         return {
           line: line + 1, // 1-indexed
-          column: pos - currentPos + 1, // 1-indexed
+          column: pos - currentPos + 1 // 1-indexed
         };
       }
       currentPos += lineLength;
@@ -176,7 +180,7 @@ class TipTapClient {
     // Position is at end
     return {
       line: lines.length,
-      column: lines[lines.length - 1].length + 1,
+      column: lines[lines.length - 1].length + 1
     };
   }
 
@@ -196,7 +200,9 @@ class TipTapClient {
     const line = lines[lineIndex];
 
     if (position.column < 1 || position.column > line.length + 1) {
-      throw new PositionError(`Column ${position.column} out of range for line ${position.line} (1-${line.length + 1})`);
+      throw new PositionError(
+        `Column ${position.column} out of range for line ${position.line} (1-${line.length + 1})`
+      );
     }
 
     let pos = 0;
@@ -259,12 +265,14 @@ class TipTapClient {
     let processedContent = content;
     if (format === 'text' && content && !content.startsWith('<')) {
       const lines = content.split('\n');
-      const paragraphs = lines.map(line => {
-        if (line.trim() === '') {
-          return '<p></p>'; // Empty paragraph for blank lines
-        }
-        return `<p>${line}</p>`;
-      }).join('');
+      const paragraphs = lines
+        .map((line) => {
+          if (line.trim() === '') {
+            return '<p></p>'; // Empty paragraph for blank lines
+          }
+          return `<p>${line}</p>`;
+        })
+        .join('');
       processedContent = paragraphs;
     }
 
@@ -279,12 +287,15 @@ class TipTapClient {
     // Use our custom text extraction to get accurate line count
     const text = this.getContent(documentId, 'text') as string;
     const lines = text.split('\n');
-    const words = text.trim().split(/\s+/).filter(word => word.length > 0);
+    const words = text
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word.length > 0);
 
     return {
       lineCount: lines.length,
       characterCount: text.length,
-      wordCount: words.length,
+      wordCount: words.length
     };
   }
 
@@ -330,10 +341,7 @@ class TipTapClient {
     const from = this.lineColumnToPosition(documentId, range.from);
     const to = this.lineColumnToPosition(documentId, range.to) + 1; // Include char at 'to' position
 
-    editor.chain()
-      .deleteRange({ from, to })
-      .insertContentAt(from, text)
-      .run();
+    editor.chain().deleteRange({ from, to }).insertContentAt(from, text).run();
 
     log.info(`Replaced range in document ${documentId}`);
   }
@@ -396,12 +404,8 @@ class TipTapClient {
     const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '\n');
     const positions: Position[] = [];
 
-    const searchPattern = caseSensitive
-      ? searchText
-      : searchText.toLowerCase();
-    const documentText = caseSensitive
-      ? text
-      : text.toLowerCase();
+    const searchPattern = caseSensitive ? searchText : searchText.toLowerCase();
+    const documentText = caseSensitive ? text : text.toLowerCase();
 
     let index = 0;
     while ((index = documentText.indexOf(searchPattern, index)) !== -1) {
@@ -415,7 +419,12 @@ class TipTapClient {
   /**
    * Replace all occurrences of search text with replacement text
    */
-  replaceAll(documentId: string, searchText: string, replaceText: string, caseSensitive: boolean = false): number {
+  replaceAll(
+    documentId: string,
+    searchText: string,
+    replaceText: string,
+    caseSensitive: boolean = false
+  ): number {
     const editor = this.getEditor(documentId);
 
     // Find all occurrences
@@ -434,10 +443,7 @@ class TipTapClient {
         const to = from + searchText.length;
 
         // Direct replacement without using replaceRange (which adds +1)
-        editor.chain()
-          .deleteRange({ from, to })
-          .insertContentAt(from, replaceText)
-          .run();
+        editor.chain().deleteRange({ from, to }).insertContentAt(from, replaceText).run();
       } catch (error) {
         // Skip invalid positions (e.g., trailing empty lines)
         continue;
@@ -465,13 +471,17 @@ class TipTapClient {
 
     // Find end of paragraph (go down until empty line or end)
     let endLine = line;
-    while (endLine < lines.length && lines[endLine - 1].trim() !== '' && lines[endLine].trim() !== '') {
+    while (
+      endLine < lines.length &&
+      lines[endLine - 1].trim() !== '' &&
+      lines[endLine].trim() !== ''
+    ) {
       endLine++;
     }
 
     return {
       from: { line: startLine, column: 1 },
-      to: { line: endLine, column: lines[endLine - 1].length + 1 },
+      to: { line: endLine, column: lines[endLine - 1].length + 1 }
     };
   }
 
@@ -510,7 +520,7 @@ class TipTapClient {
 
     return {
       from: this.positionToLineColumn(documentId, start),
-      to: this.positionToLineColumn(documentId, end),
+      to: this.positionToLineColumn(documentId, end)
     };
   }
 
@@ -534,7 +544,7 @@ class TipTapClient {
     if (toOffset - fromOffset < lineText.length) {
       return {
         from: { line, column: 1 },
-        to: { line, column: lineText.length + 1 },
+        to: { line, column: lineText.length + 1 }
       };
     }
 
@@ -552,7 +562,7 @@ class TipTapClient {
    */
   indentLines(documentId: string, startLine: number, endLine: number, indent: string = '  '): void {
     const lines = this.getLines(documentId, startLine, endLine);
-    const indentedLines = lines.map(line => indent + line);
+    const indentedLines = lines.map((line) => indent + line);
     this.deleteLines(documentId, startLine, endLine);
     this.insertLines(documentId, startLine, indentedLines);
   }
@@ -562,7 +572,7 @@ class TipTapClient {
    */
   dedentLines(documentId: string, startLine: number, endLine: number, indent: string = '  '): void {
     const lines = this.getLines(documentId, startLine, endLine);
-    const dedentedLines = lines.map(line => {
+    const dedentedLines = lines.map((line) => {
       if (line.startsWith(indent)) {
         return line.substring(indent.length);
       }
@@ -575,9 +585,14 @@ class TipTapClient {
   /**
    * Comment lines by adding comment syntax
    */
-  commentLines(documentId: string, startLine: number, endLine: number, commentSyntax: string = '// '): void {
+  commentLines(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    commentSyntax: string = '// '
+  ): void {
     const lines = this.getLines(documentId, startLine, endLine);
-    const commentedLines = lines.map(line => {
+    const commentedLines = lines.map((line) => {
       // Don't double-comment already commented lines
       if (line.trim().startsWith(commentSyntax.trim())) {
         return line;
@@ -591,9 +606,14 @@ class TipTapClient {
   /**
    * Uncomment lines by removing comment syntax
    */
-  uncommentLines(documentId: string, startLine: number, endLine: number, commentSyntax: string = '// '): void {
+  uncommentLines(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    commentSyntax: string = '// '
+  ): void {
     const lines = this.getLines(documentId, startLine, endLine);
-    const uncommentedLines = lines.map(line => {
+    const uncommentedLines = lines.map((line) => {
       const trimmed = line.trim();
       if (trimmed.startsWith(commentSyntax.trim())) {
         // Remove comment syntax and restore original indentation
@@ -660,7 +680,12 @@ class TipTapClient {
   /**
    * Convert lines to list (bullet or numbered)
    */
-  convertToList(documentId: string, startLine: number, endLine: number, listType: 'bullet' | 'numbered'): void {
+  convertToList(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    listType: 'bullet' | 'numbered'
+  ): void {
     const lines = this.getContent(documentId, 'text').split('\n');
 
     if (startLine < 1 || endLine > lines.length || startLine > endLine) {
@@ -721,7 +746,11 @@ class TipTapClient {
   /**
    * Get next heading from current position
    */
-  getNextHeading(documentId: string, fromLine: number, level?: number): { line: number; text: string; level: number } | null {
+  getNextHeading(
+    documentId: string,
+    fromLine: number,
+    level?: number
+  ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
 
     for (let i = fromLine; i < lines.length; i++) {
@@ -744,7 +773,11 @@ class TipTapClient {
   /**
    * Get previous heading from current position
    */
-  getPreviousHeading(documentId: string, fromLine: number, level?: number): { line: number; text: string; level: number } | null {
+  getPreviousHeading(
+    documentId: string,
+    fromLine: number,
+    level?: number
+  ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
 
     for (let i = fromLine - 2; i >= 0; i--) {
@@ -767,7 +800,10 @@ class TipTapClient {
   /**
    * Get parent heading (lower level number = higher in hierarchy)
    */
-  getParentHeading(documentId: string, fromLine: number): { line: number; text: string; level: number } | null {
+  getParentHeading(
+    documentId: string,
+    fromLine: number
+  ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
 
     // Find current heading's level
@@ -805,7 +841,10 @@ class TipTapClient {
   /**
    * Get sibling headings at same level
    */
-  getSiblingHeadings(documentId: string, fromLine: number): Array<{ line: number; text: string; level: number }> {
+  getSiblingHeadings(
+    documentId: string,
+    fromLine: number
+  ): Array<{ line: number; text: string; level: number }> {
     const lines = this.getContent(documentId, 'text').split('\n');
     const siblings: Array<{ line: number; text: string; level: number }> = [];
 
@@ -867,7 +906,7 @@ class TipTapClient {
       throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
     }
 
-    const wrappedLines = lines.slice(startLine - 1, endLine).map(line => {
+    const wrappedLines = lines.slice(startLine - 1, endLine).map((line) => {
       // Don't double-wrap
       if (line.startsWith('> ')) {
         return line;
@@ -889,7 +928,7 @@ class TipTapClient {
       throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
     }
 
-    const unwrappedLines = lines.slice(startLine - 1, endLine).map(line => {
+    const unwrappedLines = lines.slice(startLine - 1, endLine).map((line) => {
       if (line.startsWith('> ')) {
         return line.substring(2);
       }
@@ -926,11 +965,19 @@ class TipTapClient {
 
           // Simple language detection
           let detectedLang = '';
-          if (codeContent.includes('function') || codeContent.includes('const ') || codeContent.includes('let ')) {
+          if (
+            codeContent.includes('function') ||
+            codeContent.includes('const ') ||
+            codeContent.includes('let ')
+          ) {
             detectedLang = 'javascript';
           } else if (codeContent.includes('def ') || codeContent.includes('import ')) {
             detectedLang = 'python';
-          } else if (codeContent.includes('interface ') || codeContent.includes(': string') || codeContent.includes(': number')) {
+          } else if (
+            codeContent.includes('interface ') ||
+            codeContent.includes(': string') ||
+            codeContent.includes(': number')
+          ) {
             detectedLang = 'typescript';
           }
 
@@ -957,7 +1004,12 @@ class TipTapClient {
   /**
    * Apply formatting to all search matches
    */
-  applyFormattingToMatches(documentId: string, searchText: string, format: string, caseSensitive: boolean = false): number {
+  applyFormattingToMatches(
+    documentId: string,
+    searchText: string,
+    format: string,
+    caseSensitive: boolean = false
+  ): number {
     const positions = this.findText(documentId, searchText, caseSensitive);
 
     if (positions.length === 0) {
@@ -1123,7 +1175,11 @@ class TipTapClient {
   /**
    * Find heading by text and optional level
    */
-  findHeading(documentId: string, text: string, level?: number): { line: number; level: number } | null {
+  findHeading(
+    documentId: string,
+    text: string,
+    level?: number
+  ): { line: number; level: number } | null {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
 
@@ -1291,7 +1347,7 @@ class TipTapClient {
         toc.push({
           line: i + 1,
           level: headingMatch[1].length,
-          text: headingMatch[2].trim(),
+          text: headingMatch[2].trim()
         });
       }
     }
@@ -1332,7 +1388,7 @@ class TipTapClient {
   trimTrailingWhitespace(documentId: string): void {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
-    const trimmed = lines.map(line => line.trimEnd());
+    const trimmed = lines.map((line) => line.trimEnd());
 
     this.setContent(documentId, trimmed.join('\n'), 'text');
     log.info(`Trimmed trailing whitespace in document ${documentId}`);
@@ -1378,7 +1434,7 @@ class TipTapClient {
           codeBlocks.push({
             line: blockStart,
             language: language || 'plain',
-            code: codeLines.join('\n'),
+            code: codeLines.join('\n')
           });
         }
       } else if (inCodeBlock) {
@@ -1392,10 +1448,13 @@ class TipTapClient {
   /**
    * Extract all markdown links with line numbers
    */
-  extractLinks(documentId: string): Array<{ line: number; text: string; url: string; type: 'inline' | 'reference' }> {
+  extractLinks(
+    documentId: string
+  ): Array<{ line: number; text: string; url: string; type: 'inline' | 'reference' }> {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
-    const links: Array<{ line: number; text: string; url: string; type: 'inline' | 'reference' }> = [];
+    const links: Array<{ line: number; text: string; url: string; type: 'inline' | 'reference' }> =
+      [];
 
     // Regex for inline links: [text](url)
     const inlineLinkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
@@ -1413,7 +1472,7 @@ class TipTapClient {
           line: i + 1,
           text: match[1],
           url: match[2],
-          type: 'inline',
+          type: 'inline'
         });
       }
 
@@ -1424,7 +1483,7 @@ class TipTapClient {
           line: i + 1,
           text: refDefMatch[1],
           url: refDefMatch[2],
-          type: 'reference',
+          type: 'reference'
         });
       }
     }
@@ -1451,7 +1510,7 @@ class TipTapClient {
         images.push({
           line: i + 1,
           alt: match[1],
-          url: match[2],
+          url: match[2]
         });
       }
     }
@@ -1491,7 +1550,10 @@ class TipTapClient {
 
     for (const heading of toc) {
       const indent = '  '.repeat(heading.level - 1);
-      const link = heading.text.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-');
+      const link = heading.text
+        .toLowerCase()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/\s+/g, '-');
       tocLines.push(`${indent}- [${heading.text}](#${link})`);
     }
 
@@ -1538,7 +1600,7 @@ class TipTapClient {
     }
 
     // Count words (split by whitespace, filter empty)
-    const words = content.split(/\s+/).filter(w => w.length > 0);
+    const words = content.split(/\s+/).filter((w) => w.length > 0);
 
     return {
       lineCount: lines.length,
@@ -1548,7 +1610,7 @@ class TipTapClient {
       codeBlockCount: codeBlocks.length,
       linkCount: links.length,
       imageCount: images.length,
-      listItemCount,
+      listItemCount
     };
   }
 
@@ -1586,14 +1648,14 @@ class TipTapClient {
       if (openBrackets !== closeBrackets) {
         errors.push({
           line: i + 1,
-          message: 'Unmatched square brackets',
+          message: 'Unmatched square brackets'
         });
       }
 
       if (openParens !== closeParens) {
         errors.push({
           line: i + 1,
-          message: 'Unmatched parentheses',
+          message: 'Unmatched parentheses'
         });
       }
 
@@ -1601,7 +1663,7 @@ class TipTapClient {
       if (/^#{1,6}[^\s#]/.test(line)) {
         errors.push({
           line: i + 1,
-          message: 'Heading should have space after #',
+          message: 'Heading should have space after #'
         });
       }
 
@@ -1609,7 +1671,7 @@ class TipTapClient {
       if (/\[[^\]]+\]\([^)]*$/.test(line) || /\[[^\]]+$\([^)]+\)/.test(line)) {
         errors.push({
           line: i + 1,
-          message: 'Malformed link syntax',
+          message: 'Malformed link syntax'
         });
       }
     }
@@ -1618,16 +1680,15 @@ class TipTapClient {
     if (inCodeBlock) {
       errors.push({
         line: lines.length,
-        message: 'Unclosed code block',
+        message: 'Unclosed code block'
       });
     }
 
     return {
       valid: errors.length === 0,
-      errors,
+      errors
     };
   }
-
 
   /**
    * Undo last operation using TipTap's native history
@@ -1675,7 +1736,7 @@ class TipTapClient {
 
     return {
       canUndo: editor.can().undo(),
-      canRedo: editor.can().redo(),
+      canRedo: editor.can().redo()
     };
   }
 

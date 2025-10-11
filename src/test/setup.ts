@@ -1,11 +1,11 @@
 // Test setup configuration
-import { beforeAll, afterEach } from "bun:test";
-import { JSDOM } from "jsdom";
+import { beforeAll, afterEach } from 'bun:test';
+import { JSDOM } from 'jsdom';
 
 // Setup global DOM for TipTap tests
 beforeAll(() => {
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
-    url: 'http://localhost',
+    url: 'http://localhost'
   });
 
   // Make DOM globals available

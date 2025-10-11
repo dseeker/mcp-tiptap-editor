@@ -11,12 +11,12 @@ import { readFileSync, writeFileSync } from 'fs';
 // Zod schemas for validation
 const PositionSchema = z.object({
   line: z.number().int().positive().describe('Line number (1-indexed)'),
-  column: z.number().int().positive().describe('Column number (1-indexed)'),
+  column: z.number().int().positive().describe('Column number (1-indexed)')
 });
 
 const RangeSchema = z.object({
   from: PositionSchema.describe('Start position'),
-  to: PositionSchema.describe('End position'),
+  to: PositionSchema.describe('End position')
 });
 
 export const tiptapTools: Record<string, any> = {
@@ -28,7 +28,7 @@ export const tiptapTools: Record<string, any> = {
     description: 'Load document content from a file on the filesystem',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      filePath: z.string().describe('Absolute path to the file to load'),
+      filePath: z.string().describe('Absolute path to the file to load')
     },
     handler: async ({ documentId, filePath }) => {
       try {
@@ -45,27 +45,31 @@ export const tiptapTools: Record<string, any> = {
         const info = tiptapClient.getDocumentInfo(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error loading file: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error loading file: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   save_to_file: {
     description: 'Save document content to a file on the filesystem',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      filePath: z.string().describe('Absolute path where the file will be saved'),
+      filePath: z.string().describe('Absolute path where the file will be saved')
     },
     handler: async ({ documentId, filePath }) => {
       try {
@@ -73,48 +77,57 @@ export const tiptapTools: Record<string, any> = {
         writeFileSync(filePath, content, 'utf-8');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Saved document "${documentId}" to "${filePath}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Saved document "${documentId}" to "${filePath}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error saving file: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error saving file: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_document_content: {
     description: 'Get the current content of a document',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      format: z.enum(['text', 'html', 'json']).optional().default('text').describe('Output format'),
+      format: z.enum(['text', 'html', 'json']).optional().default('text').describe('Output format')
     },
     handler: async ({ documentId, format = 'text' }) => {
       try {
         const content = tiptapClient.getContent(documentId, format as any);
-        const displayContent = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
+        const displayContent =
+          typeof content === 'string' ? content : JSON.stringify(content, null, 2);
 
         return {
-          content: [{
-            type: 'text',
-            text: displayContent,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: displayContent
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting content: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting content: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_document_info: {
@@ -142,7 +155,13 @@ ALTERNATIVES:
 - get_table_of_contents: For just headings with hierarchy`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      detailed: z.boolean().optional().default(false).describe('Include detailed markdown analysis (headings, code blocks, links, images, lists)'),
+      detailed: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          'Include detailed markdown analysis (headings, code blocks, links, images, lists)'
+        )
     },
     handler: async ({ documentId, detailed = false }) => {
       try {
@@ -160,31 +179,37 @@ Images: ${stats.imageCount}
 List Items: ${stats.listItemCount}`;
 
           return {
-            content: [{
-              type: 'text',
-              text,
-            }],
+            content: [
+              {
+                type: 'text',
+                text
+              }
+            ]
           };
         } else {
           // Use getDocumentInfo for basic stats
           const info = tiptapClient.getDocumentInfo(documentId);
 
           return {
-            content: [{
-              type: 'text',
-              text: JSON.stringify(info, null, 2),
-            }],
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(info, null, 2)
+              }
+            ]
           };
         }
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting document info: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting document info: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   list_documents: {
@@ -195,48 +220,57 @@ List Items: ${stats.listItemCount}`;
         const docs = tiptapClient.listDocuments();
 
         return {
-          content: [{
-            type: 'text',
-            text: docs.length > 0
-              ? `Active documents:\n${docs.map(id => `- ${id}`).join('\n')}`
-              : 'No active documents',
-          }],
+          content: [
+            {
+              type: 'text',
+              text:
+                docs.length > 0
+                  ? `Active documents:\n${docs.map((id) => `- ${id}`).join('\n')}`
+                  : 'No active documents'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error listing documents: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error listing documents: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   delete_document: {
     description: 'Delete/close a document',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         tiptapClient.deleteDocument(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Deleted document "${documentId}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Deleted document "${documentId}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error deleting document: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error deleting document: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -256,27 +290,31 @@ ALTERNATIVES: Use insert_lines for whole lines, paste_text for clipboard content
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       position: PositionSchema,
-      text: z.string().describe('Text to insert'),
+      text: z.string().describe('Text to insert')
     },
     handler: async ({ documentId, position, text }) => {
       try {
         tiptapClient.insertText(documentId, position, text);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Inserted text at line ${position.line}, column ${position.column}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Inserted text at line ${position.line}, column ${position.column}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error inserting text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error inserting text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   delete_range: {
@@ -291,7 +329,7 @@ EXAMPLES:
 ALTERNATIVES: Use delete_lines for whole lines, cut_text to save to clipboard`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      range: RangeSchema,
+      range: RangeSchema
     },
     handler: async ({ documentId, range }) => {
       try {
@@ -299,20 +337,24 @@ ALTERNATIVES: Use delete_lines for whole lines, cut_text to save to clipboard`,
         tiptapClient.deleteRange(documentId, range);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Deleted ${deletedText.length} characters from line ${range.from.line}:${range.from.column} to ${range.to.line}:${range.to.column}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Deleted ${deletedText.length} characters from line ${range.from.line}:${range.from.column} to ${range.to.line}:${range.to.column}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error deleting range: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error deleting range: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   replace_range: {
@@ -329,7 +371,7 @@ ALTERNATIVES: Use replace_all for multiple occurrences (much faster)`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       range: RangeSchema,
-      text: z.string().describe('Replacement text'),
+      text: z.string().describe('Replacement text')
     },
     handler: async ({ documentId, range, text }) => {
       try {
@@ -337,47 +379,55 @@ ALTERNATIVES: Use replace_all for multiple occurrences (much faster)`,
         tiptapClient.replaceRange(documentId, range, text);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Replaced "${oldText}" with "${text}" at line ${range.from.line}:${range.from.column}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Replaced "${oldText}" with "${text}" at line ${range.from.line}:${range.from.column}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error replacing range: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error replacing range: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_text_in_range: {
     description: 'Get text content within a specific range',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      range: RangeSchema,
+      range: RangeSchema
     },
     handler: async ({ documentId, range }) => {
       try {
         const text = tiptapClient.getTextInRange(documentId, range);
 
         return {
-          content: [{
-            type: 'text',
-            text: text || '(empty)',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: text || '(empty)'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -393,27 +443,31 @@ WORKFLOW: 1) cut_text(range) → 2) paste_text(newPosition)
 ALTERNATIVES: Use move_lines for whole lines, cut_block for markdown sections`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      range: RangeSchema,
+      range: RangeSchema
     },
     handler: async ({ documentId, range }) => {
       try {
         const text = tiptapClient.cutText(documentId, range);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Cut ${text.length} characters to clipboard: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Cut ${text.length} characters to clipboard: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error cutting text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error cutting text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   copy_text: {
@@ -425,27 +479,31 @@ WORKFLOW: 1) copy_text(range) → 2) paste_text(targetPosition)
 ALTERNATIVES: Use copy_block for markdown sections, get_text_in_range to just read`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      range: RangeSchema,
+      range: RangeSchema
     },
     handler: async ({ documentId, range }) => {
       try {
         const text = tiptapClient.copyText(documentId, range);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Copied ${text.length} characters to clipboard: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Copied ${text.length} characters to clipboard: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error copying text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error copying text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   paste_text: {
@@ -457,27 +515,31 @@ DECISION TREE: Pasting line blocks? → paste_block | Mid-sentence? → paste_te
 WORKFLOW: After cut_text or copy_text, use this to insert at new location`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      position: PositionSchema,
+      position: PositionSchema
     },
     handler: async ({ documentId, position }) => {
       try {
         tiptapClient.pasteText(documentId, position);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Pasted clipboard content at line ${position.line}, column ${position.column}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Pasted clipboard content at line ${position.line}, column ${position.column}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error pasting text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error pasting text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -498,7 +560,7 @@ ALTERNATIVES: Use replace_all for automatic replacement of all matches (much fas
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       searchText: z.string().describe('Text to search for'),
-      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search'),
+      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search')
     },
     handler: async ({ documentId, searchText, caseSensitive = false }) => {
       try {
@@ -506,30 +568,36 @@ ALTERNATIVES: Use replace_all for automatic replacement of all matches (much fas
 
         if (positions.length === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: `No matches found for "${searchText}"`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No matches found for "${searchText}"`
+              }
+            ]
           };
         }
 
-        const positionsText = positions.map(p => `line ${p.line}, column ${p.column}`).join('\n');
+        const positionsText = positions.map((p) => `line ${p.line}, column ${p.column}`).join('\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found ${positions.length} occurrence(s) of "${searchText}":\n${positionsText}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found ${positions.length} occurrence(s) of "${searchText}":\n${positionsText}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error finding text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error finding text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   replace_all: {
@@ -580,7 +648,7 @@ Case-insensitive typo fix:
       documentId: z.string().describe('Document identifier'),
       searchText: z.string().describe('Text to search for'),
       replaceText: z.string().describe('Replacement text'),
-      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search'),
+      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search')
     },
     handler: async ({ documentId, searchText, replaceText, caseSensitive = false }) => {
       try {
@@ -588,28 +656,34 @@ Case-insensitive typo fix:
 
         if (count === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: `No matches found for "${searchText}" - document unchanged`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No matches found for "${searchText}" - document unchanged`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Replaced ${count} occurrence(s) of "${searchText}" with "${replaceText}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Replaced ${count} occurrence(s) of "${searchText}" with "${replaceText}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error replacing text: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error replacing text: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -628,27 +702,31 @@ WORKFLOW: select_paragraph_at_line → cut_text → paste_text (move paragraph)
 ALTERNATIVES: Use get_lines if you know exact boundaries, get_block for markdown sections`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      line: z.number().int().positive().describe('Any line number within the paragraph (1-indexed)'),
+      line: z.number().int().positive().describe('Any line number within the paragraph (1-indexed)')
     },
     handler: async ({ documentId, line }) => {
       try {
         const range = tiptapClient.selectParagraphAtLine(documentId, line);
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(range, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(range, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error selecting paragraph: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error selecting paragraph: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   select_word_at_position: {
@@ -664,7 +742,7 @@ WORD CHARS: Letters, numbers, underscores, hyphens (standard identifier rules)`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       line: z.number().int().positive().describe('Line number (1-indexed)'),
-      column: z.number().int().positive().describe('Column number (1-indexed)'),
+      column: z.number().int().positive().describe('Column number (1-indexed)')
     },
     handler: async ({ documentId, line, column }) => {
       try {
@@ -673,20 +751,24 @@ WORD CHARS: Letters, numbers, underscores, hyphens (standard identifier rules)`,
         const word = tiptapClient.getTextInRange(documentId, range);
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({ range, word }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ range, word }, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error selecting word: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error selecting word: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   expand_selection: {
@@ -709,7 +791,7 @@ WORKFLOW: expand_selection repeatedly until desired scope reached`,
       fromColumn: z.number().int().positive().describe('Start column (1-indexed)'),
       toLine: z.number().int().positive().describe('End line (1-indexed)'),
       toColumn: z.number().int().positive().describe('End column (1-indexed)'),
-      level: z.enum(['word', 'sentence', 'paragraph']).describe('Target expansion level'),
+      level: z.enum(['word', 'sentence', 'paragraph']).describe('Target expansion level')
     },
     handler: async ({ documentId, fromLine, fromColumn, toLine, toColumn, level }) => {
       try {
@@ -720,20 +802,24 @@ WORKFLOW: expand_selection repeatedly until desired scope reached`,
         const expanded = tiptapClient.expandSelection(documentId, range, level);
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(expanded, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(expanded, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error expanding selection: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error expanding selection: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -755,27 +841,31 @@ ALTERNATIVES: For single line, use replace_range at column 1`,
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line (1-indexed)'),
       endLine: z.number().int().positive().describe('End line (1-indexed)'),
-      indent: z.string().optional().default('  ').describe('Indent string (default: 2 spaces)'),
+      indent: z.string().optional().default('  ').describe('Indent string (default: 2 spaces)')
     },
     handler: async ({ documentId, startLine, endLine, indent = '  ' }) => {
       try {
         tiptapClient.indentLines(documentId, startLine, endLine, indent);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Indented lines ${startLine}-${endLine} with "${indent}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Indented lines ${startLine}-${endLine} with "${indent}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error indenting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error indenting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   dedent_lines: {
@@ -793,27 +883,35 @@ SAFE: Only removes if line starts with specified indent string`,
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line (1-indexed)'),
       endLine: z.number().int().positive().describe('End line (1-indexed)'),
-      indent: z.string().optional().default('  ').describe('Indent string to remove (default: 2 spaces)'),
+      indent: z
+        .string()
+        .optional()
+        .default('  ')
+        .describe('Indent string to remove (default: 2 spaces)')
     },
     handler: async ({ documentId, startLine, endLine, indent = '  ' }) => {
       try {
         tiptapClient.dedentLines(documentId, startLine, endLine, indent);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Dedented lines ${startLine}-${endLine}, removed "${indent}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Dedented lines ${startLine}-${endLine}, removed "${indent}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error dedenting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error dedenting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   comment_lines: {
@@ -831,27 +929,35 @@ WORKFLOW: select_paragraph_at_line → comment_lines (comment function)`,
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line (1-indexed)'),
       endLine: z.number().int().positive().describe('End line (1-indexed)'),
-      commentSyntax: z.string().optional().default('// ').describe('Comment syntax (default: "// ")'),
+      commentSyntax: z
+        .string()
+        .optional()
+        .default('// ')
+        .describe('Comment syntax (default: "// ")')
     },
     handler: async ({ documentId, startLine, endLine, commentSyntax = '// ' }) => {
       try {
         tiptapClient.commentLines(documentId, startLine, endLine, commentSyntax);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Commented lines ${startLine}-${endLine} with "${commentSyntax}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Commented lines ${startLine}-${endLine} with "${commentSyntax}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error commenting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error commenting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   uncomment_lines: {
@@ -869,27 +975,35 @@ WORKFLOW: find_text('// TODO') → uncomment_lines (restore function)`,
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line (1-indexed)'),
       endLine: z.number().int().positive().describe('End line (1-indexed)'),
-      commentSyntax: z.string().optional().default('// ').describe('Comment syntax to remove (default: "// ")'),
+      commentSyntax: z
+        .string()
+        .optional()
+        .default('// ')
+        .describe('Comment syntax to remove (default: "// ")')
     },
     handler: async ({ documentId, startLine, endLine, commentSyntax = '// ' }) => {
       try {
         tiptapClient.uncommentLines(documentId, startLine, endLine, commentSyntax);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Uncommented lines ${startLine}-${endLine}, removed "${commentSyntax}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Uncommented lines ${startLine}-${endLine}, removed "${commentSyntax}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error uncommenting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error uncommenting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -939,26 +1053,30 @@ ALTERNATIVES:
 - edit_block: Manual heading text replacement`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      line: z.number().int().positive().describe('Line number of heading to promote'),
+      line: z.number().int().positive().describe('Line number of heading to promote')
     },
     handler: async ({ documentId, line }) => {
       try {
         tiptapClient.promoteHeading(documentId, line);
         return {
-          content: [{
-            type: 'text',
-            text: `Promoted heading at line ${line}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Promoted heading at line ${line}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error promoting heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error promoting heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   demote_heading: {
@@ -1004,26 +1122,30 @@ ALTERNATIVES:
 - edit_block: Manual heading text replacement`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      line: z.number().int().positive().describe('Line number of heading to demote'),
+      line: z.number().int().positive().describe('Line number of heading to demote')
     },
     handler: async ({ documentId, line }) => {
       try {
         tiptapClient.demoteHeading(documentId, line);
         return {
-          content: [{
-            type: 'text',
-            text: `Demoted heading at line ${line}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Demoted heading at line ${line}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error demoting heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error demoting heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   convert_to_list: {
@@ -1103,29 +1225,37 @@ ALTERNATIVES:
 - insert_lines: Manual list creation with pre-formatted text`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      startLine: z.number().int().positive().describe('First line to convert (1-indexed, inclusive)'),
+      startLine: z
+        .number()
+        .int()
+        .positive()
+        .describe('First line to convert (1-indexed, inclusive)'),
       endLine: z.number().int().positive().describe('Last line to convert (1-indexed, inclusive)'),
-      listType: z.enum(['bullet', 'numbered']).describe('Type of list to create'),
+      listType: z.enum(['bullet', 'numbered']).describe('Type of list to create')
     },
     handler: async ({ documentId, startLine, endLine, listType }) => {
       try {
         tiptapClient.convertToList(documentId, startLine, endLine, listType);
         const count = endLine - startLine + 1;
         return {
-          content: [{
-            type: 'text',
-            text: `Converted ${count} line(s) to ${listType} list`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Converted ${count} line(s) to ${listType} list`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error converting to list: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error converting to list: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   convert_list_type: {
@@ -1215,28 +1345,36 @@ ALTERNATIVES:
 - replace_range: Manual list marker replacement`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      startLine: z.number().int().positive().describe('First line to convert (1-indexed, inclusive)'),
-      endLine: z.number().int().positive().describe('Last line to convert (1-indexed, inclusive)'),
+      startLine: z
+        .number()
+        .int()
+        .positive()
+        .describe('First line to convert (1-indexed, inclusive)'),
+      endLine: z.number().int().positive().describe('Last line to convert (1-indexed, inclusive)')
     },
     handler: async ({ documentId, startLine, endLine }) => {
       try {
         tiptapClient.convertListType(documentId, startLine, endLine);
         const count = endLine - startLine + 1;
         return {
-          content: [{
-            type: 'text',
-            text: `Converted list type for ${count} line(s)`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Converted list type for ${count} line(s)`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error converting list type: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error converting list type: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1248,27 +1386,33 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       range: RangeSchema,
-      format: z.enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']).describe('Format to apply'),
+      format: z
+        .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+        .describe('Format to apply')
     },
     handler: async ({ documentId, range, format }) => {
       try {
         tiptapClient.applyFormatting(documentId, range, format);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Applied ${format} formatting to range`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Applied ${format} formatting to range`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error applying formatting: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error applying formatting: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1289,27 +1433,31 @@ ALTERNATIVES: get_block for markdown sections by heading, get_text_in_range for 
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line number (1-indexed, inclusive)'),
-      endLine: z.number().int().positive().describe('End line number (1-indexed, inclusive)'),
+      endLine: z.number().int().positive().describe('End line number (1-indexed, inclusive)')
     },
     handler: async ({ documentId, startLine, endLine }) => {
       try {
         const lines = tiptapClient.getLines(documentId, startLine, endLine);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Lines ${startLine}-${endLine}:\n${lines.join('\n')}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Lines ${startLine}-${endLine}:\n${lines.join('\n')}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   insert_lines: {
@@ -1317,27 +1465,31 @@ ALTERNATIVES: get_block for markdown sections by heading, get_text_in_range for 
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       line: z.number().int().positive().describe('Line number where to insert (1-indexed)'),
-      lines: z.array(z.string()).describe('Array of lines to insert'),
+      lines: z.array(z.string()).describe('Array of lines to insert')
     },
     handler: async ({ documentId, line, lines }) => {
       try {
         tiptapClient.insertLines(documentId, line, lines);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Inserted ${lines.length} line(s) at line ${line}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Inserted ${lines.length} line(s) at line ${line}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error inserting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error inserting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   delete_lines: {
@@ -1345,27 +1497,31 @@ ALTERNATIVES: get_block for markdown sections by heading, get_text_in_range for 
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('Start line number (1-indexed, inclusive)'),
-      endLine: z.number().int().positive().describe('End line number (1-indexed, inclusive)'),
+      endLine: z.number().int().positive().describe('End line number (1-indexed, inclusive)')
     },
     handler: async ({ documentId, startLine, endLine }) => {
       try {
         tiptapClient.deleteLines(documentId, startLine, endLine);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Deleted lines ${startLine}-${endLine}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Deleted lines ${startLine}-${endLine}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error deleting lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error deleting lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   move_lines: {
@@ -1421,29 +1577,41 @@ Fix code organization:
   → Move imports to top of file`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      startLine: z.number().int().positive().describe('Start line of range to move (1-indexed, inclusive)'),
-      endLine: z.number().int().positive().describe('End line of range to move (1-indexed, inclusive)'),
-      targetLine: z.number().int().positive().describe('Target line number to move to (1-indexed)'),
+      startLine: z
+        .number()
+        .int()
+        .positive()
+        .describe('Start line of range to move (1-indexed, inclusive)'),
+      endLine: z
+        .number()
+        .int()
+        .positive()
+        .describe('End line of range to move (1-indexed, inclusive)'),
+      targetLine: z.number().int().positive().describe('Target line number to move to (1-indexed)')
     },
     handler: async ({ documentId, startLine, endLine, targetLine }) => {
       try {
         tiptapClient.moveLines(documentId, startLine, endLine, targetLine);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Moved lines ${startLine}-${endLine} to line ${targetLine}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Moved lines ${startLine}-${endLine} to line ${targetLine}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error moving lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error moving lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1455,7 +1623,7 @@ Fix code organization:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       text: z.string().describe('Heading text to search for (partial match supported)'),
-      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)'),
+      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)')
     },
     handler: async ({ documentId, text, level }) => {
       try {
@@ -1463,55 +1631,66 @@ Fix code organization:
 
         if (!result) {
           return {
-            content: [{
-              type: 'text',
-              text: `Heading "${text}" not found`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `Heading "${text}" not found`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found heading "${text}" at line ${result.line} (level ${result.level})`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found heading "${text}" at line ${result.line} (level ${result.level})`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error finding heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error finding heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_block_boundaries: {
-    description: 'Get start and end line numbers for a markdown block (from heading to next same-level heading)',
+    description:
+      'Get start and end line numbers for a markdown block (from heading to next same-level heading)',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      startLine: z.number().int().positive().describe('Line number of the heading'),
+      startLine: z.number().int().positive().describe('Line number of the heading')
     },
     handler: async ({ documentId, startLine }) => {
       try {
         const boundaries = tiptapClient.getBlockBoundaries(documentId, startLine);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Block boundaries: lines ${boundaries.start}-${boundaries.end} (${boundaries.end - boundaries.start + 1} lines)`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Block boundaries: lines ${boundaries.start}-${boundaries.end} (${boundaries.end - boundaries.start + 1} lines)`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting block boundaries: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting block boundaries: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_block: {
@@ -1528,7 +1707,7 @@ ALTERNATIVES: get_lines if you know exact line numbers, extract_code_blocks for 
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       headingText: z.string().describe('Heading text to find'),
-      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)'),
+      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)')
     },
     handler: async ({ documentId, headingText, level }) => {
       try {
@@ -1536,28 +1715,34 @@ ALTERNATIVES: get_lines if you know exact line numbers, extract_code_blocks for 
 
         if (!lines) {
           return {
-            content: [{
-              type: 'text',
-              text: `Block with heading "${headingText}" not found`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `Block with heading "${headingText}" not found`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Block content (${lines.length} lines):\n${lines.join('\n')}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Block content (${lines.length} lines):\n${lines.join('\n')}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting block: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting block: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   move_block: {
@@ -1576,27 +1761,31 @@ ALTERNATIVES: move_lines for non-markdown or when you have exact line numbers`,
       documentId: z.string().describe('Document identifier'),
       headingText: z.string().describe('Heading text of block to move'),
       targetLine: z.number().int().positive().describe('Target line number'),
-      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)'),
+      level: z.number().int().min(1).max(6).optional().describe('Heading level (1-6, optional)')
     },
     handler: async ({ documentId, headingText, targetLine, level }) => {
       try {
         tiptapClient.moveBlock(documentId, headingText, targetLine, level);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Moved block "${headingText}" to line ${targetLine}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Moved block "${headingText}" to line ${targetLine}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error moving block: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error moving block: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1669,10 +1858,14 @@ Reorganize code sections:
   ]`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      operations: z.array(z.object({
-        tool: z.string().describe('Tool name to execute'),
-        params: z.record(z.any()).describe('Parameters for the tool'),
-      })).describe('Array of operations to execute in sequence'),
+      operations: z
+        .array(
+          z.object({
+            tool: z.string().describe('Tool name to execute'),
+            params: z.record(z.any()).describe('Parameters for the tool')
+          })
+        )
+        .describe('Array of operations to execute in sequence')
     },
     handler: async ({ documentId, operations }) => {
       const results: any[] = [];
@@ -1702,25 +1895,29 @@ Reorganize code sections:
             step: i + 1,
             tool: toolName,
             success: true,
-            result: resultText,
+            result: resultText
           });
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Sequence completed successfully. ${results.length} operation(s) executed.\n\n${results.map(r => `Step ${r.step} (${r.tool}): ${r.result}`).join('\n')}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Sequence completed successfully. ${results.length} operation(s) executed.\n\n${results.map((r) => `Step ${r.step} (${r.tool}): ${r.result}`).join('\n')}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Sequence aborted at step ${results.length + 1}: ${error.message}\n\nCompleted steps:\n${results.map(r => `Step ${r.step} (${r.tool}): ${r.result}`).join('\n')}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Sequence aborted at step ${results.length + 1}: ${error.message}\n\nCompleted steps:\n${results.map((r) => `Step ${r.step} (${r.tool}): ${r.result}`).join('\n')}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1730,79 +1927,91 @@ Reorganize code sections:
   normalize_whitespace: {
     description: 'Collapse multiple consecutive blank lines into single blank lines',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         tiptapClient.normalizeWhitespace(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: 'Normalized whitespace (collapsed multiple blank lines)',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: 'Normalized whitespace (collapsed multiple blank lines)'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error normalizing whitespace: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error normalizing whitespace: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   trim_trailing_whitespace: {
     description: 'Remove trailing whitespace from the end of all lines',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         tiptapClient.trimTrailingWhitespace(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: 'Trimmed trailing whitespace from all lines',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: 'Trimmed trailing whitespace from all lines'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error trimming whitespace: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error trimming whitespace: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   ensure_final_newline: {
     description: 'Ensure the document ends with a newline character',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         tiptapClient.ensureFinalNewline(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: 'Ensured document ends with newline',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: 'Ensured document ends with newline'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error ensuring final newline: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error ensuring final newline: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -1812,7 +2021,7 @@ Reorganize code sections:
   get_table_of_contents: {
     description: 'Extract table of contents - all headings with line numbers and levels',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
@@ -1820,33 +2029,41 @@ Reorganize code sections:
 
         if (toc.length === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: 'No headings found in document',
-            }],
+            content: [
+              {
+                type: 'text',
+                text: 'No headings found in document'
+              }
+            ]
           };
         }
 
-        const tocText = toc.map(h => {
-          const indent = '  '.repeat(h.level - 1);
-          return `${indent}${h.level}. ${h.text} (line ${h.line})`;
-        }).join('\n');
+        const tocText = toc
+          .map((h) => {
+            const indent = '  '.repeat(h.level - 1);
+            return `${indent}${h.level}. ${h.text} (line ${h.line})`;
+          })
+          .join('\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Table of Contents (${toc.length} heading(s)):\n\n${tocText}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Table of Contents (${toc.length} heading(s)):\n\n${tocText}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting table of contents: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting table of contents: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // Block clipboard operations
@@ -1855,26 +2072,30 @@ Reorganize code sections:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       headingText: z.string().describe('Heading text to find'),
-      level: z.number().min(1).max(6).optional().describe('Heading level (1-6, optional)'),
+      level: z.number().min(1).max(6).optional().describe('Heading level (1-6, optional)')
     },
     handler: async ({ documentId, headingText, level }) => {
       try {
         const block = tiptapClient.cutBlock(documentId, headingText, level);
         return {
-          content: [{
-            type: 'text',
-            text: `Cut block "${headingText}" (${block.length} lines) to clipboard`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Cut block "${headingText}" (${block.length} lines) to clipboard`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error cutting block: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error cutting block: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   copy_block: {
@@ -1882,146 +2103,167 @@ Reorganize code sections:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       headingText: z.string().describe('Heading text to find'),
-      level: z.number().min(1).max(6).optional().describe('Heading level (1-6, optional)'),
+      level: z.number().min(1).max(6).optional().describe('Heading level (1-6, optional)')
     },
     handler: async ({ documentId, headingText, level }) => {
       try {
         const block = tiptapClient.copyBlock(documentId, headingText, level);
         return {
-          content: [{
-            type: 'text',
-            text: `Copied block "${headingText}" (${block.length} lines) to clipboard`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Copied block "${headingText}" (${block.length} lines) to clipboard`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error copying block: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error copying block: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   paste_block: {
     description: 'Paste clipboard content as lines at specified line',
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      line: z.number().min(1).describe('Line number to paste at'),
+      line: z.number().min(1).describe('Line number to paste at')
     },
     handler: async ({ documentId, line }) => {
       try {
         tiptapClient.pasteBlock(documentId, line);
         return {
-          content: [{
-            type: 'text',
-            text: `Pasted clipboard content at line ${line}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Pasted clipboard content at line ${line}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error pasting block: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error pasting block: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // Markdown extraction tools
   extract_code_blocks: {
     description: 'Get all code blocks with language and line numbers',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const codeBlocks = tiptapClient.extractCodeBlocks(documentId);
-        const text = codeBlocks.length === 0
-          ? 'No code blocks found'
-          : codeBlocks.map(block =>
-              `Line ${block.line} (${block.language}):\n${block.code}`
-            ).join('\n\n---\n\n');
+        const text =
+          codeBlocks.length === 0
+            ? 'No code blocks found'
+            : codeBlocks
+                .map((block) => `Line ${block.line} (${block.language}):\n${block.code}`)
+                .join('\n\n---\n\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found ${codeBlocks.length} code blocks:\n\n${text}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found ${codeBlocks.length} code blocks:\n\n${text}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error extracting code blocks: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error extracting code blocks: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   extract_links: {
     description: 'Get all links with line numbers',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const links = tiptapClient.extractLinks(documentId);
-        const text = links.length === 0
-          ? 'No links found'
-          : links.map(link =>
-              `Line ${link.line}: [${link.text}](${link.url}) - ${link.type}`
-            ).join('\n');
+        const text =
+          links.length === 0
+            ? 'No links found'
+            : links
+                .map((link) => `Line ${link.line}: [${link.text}](${link.url}) - ${link.type}`)
+                .join('\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found ${links.length} links:\n\n${text}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found ${links.length} links:\n\n${text}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error extracting links: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error extracting links: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   extract_images: {
     description: 'Get all image references with line numbers',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const images = tiptapClient.extractImages(documentId);
-        const text = images.length === 0
-          ? 'No images found'
-          : images.map(img =>
-              `Line ${img.line}: ![${img.alt}](${img.url})`
-            ).join('\n');
+        const text =
+          images.length === 0
+            ? 'No images found'
+            : images.map((img) => `Line ${img.line}: ![${img.alt}](${img.url})`).join('\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found ${images.length} images:\n\n${text}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found ${images.length} images:\n\n${text}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error extracting images: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error extracting images: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // Markdown utilities
@@ -2030,26 +2272,30 @@ Reorganize code sections:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       fromLevel: z.number().min(1).max(6).describe('Source heading level (1-6)'),
-      toLevel: z.number().min(1).max(6).describe('Target heading level (1-6)'),
+      toLevel: z.number().min(1).max(6).describe('Target heading level (1-6)')
     },
     handler: async ({ documentId, fromLevel, toLevel }) => {
       try {
         tiptapClient.convertHeadingLevels(documentId, fromLevel, toLevel);
         return {
-          content: [{
-            type: 'text',
-            text: `Converted h${fromLevel} headings to h${toLevel}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Converted h${fromLevel} headings to h${toLevel}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error converting heading levels: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error converting heading levels: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   update_toc: {
@@ -2057,26 +2303,30 @@ Reorganize code sections:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       insertLine: z.number().min(1).describe('Line number to insert TOC'),
-      title: z.string().optional().describe('TOC title (default: "## Table of Contents")'),
+      title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
     },
     handler: async ({ documentId, insertLine, title }) => {
       try {
         tiptapClient.updateTOC(documentId, insertLine, title);
         return {
-          content: [{
-            type: 'text',
-            text: `Inserted table of contents at line ${insertLine}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Inserted table of contents at line ${insertLine}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error updating TOC: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error updating TOC: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // Validation tools
@@ -2085,7 +2335,7 @@ Reorganize code sections:
   validate_markdown: {
     description: 'Check markdown syntax for errors',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
@@ -2093,109 +2343,128 @@ Reorganize code sections:
 
         if (validation.valid) {
           return {
-            content: [{
-              type: 'text',
-              text: 'Markdown is valid - no errors found',
-            }],
+            content: [
+              {
+                type: 'text',
+                text: 'Markdown is valid - no errors found'
+              }
+            ]
           };
         }
 
         const errorText = validation.errors
-          .map(err => `Line ${err.line}: ${err.message}`)
+          .map((err) => `Line ${err.line}: ${err.message}`)
           .join('\n');
 
         return {
-          content: [{
-            type: 'text',
-            text: `Found ${validation.errors.length} markdown errors:\n\n${errorText}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Found ${validation.errors.length} markdown errors:\n\n${errorText}`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error validating markdown: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error validating markdown: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // History operations
   undo: {
     description: 'Undo last operation',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const success = tiptapClient.undo(documentId);
         return {
-          content: [{
-            type: 'text',
-            text: success ? 'Undo successful' : 'Cannot undo - at beginning of history',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: success ? 'Undo successful' : 'Cannot undo - at beginning of history'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error undoing: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error undoing: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   redo: {
     description: 'Redo last undone operation',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const success = tiptapClient.redo(documentId);
         return {
-          content: [{
-            type: 'text',
-            text: success ? 'Redo successful' : 'Cannot redo - at end of history',
-          }],
+          content: [
+            {
+              type: 'text',
+              text: success ? 'Redo successful' : 'Cannot redo - at end of history'
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error redoing: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error redoing: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_history: {
-    description: 'Get history status (whether undo/redo are available). TipTap maintains internal history with depth of 100 edits.',
+    description:
+      'Get history status (whether undo/redo are available). TipTap maintains internal history with depth of 100 edits.',
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
         const info = tiptapClient.getHistoryInfo(documentId);
 
         return {
-          content: [{
-            type: 'text',
-            text: `History Status:\n- Can Undo: ${info.canUndo ? 'Yes' : 'No'}\n- Can Redo: ${info.canRedo ? 'Yes' : 'No'}\n\nTipTap maintains up to 100 undo/redo operations automatically.`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `History Status:\n- Can Undo: ${info.canUndo ? 'Yes' : 'No'}\n- Can Redo: ${info.canRedo ? 'Yes' : 'No'}\n\nTipTap maintains up to 100 undo/redo operations automatically.`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting history: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting history: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -2241,7 +2510,13 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       fromLine: z.number().int().positive().describe('Start searching from this line (1-indexed)'),
-      level: z.number().int().min(1).max(6).optional().describe('Optional: Only return headings at this level (1-6)'),
+      level: z
+        .number()
+        .int()
+        .min(1)
+        .max(6)
+        .optional()
+        .describe('Optional: Only return headings at this level (1-6)')
     },
     handler: async ({ documentId, fromLine, level }) => {
       try {
@@ -2249,30 +2524,36 @@ ALTERNATIVES:
 
         if (!heading) {
           return {
-            content: [{
-              type: 'text',
-              text: level
-                ? `No h${level} heading found after line ${fromLine}`
-                : `No heading found after line ${fromLine}`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: level
+                  ? `No h${level} heading found after line ${fromLine}`
+                  : `No heading found after line ${fromLine}`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(heading, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(heading, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting next heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting next heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_previous_heading: {
@@ -2310,7 +2591,13 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       fromLine: z.number().int().positive().describe('Start searching backward from this line'),
-      level: z.number().int().min(1).max(6).optional().describe('Optional: Only return headings at this level'),
+      level: z
+        .number()
+        .int()
+        .min(1)
+        .max(6)
+        .optional()
+        .describe('Optional: Only return headings at this level')
     },
     handler: async ({ documentId, fromLine, level }) => {
       try {
@@ -2318,30 +2605,36 @@ ALTERNATIVES:
 
         if (!heading) {
           return {
-            content: [{
-              type: 'text',
-              text: level
-                ? `No h${level} heading found before line ${fromLine}`
-                : `No heading found before line ${fromLine}`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: level
+                  ? `No h${level} heading found before line ${fromLine}`
+                  : `No heading found before line ${fromLine}`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(heading, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(heading, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting previous heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting previous heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_parent_heading: {
@@ -2385,7 +2678,7 @@ ALTERNATIVES:
 - get_table_of_contents: Full structure but higher cost`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      fromLine: z.number().int().positive().describe('Line to find parent heading for'),
+      fromLine: z.number().int().positive().describe('Line to find parent heading for')
     },
     handler: async ({ documentId, fromLine }) => {
       try {
@@ -2393,28 +2686,34 @@ ALTERNATIVES:
 
         if (!heading) {
           return {
-            content: [{
-              type: 'text',
-              text: `No parent heading found for line ${fromLine} (may be at top level)`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No parent heading found for line ${fromLine} (may be at top level)`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(heading, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(heading, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting parent heading: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting parent heading: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_sibling_headings: {
@@ -2467,27 +2766,31 @@ ALTERNATIVES:
 - get_table_of_contents: Full TOC (more expensive)`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      fromLine: z.number().int().positive().describe('Line to find siblings for'),
+      fromLine: z.number().int().positive().describe('Line to find siblings for')
     },
     handler: async ({ documentId, fromLine }) => {
       try {
         const siblings = tiptapClient.getSiblingHeadings(documentId, fromLine);
 
         return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify(siblings, null, 2),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(siblings, null, 2)
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting sibling headings: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting sibling headings: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -2545,7 +2848,7 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('First line to wrap'),
-      endLine: z.number().int().positive().describe('Last line to wrap'),
+      endLine: z.number().int().positive().describe('Last line to wrap')
     },
     handler: async ({ documentId, startLine, endLine }) => {
       try {
@@ -2553,20 +2856,24 @@ ALTERNATIVES:
         const count = endLine - startLine + 1;
 
         return {
-          content: [{
-            type: 'text',
-            text: `Wrapped ${count} line(s) in blockquote (lines ${startLine}-${endLine})`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Wrapped ${count} line(s) in blockquote (lines ${startLine}-${endLine})`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error wrapping in blockquote: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error wrapping in blockquote: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   extract_blockquote: {
@@ -2609,7 +2916,7 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       startLine: z.number().int().positive().describe('First line to extract'),
-      endLine: z.number().int().positive().describe('Last line to extract'),
+      endLine: z.number().int().positive().describe('Last line to extract')
     },
     handler: async ({ documentId, startLine, endLine }) => {
       try {
@@ -2617,20 +2924,24 @@ ALTERNATIVES:
         const count = endLine - startLine + 1;
 
         return {
-          content: [{
-            type: 'text',
-            text: `Extracted ${count} line(s) from blockquote (lines ${startLine}-${endLine})`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Extracted ${count} line(s) from blockquote (lines ${startLine}-${endLine})`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error extracting blockquote: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error extracting blockquote: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   auto_format_code_blocks: {
@@ -2693,7 +3004,7 @@ ALTERNATIVES:
 - Manual extraction with extract_code_blocks then editing each
 - execute_sequence with find and replace operations`,
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
@@ -2701,28 +3012,34 @@ ALTERNATIVES:
 
         if (count === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: 'No code blocks needed formatting (all already have language tags or no detectable language)',
-            }],
+            content: [
+              {
+                type: 'text',
+                text: 'No code blocks needed formatting (all already have language tags or no detectable language)'
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Auto-formatted ${count} code block(s) with language tags`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Auto-formatted ${count} code block(s) with language tags`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error auto-formatting code blocks: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error auto-formatting code blocks: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -2787,37 +3104,54 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       searchText: z.string().describe('Text to search for'),
-      format: z.enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']).describe('Format to apply'),
-      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search (default: false)'),
+      format: z
+        .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+        .describe('Format to apply'),
+      caseSensitive: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Case-sensitive search (default: false)')
     },
     handler: async ({ documentId, searchText, format, caseSensitive = false }) => {
       try {
-        const count = tiptapClient.applyFormattingToMatches(documentId, searchText, format, caseSensitive);
+        const count = tiptapClient.applyFormattingToMatches(
+          documentId,
+          searchText,
+          format,
+          caseSensitive
+        );
 
         if (count === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: `No matches found for "${searchText}"`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No matches found for "${searchText}"`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Applied ${format} formatting to ${count} match(es) of "${searchText}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Applied ${format} formatting to ${count} match(es) of "${searchText}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error applying formatting to matches: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error applying formatting to matches: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   delete_all_matches: {
@@ -2867,7 +3201,11 @@ ALTERNATIVES:
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
       searchText: z.string().describe('Text to search for and delete'),
-      caseSensitive: z.boolean().optional().default(false).describe('Case-sensitive search (default: false)'),
+      caseSensitive: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Case-sensitive search (default: false)')
     },
     handler: async ({ documentId, searchText, caseSensitive = false }) => {
       try {
@@ -2875,28 +3213,34 @@ ALTERNATIVES:
 
         if (count === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: `No matches found for "${searchText}"`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No matches found for "${searchText}"`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Deleted ${count} occurrence(s) of "${searchText}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Deleted ${count} occurrence(s) of "${searchText}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error deleting matches: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error deleting matches: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   // ============================================================================
@@ -2951,7 +3295,7 @@ WORKFLOW:
 compute_diff → review changes → apply_patch or manual merge`,
     inputSchema: {
       sourceDocId: z.string().describe('Source document ID'),
-      targetDocId: z.string().describe('Target document ID to compare against'),
+      targetDocId: z.string().describe('Target document ID to compare against')
     },
     handler: async ({ sourceDocId, targetDocId }) => {
       try {
@@ -2963,7 +3307,7 @@ compute_diff → review changes → apply_patch or manual merge`,
           `Added: ${diff.added.length} lines`,
           `Removed: ${diff.removed.length} lines`,
           `Modified: ${diff.modified.length} lines`,
-          ``,
+          ``
         ];
 
         if (diff.added.length > 0) {
@@ -2992,20 +3336,24 @@ compute_diff → review changes → apply_patch or manual merge`,
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: summary.join('\n'),
-          }],
+          content: [
+            {
+              type: 'text',
+              text: summary.join('\n')
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error computing diff: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error computing diff: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   apply_patch: {
@@ -3068,46 +3416,52 @@ ALTERNATIVES:
 - Manual insert_lines + delete_lines loop (200+ tokens)`,
     inputSchema: {
       documentId: z.string().describe('Document identifier'),
-      patch: z.object({
-        operations: z.array(
-          z.union([
-            z.object({
-              type: z.literal('insert'),
-              line: z.number().int().positive(),
-              content: z.string(),
-            }),
-            z.object({
-              type: z.literal('delete'),
-              line: z.number().int().positive(),
-            }),
-            z.object({
-              type: z.literal('replace'),
-              line: z.number().int().positive(),
-              content: z.string(),
-            }),
-          ])
-        ),
-      }).describe('Patch with operations to apply'),
+      patch: z
+        .object({
+          operations: z.array(
+            z.union([
+              z.object({
+                type: z.literal('insert'),
+                line: z.number().int().positive(),
+                content: z.string()
+              }),
+              z.object({
+                type: z.literal('delete'),
+                line: z.number().int().positive()
+              }),
+              z.object({
+                type: z.literal('replace'),
+                line: z.number().int().positive(),
+                content: z.string()
+              })
+            ])
+          )
+        })
+        .describe('Patch with operations to apply')
     },
     handler: async ({ documentId, patch }) => {
       try {
         tiptapClient.applyPatch(documentId, patch);
 
         return {
-          content: [{
-            type: 'text',
-            text: `Applied patch with ${patch.operations.length} operation(s) to "${documentId}"`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Applied patch with ${patch.operations.length} operation(s) to "${documentId}"`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error applying patch: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error applying patch: ${error.message}`
+            }
+          ]
         };
       }
-    },
+    }
   },
 
   get_changed_lines: {
@@ -3158,7 +3512,7 @@ ALTERNATIVES:
 WORKFLOW:
 get_changed_lines → get_lines(range) → review changes`,
     inputSchema: {
-      documentId: z.string().describe('Document identifier'),
+      documentId: z.string().describe('Document identifier')
     },
     handler: async ({ documentId }) => {
       try {
@@ -3166,27 +3520,33 @@ get_changed_lines → get_lines(range) → review changes`,
 
         if (changedLines.length === 0) {
           return {
-            content: [{
-              type: 'text',
-              text: `No changes detected in "${documentId}"`,
-            }],
+            content: [
+              {
+                type: 'text',
+                text: `No changes detected in "${documentId}"`
+              }
+            ]
           };
         }
 
         return {
-          content: [{
-            type: 'text',
-            text: `Changed lines in "${documentId}": ${changedLines.join(', ')}\n\nTotal: ${changedLines.length} line(s) modified`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Changed lines in "${documentId}": ${changedLines.join(', ')}\n\nTotal: ${changedLines.length} line(s) modified`
+            }
+          ]
         };
       } catch (error: any) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error getting changed lines: ${error.message}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error getting changed lines: ${error.message}`
+            }
+          ]
         };
       }
-    },
-  },
+    }
+  }
 };

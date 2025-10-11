@@ -1,10 +1,10 @@
-import { tiptapTools } from "./tiptap.js";
-import { z } from "zod";
-import { FastMCP } from "fastmcp";
+import { tiptapTools } from './tiptap.js';
+import { z } from 'zod';
+import { FastMCP } from 'fastmcp';
 
 // Central tool registry
 export const toolRegistry: Record<string, any> = {
-  ...tiptapTools,
+  ...tiptapTools
 };
 
 // Helper to register tools with MCP server
