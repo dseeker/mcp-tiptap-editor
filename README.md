@@ -264,6 +264,8 @@ This MCP server is designed for local-only use via standard input/output (STDIO)
 
 ## Installation
 
+### From Source (for Developers)
+
 ```bash
 # Clone repository
 git clone https://github.com/yourusername/mcp-tiptap-editor.git
@@ -280,7 +282,14 @@ npm run build
 
 ## Usage
 
-### Claude Desktop Configuration
+This MCP server can be integrated with any AI assistant that supports the Model Context Protocol. Below are configuration instructions for common tools.
+
+### Claude Desktop
+
+Claude Desktop uses a `claude_desktop_config.json` file, typically located in your user configuration directory. Add the `mcpServers` block to this file.
+
+**Recommended (run from NPM):**
+This configuration uses `npx` to automatically download and run the latest version of the editor from the NPM registry.
 
 ```json
 {
