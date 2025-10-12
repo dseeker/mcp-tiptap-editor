@@ -1,11 +1,11 @@
-import { tiptapTools } from './tiptap.js';
+import { tiptapGroupedTools } from './tiptap-grouped.js';
 import { z } from 'zod';
 import { FastMCP } from 'fastmcp';
 
-// Central tool registry
-export const toolRegistry: Record<string, any> = {
-  ...tiptapTools
-};
+// Central tool registry - grouped tools for better AI discoverability
+export const toolRegistry: Record<string, any> = Object.fromEntries(
+  tiptapGroupedTools.map((tool) => [tool.name, tool])
+);
 
 // Helper to register tools with MCP server
 export function registerTools(server: FastMCP): void {
@@ -13,9 +13,11 @@ export function registerTools(server: FastMCP): void {
     server.addTool({
       name,
       description: tool.description,
-      parameters: z.object(tool.inputSchema),
+      parameters: tool.inputSchema,
       annotations: tool.annotations,
       execute: tool.handler
     });
   });
+
+  console.log(`Registered ${Object.keys(toolRegistry).length} grouped tools`);
 }

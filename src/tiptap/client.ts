@@ -1391,6 +1391,52 @@ class TipTapClient {
   }
 
   /**
+   * Get hierarchical document structure from headings
+   */
+  getDocumentStructure(documentId: string): Array<{
+    line: number;
+    level: number;
+    text: string;
+    children: any[];
+  }> {
+    const flatToc = this.getTableOfContents(documentId);
+
+    if (flatToc.length === 0) {
+      return [];
+    }
+
+    // Build hierarchical structure
+    const root: any[] = [];
+    const stack: any[] = [];
+
+    for (const heading of flatToc) {
+      const node = {
+        line: heading.line,
+        level: heading.level,
+        text: heading.text,
+        children: []
+      };
+
+      // Pop stack until we find parent level
+      while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) {
+        stack.pop();
+      }
+
+      // Add to parent's children or root
+      if (stack.length === 0) {
+        root.push(node);
+      } else {
+        stack[stack.length - 1].children.push(node);
+      }
+
+      // Push current node to stack
+      stack.push(node);
+    }
+
+    return root;
+  }
+
+  /**
    * Normalize whitespace (collapse multiple blank lines to single)
    */
   normalizeWhitespace(documentId: string): void {
@@ -1883,6 +1929,113 @@ class TipTapClient {
     }
 
     log.info(`Applied patch with ${operations.length} operations`);
+  }
+
+  // ============================================================================
+  // Text Transformation Operations
+  // ============================================================================
+
+  /**
+   * Transform text in range with various operations
+   */
+  transformText(
+    documentId: string,
+    range: Range,
+    transformation:
+      | 'uppercase'
+      | 'lowercase'
+      | 'titlecase'
+      | 'camelcase'
+      | 'snakecase'
+      | 'kebabcase'
+      | 'slugify'
+      | 'reverse'
+  ): void {
+    const text = this.getTextInRange(documentId, range);
+    let transformed: string;
+
+    switch (transformation) {
+      case 'uppercase':
+        transformed = text.toUpperCase();
+        break;
+      case 'lowercase':
+        transformed = text.toLowerCase();
+        break;
+      case 'titlecase':
+        transformed = text.replace(/\w\S*/g, (txt) =>
+          txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase()
+        );
+        break;
+      case 'camelcase':
+        transformed = text
+          .replace(/(?:^\w|[A-Z]|\b\w)/g, (letter, index) =>
+            index === 0 ? letter.toLowerCase() : letter.toUpperCase()
+          )
+          .replace(/\s+/g, '');
+        break;
+      case 'snakecase':
+        transformed = text
+          .replace(/\s+/g, '_')
+          .replace(/([A-Z])/g, '_$1')
+          .toLowerCase()
+          .replace(/^_/, '');
+        break;
+      case 'kebabcase':
+        transformed = text
+          .replace(/\s+/g, '-')
+          .replace(/([A-Z])/g, '-$1')
+          .toLowerCase()
+          .replace(/^-/, '');
+        break;
+      case 'slugify':
+        transformed = text
+          .toLowerCase()
+          .replace(/[^\w\s-]/g, '')
+          .replace(/\s+/g, '-')
+          .replace(/-+/g, '-')
+          .trim();
+        break;
+      case 'reverse':
+        transformed = text.split('').reverse().join('');
+        break;
+    }
+
+    this.replaceRange(documentId, range, transformed);
+    log.info(`Transformed text with ${transformation} in document ${documentId}`);
+  }
+
+  /**
+   * Sort lines in range
+   */
+  sortLines(documentId: string, startLine: number, endLine: number, descending = false): void {
+    const lines = this.getLines(documentId, startLine, endLine);
+    const sorted = descending ? lines.sort().reverse() : lines.sort();
+
+    // Delete original lines
+    this.deleteLines(documentId, startLine, endLine);
+    // Insert sorted lines
+    this.insertLines(documentId, startLine, sorted);
+
+    log.info(
+      `Sorted lines ${startLine}-${endLine} ${descending ? 'descending' : 'ascending'} in document ${documentId}`
+    );
+  }
+
+  /**
+   * Remove duplicate lines in range
+   */
+  deduplicateLines(documentId: string, startLine: number, endLine: number): void {
+    const lines = this.getLines(documentId, startLine, endLine);
+    const unique = [...new Set(lines)];
+
+    // Delete original lines
+    this.deleteLines(documentId, startLine, endLine);
+    // Insert unique lines
+    this.insertLines(documentId, startLine, unique);
+
+    log.info(
+      `Deduplicated lines ${startLine}-${endLine} (removed ${lines.length - unique.length} duplicates) in document ${documentId}`
+    );
   }
 
   /**

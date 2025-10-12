@@ -1,10 +1,10 @@
 /**
- * Simple smoke tests for TipTap integration
+ * Simple smoke tests for TipTap integration with grouped tools
  */
 
 import { describe, test, expect, afterEach } from 'bun:test';
 import { tiptapClient } from '../tiptap/client';
-import { tiptapTools } from '../tools/tiptap';
+import { documentTool } from '../tools/document';
 
 describe('TipTap Simple Integration', () => {
   const testDocId = 'smoke-test';
@@ -47,11 +47,12 @@ describe('TipTap Simple Integration', () => {
     expect(docs).toContain('doc2');
   });
 
-  test('MCP get_document_content tool should work', async () => {
+  test('MCP document tool should work', async () => {
     tiptapClient.createDocument(testDocId, 'Test content');
 
-    const result = await tiptapTools.get_document_content.handler({
+    const result = await documentTool.handler({
       documentId: testDocId,
+      operation: 'get_content',
       format: 'text'
     });
 

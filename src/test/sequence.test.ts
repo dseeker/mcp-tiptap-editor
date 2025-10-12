@@ -1,0 +1,258 @@
+/**
+ * Tests for execute_sequence tool
+ */
+
+import { describe, test, expect, afterEach } from 'bun:test';
+import { sequenceTool } from '../tools/sequence';
+import { tiptapClient } from '../tiptap/client';
+
+describe('Execute Sequence Tool', () => {
+  const testDocId = 'test-sequence-doc';
+
+  afterEach(() => {
+    tiptapClient.cleanup();
+  });
+
+  test('should execute multiple edit operations in sequence', async () => {
+    // Create test document
+    tiptapClient.createDocument(testDocId, 'Hello world\nThis is a test\nEnd of document');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'edit',
+          operation: 'insert_text',
+          params: {
+            text: 'NEW LINE\n',
+            position: { line: 1, column: 1 }
+          }
+        },
+        {
+          tool: 'edit',
+          operation: 'replace_range',
+          params: {
+            range: {
+              from: { line: 4, column: 1 },
+              to: { line: 4, column: 5 }
+            },
+            text: 'That'
+          }
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Executed 2 operation(s) successfully');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).toContain('NEW LINE');
+    expect(content).toContain('That is a test');
+  });
+
+  test('should execute clipboard operations in sequence (cut and paste)', async () => {
+    tiptapClient.createDocument(testDocId, 'Line 1\nLine 2\nLine 3');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'clipboard',
+          operation: 'cut_text',
+          params: {
+            range: {
+              from: { line: 2, column: 1 },
+              to: { line: 2, column: 7 }
+            }
+          }
+        },
+        {
+          tool: 'clipboard',
+          operation: 'paste_text',
+          params: {
+            position: { line: 1, column: 1 }
+          }
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Executed 2 operation(s) successfully');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).toContain('Line 2');
+  });
+
+  test('should execute format operations in sequence', async () => {
+    tiptapClient.createDocument(testDocId, 'Line 1  \nLine 2   \n\n\nLine 3');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'format',
+          operation: 'trim_trailing',
+          params: {}
+        },
+        {
+          tool: 'format',
+          operation: 'normalize_whitespace',
+          params: { maxBlankLines: 1 }
+        },
+        {
+          tool: 'format',
+          operation: 'ensure_newline',
+          params: {}
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Executed 3 operation(s) successfully');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).not.toContain('  \n');
+    expect(content).toMatch(/\n$/); // Ends with newline
+  });
+
+  test('should abort on first error and return partial results', async () => {
+    tiptapClient.createDocument(testDocId, 'Test content');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'edit',
+          operation: 'insert_text',
+          params: {
+            text: 'Step 1\n',
+            position: { line: 1, column: 1 }
+          }
+        },
+        {
+          tool: 'edit',
+          operation: 'invalid_operation',
+          params: {}
+        },
+        {
+          tool: 'edit',
+          operation: 'insert_text',
+          params: {
+            text: 'Step 3\n',
+            position: { line: 1, column: 1 }
+          }
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Sequence aborted at step 2');
+    expect(result.content[0].text).toContain('Completed steps:');
+    expect(result.content[0].text).toContain('1. edit.insert_text');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).toContain('Step 1');
+    expect(content).not.toContain('Step 3'); // Should not execute
+  });
+
+  test('should handle search and edit in sequence', async () => {
+    tiptapClient.createDocument(testDocId, 'apple pie\ncherry pie\napple cake');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'search',
+          operation: 'find_text',
+          params: {
+            searchText: 'apple',
+            caseSensitive: true
+          }
+        },
+        {
+          tool: 'edit',
+          operation: 'replace_all',
+          params: {
+            searchText: 'apple',
+            replaceText: 'banana',
+            caseSensitive: true
+          }
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Executed 2 operation(s) successfully');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).toContain('banana');
+    expect(content).not.toContain('apple');
+  });
+
+  test('should handle unknown tool group error', async () => {
+    tiptapClient.createDocument(testDocId, 'Test content');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'nonexistent_tool',
+          operation: 'some_operation',
+          params: {}
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Sequence aborted at step 1');
+    expect(result.content[0].text).toContain('Unknown tool group: nonexistent_tool');
+  });
+
+  test('should execute complex multi-tool workflow', async () => {
+    tiptapClient.createDocument(testDocId, '# Header\nContent here');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        {
+          tool: 'edit',
+          operation: 'insert_lines',
+          params: {
+            line: 2,
+            lines: ['Introduction', '']
+          }
+        },
+        {
+          tool: 'format',
+          operation: 'apply_style',
+          params: {
+            range: {
+              from: { line: 2, column: 1 },
+              to: { line: 2, column: 13 }
+            },
+            format: 'bold'
+          }
+        },
+        {
+          tool: 'edit',
+          operation: 'insert_lines',
+          params: {
+            line: 5,
+            lines: ['## Subsection', 'More content']
+          }
+        }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Executed 3 operation(s) successfully');
+
+    const content = tiptapClient.getContent(testDocId, 'text');
+    expect(content).toContain('Introduction');
+    expect(content).toContain('## Subsection');
+  });
+
+  test('should handle empty operations array', async () => {
+    tiptapClient.createDocument(testDocId, 'Test content');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: []
+    });
+
+    expect(result.content[0].text).toContain('Executed 0 operation(s) successfully');
+  });
+});

@@ -44,97 +44,219 @@ The primary advantage of this MCP server is **token efficiency**. By performing 
 - **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
 - **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.## MCP Tools
 
-The server provides a rich set of tools for AI assistants, categorized by function.
+The server provides **9 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
 
-### Document Management
-- `load_from_file`: Load document content from a file.
-- `save_to_file`: Save document content to a file.
-- `get_document_content`: Retrieve current document content in various formats (text, html, json).
-- `get_document_info`: Get document statistics (lines, words, etc.), with an option for detailed markdown analysis.
-- `list_documents`: List all active document IDs.
-- `delete_document`: Close and delete a document instance.
+### Tool Groups Overview
 
-### Editing & Text Manipulation
-- `insert_text`: Insert text at a precise line:column position.
-- `delete_range`: Delete text within a specific character-level range.
-- `replace_range`: Replace text in a specific range.
-- `replace_all`: Replace all occurrences of a search text.
-- `delete_all_matches`: Delete all occurrences of a search text.
+| Tool Group | Operations Count | Purpose |
+|:-----------|:-----------------|:--------|
+| **document** | 8 | Document lifecycle (load, save, get_content, get_info, list, delete, compute_diff, apply_patch) |
+| **edit** | 9 | Direct text manipulation (insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines) |
+| **clipboard** | 6 | Cut/copy/paste operations (cut_text, copy_text, paste_text, cut_block, copy_block, paste_block) |
+| **search** | 5 | Find and locate content (find_text, find_heading, format_matches, delete_matches, get_changes) |
+| **navigate** | 10 | Navigate document structure (get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection) |
+| **structure** | 9 | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate, auto_format_code, update_toc, get_statistics) |
+| **format** | 24 | Text styling and transformation (apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment) |
+| **history** | 3 | Undo/redo operations (undo, redo, get_history) |
+| **sequence** | 1 | Batch operations (execute a sequence of operations atomically) |
 
-### Clipboard Operations
-- `cut_text`: Cut a text range to the clipboard.
-- `copy_text`: Copy a text range to the clipboard.
-- `paste_text`: Paste clipboard content at a position.
-- `cut_block`: Cut an entire markdown block (by heading) to the clipboard.
-- `copy_block`: Copy an entire markdown block to the clipboard.
-- `paste_block`: Paste a block from the clipboard.### Selection & Navigation
-- `get_text_in_range`: Get the text content within a specific range.
-- `select_paragraph_at_line`: Get the range of the paragraph at a given line.
-- `select_word_at_position`: Get the range of the word at a given position.
-- `expand_selection`: Intelligently expand a selection to the next semantic boundary (word, sentence, paragraph).
-- `find_text`: Find all occurrences of text and return their positions.
-- `find_heading`: Find a heading by its text and return its line number and level.
+### Usage Pattern
 
-### Line-based Operations
-- `get_lines`: Get a specific range of lines.
-- `insert_lines`: Insert an array of lines at a specific position.
-- `delete_lines`: Delete a range of lines.
-- `move_lines`: Move a range of lines to a new position.
-- `indent_lines`: Indent a range of lines.
-- `dedent_lines`: Dedent a range of lines.
-- `comment_lines`: Add comment syntax to a range of lines.
-- `uncomment_lines`: Remove comment syntax from a range of lines.
+All grouped tools follow this pattern:
 
-### Markdown & Formatting
-- `apply_formatting`: Apply formatting (bold, italic, etc.) to a text range.
-- `apply_formatting_to_matches`: Apply formatting to all matches of a search.
-- `promote_heading`: Decrease a heading's level (e.g., h3 -&gt; h2).
-- `demote_heading`: Increase a heading's level (e.g., h2 -&gt; h3).
-- `convert_to_list`: Convert a range of lines to a bullet or numbered list.
-- `convert_list_type`: Toggle a list between bullet and numbered formats.
-- `wrap_in_blockquote`: Wrap a range of lines in a blockquote.
-- `extract_blockquote`: Remove blockquote formatting from a range of lines.
-- `auto_format_code_blocks`: Automatically detect and add language tags to code blocks.
-- `convert_heading_levels`: Change all headings of one level to another.### Structural Analysis & Navigation
-- `get_table_of_contents`: Extract a table of contents with all headings.
-- `get_block_boundaries`: Get the start and end lines for a markdown block.
-- `get_block`: Get the content of an entire markdown section by its heading.
-- `move_block`: Move an entire markdown section to a new position.
-- `get_next_heading`: Find the next heading from a given line.
-- `get_previous_heading`: Find the previous heading from a given line.
-- `get_parent_heading`: Find the parent heading in the hierarchy.
-- `get_sibling_headings`: Find all sibling headings under the same parent.
+```typescript
+// Example: Get document content
+{
+  "tool": "document",
+  "documentId": "my-doc",
+  "operation": "get_content",
+  "format": "text"  // operation-specific parameters
+}
 
-### Extraction
-- `extract_code_blocks`: Get all code blocks with their language and content.
-- `extract_links`: Get all links with their text and URL.
-- `extract_images`: Get all image references.
+// Example: Replace all occurrences
+{
+  "tool": "edit",
+  "documentId": "my-doc",
+  "operation": "replace_all",
+  "searchText": "foo",
+  "replaceText": "bar",
+  "caseSensitive": false
+}
 
-### Whitespace & Utilities
-- `normalize_whitespace`: Collapse multiple blank lines into a single one.
-- `trim_trailing_whitespace`: Remove trailing whitespace from all lines.
-- `ensure_final_newline`: Ensure the document ends with a newline.
-- `validate_markdown`: Check for markdown syntax errors.
+// Example: Move lines
+{
+  "tool": "edit",
+  "documentId": "my-doc",
+  "operation": "move_lines",
+  "startLine": 10,
+  "endLine": 15,
+  "targetLine": 5
+}
+```
 
-### History & Versioning
-- `undo`: Undo the last operation.
-- `redo`: Redo the last undone operation.
-- `get_history`: Get the current undo/redo status.
-- `compute_diff`: Compute the line-level difference between two documents.
-- `apply_patch`: Apply a set of insert/delete/replace operations to a document.
-- `get_changed_lines`: Get the line numbers that have changed since the document was created.
+### Detailed Tool Operations
 
-### Advanced Operations
-- `execute_sequence`: Execute a sequence of multiple tool calls in a single transaction.## Architecture
+<details>
+<summary><b>document</b> - Document Management (8 operations)</summary>
+
+- **load_from_file**: Load document from filesystem
+- **save_to_file**: Save document to filesystem
+- **get_content**: Retrieve content (text/html/json format)
+- **get_info**: Get statistics (lines, words, characters)
+- **list**: List all active document IDs
+- **delete**: Close and remove document
+- **compute_diff**: Calculate line-level diff between two documents
+- **apply_patch**: Apply insert/delete/replace operations
+</details>
+
+<details>
+<summary><b>edit</b> - Text Editing (9 operations)</summary>
+
+- **insert_text**: Insert at line:column position
+- **delete_range**: Delete character-level range
+- **replace_range**: Replace specific range
+- **replace_all**: Replace all text occurrences
+- **get_text_range**: Extract text from range
+- **get_lines**: Get specific line range
+- **insert_lines**: Insert array of lines
+- **delete_lines**: Delete line range
+- **move_lines**: Move lines to new position
+</details>
+
+<details>
+<summary><b>clipboard</b> - Clipboard Operations (6 operations)</summary>
+
+- **cut_text**: Cut text range to clipboard
+- **copy_text**: Copy text range to clipboard
+- **paste_text**: Paste at position
+- **cut_block**: Cut markdown block by heading
+- **copy_block**: Copy markdown block
+- **paste_block**: Paste block at line
+</details>
+
+<details>
+<summary><b>search</b> - Search & Find (5 operations)</summary>
+
+- **find_text**: Find all text occurrences with positions
+- **find_heading**: Find heading by text, return line and level
+- **format_matches**: Apply formatting to all matches
+- **delete_matches**: Delete all text matches
+- **get_changes**: Get line numbers that changed
+</details>
+
+<details>
+<summary><b>navigate</b> - Navigation (10 operations)</summary>
+
+- **get_next**: Get next heading from position
+- **get_previous**: Get previous heading from position
+- **get_parent**: Get parent heading in hierarchy
+- **get_siblings**: Get sibling headings
+- **get_boundaries**: Get block start/end lines
+- **get_block**: Get markdown section by heading
+- **move_block**: Move markdown section
+- **select_paragraph**: Get paragraph range at line
+- **select_word**: Get word range at position
+- **expand_selection**: Expand to word/sentence/paragraph
+</details>
+
+<details>
+<summary><b>structure</b> - Structure Analysis (9 operations)</summary>
+
+- **get_toc**: Extract table of contents
+- **get_hierarchy**: Get document heading hierarchy
+- **extract_code**: Get all code blocks with language
+- **extract_links**: Get all links with URLs
+- **extract_images**: Get all image references
+- **validate**: Check markdown syntax
+- **auto_format_code**: Auto-detect code block languages
+- **update_toc**: Generate/update table of contents
+- **get_statistics**: Get detailed document statistics
+</details>
+
+<details>
+<summary><b>format</b> - Formatting & Transformation (24 operations)</summary>
+
+**Styling:**
+- **apply_style**: Apply bold/italic/strike/code to range
+- **apply_heading**: Convert line to heading (h1-h6)
+- **convert_levels**: Change heading levels (h2→h3, etc.)
+
+**Layout:**
+- **indent**: Indent line range
+- **dedent**: Dedent line range
+- **to_list**: Convert lines to bullet/numbered list
+- **toggle_list_type**: Toggle bullet ↔ numbered
+- **wrap_quote**: Wrap lines in blockquote
+- **extract_quote**: Remove blockquote formatting
+- **toggle_comment**: Add/remove comment syntax
+
+**Text Transformation:**
+- **uppercase**: Transform to UPPERCASE
+- **lowercase**: Transform to lowercase
+- **titlecase**: Transform To Title Case
+- **camelcase**: Transform toCamelCase
+- **snakecase**: Transform to_snake_case
+- **kebabcase**: Transform to-kebab-case
+- **slugify**: Transform to-url-slug
+- **reverse**: Reverse text
+
+**Utilities:**
+- **sort_lines**: Sort lines alphabetically
+- **deduplicate_lines**: Remove duplicate lines
+- **normalize_whitespace**: Collapse blank lines
+- **trim_trailing**: Remove trailing whitespace
+- **ensure_newline**: Ensure final newline
+</details>
+
+<details>
+<summary><b>history</b> - History Operations (3 operations)</summary>
+
+- **undo**: Undo last operation
+- **redo**: Redo last undone operation
+- **get_history**: Get undo/redo availability status
+</details>
+
+<details>
+<summary><b>sequence</b> - Batch Operations</summary>
+
+Execute multiple operations atomically in sequence. Aborts on first error.
+
+```typescript
+{
+  "tool": "execute_sequence",
+  "documentId": "my-doc",
+  "operations": [
+    { "tool": "clipboard", "operation": "cut_text", "params": { "range": {...} } },
+    { "tool": "clipboard", "operation": "paste_text", "params": { "position": {...} } }
+  ]
+}
+```
+
+**Token Efficiency**: 3-5 operations in one call saves ~50-100 tokens vs individual calls.
+</details>## Architecture
 
 This MCP server is designed for local-only use via standard input/output (STDIO), ensuring fast, low-latency communication with clients like Claude Desktop without the need for an HTTP server.
 
 **Core Components**:
 - `src/index.ts`: The main FastMCP server that manages tool definitions and communication.
 - `src/tiptap/client.ts`: A powerful wrapper around a headless TipTap editor instance. It uses JSDOM to run in a Node.js environment and handles all core document manipulations.
-- `src/tools/tiptap.ts`: Contains the definitions for all 69 MCP tools, mapping user-friendly commands to the underlying `tiptapClient` methods.
+- `src/tools/`: Grouped tool definitions organized by operation type:
+  - `document.ts` - Document lifecycle operations
+  - `edit.ts` - Text editing operations
+  - `clipboard.ts` - Cut/copy/paste operations
+  - `search.ts` - Search and find operations
+  - `navigate.ts` - Navigation operations
+  - `structure.ts` - Structure analysis operations
+  - `format.ts` - Formatting and transformation operations
+  - `history.ts` - Undo/redo operations
+  - `sequence.ts` - Batch operation execution
+  - `tiptap-grouped.ts` - Exports all grouped tools
+  - `index.ts` - Tool registry and MCP server registration
 
-**Key Features**:
+**Design Philosophy**:
+- **Grouped Tools**: 9 tool groups instead of 65 flat tools for better AI discoverability (8x reduction in top-level tools)
+- **Operation Parameter**: Each tool group uses an `operation` enum to specify the specific action
+- **Token Efficiency**: Atomic operations save 83-96% tokens vs regenerating content
 - **Line:Column Addressing**: All operations use a human-readable, 1-indexed `{line, column}` coordinate system for intuitive text manipulation.
 - **Per-Document Instances**: The server can manage multiple independent document sessions, each with its own content, clipboard, and history.
 - **Built-in History**: TipTap automatically maintains an undo/redo history (up to 100 operations deep) for each document.
@@ -176,19 +298,44 @@ Add to your Claude Desktop config (`claude_desktop_config.json`):
 ### Example Workflows
 
 **Move paragraph without rewriting:**
-```
-1. load_from_file with initial content
-2. find_heading "Introduction" → gets line 5
-3. find_heading "Conclusion" → gets line 50
-4. move_block "Introduction" to line 50
+```typescript
+// 1. Load document
+document.load_from_file({ documentId: "article", filePath: "article.md" })
+
+// 2. Find section locations
+search.find_heading({ documentId: "article", operation: "find_heading", text: "Introduction" }) // → line 5
+search.find_heading({ documentId: "article", operation: "find_heading", text: "Conclusion" }) // → line 50
+
+// 3. Move the Introduction section
+navigate.move_block({ documentId: "article", operation: "move_block", headingText: "Introduction", targetLine: 50 })
 ```
 
 **Surgical word replacement:**
+```typescript
+// 1. Load document
+document.load_from_file({ documentId: "article", filePath: "article.md" })
+
+// 2. Find all occurrences
+search.find_text({ documentId: "article", operation: "find_text", searchText: "algorithm" }) // → returns positions
+
+// 3. Select word at first occurrence
+navigate.select_word({ documentId: "article", operation: "select_word", line: 12, column: 15 }) // → returns range
+
+// 4. Replace with new text
+edit.replace_range({ documentId: "article", operation: "replace_range", range: {...}, text: "method" })
 ```
-1. load_from_file "article.md"
-2. find_text "algorithm" → returns all positions
-3. select_word_at_position at first occurrence (line 12, col 15)
-4. replace_range with "method"
+
+**Batch formatting cleanup:**
+```typescript
+// Execute multiple operations atomically
+execute_sequence({
+  documentId: "article",
+  operations: [
+    { tool: "format", operation: "normalize_whitespace", params: {} },
+    { tool: "format", operation: "trim_trailing", params: {} },
+    { tool: "format", operation: "ensure_newline", params: {} }
+  ]
+})
 ```
 
 ## Development
