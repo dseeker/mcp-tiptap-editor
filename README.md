@@ -282,22 +282,96 @@ npm run build
 
 ### Claude Desktop Configuration
 
-Add to your Claude Desktop config (`claude_desktop_config.json`):
-
 ```json
 {
   "mcpServers": {
     "tiptap-editor": {
-      "command": "node",
-      "args": ["/path/to/mcp-tiptap-editor/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "mcp-tiptap-editor"]
     }
   }
 }
 ```
 
+**For Developers (run from source):**
+If you are developing the server locally, point the command to your build output.
+
+```json
+{
+  "mcpServers": {
+    "tiptap-editor": {
+      "command": "bun",
+      "args": ["/path/to/your/mcp-tiptap-editor/dist/index.js"]
+    }
+  }
+}
+```
+
+### Claude Code CLI (`claude-code`)
+
+the quickest way to add the server is with the `claude mcp add` command:
+
+```bash
+claude mcp add mcp-tiptap-editor --scope user -- npx -y mcp-tiptap-editor
+```
+You can verify the installation by running `claude mcp list`.
+
+### AI Assistant Integration
+
+This tool can be integrated with any AI assistant that supports the Model Context Protocol (MCP).
+
+#### **Manual Configuration (All Other Tools)**
+
+For most other tools, you will need to add the following JSON object to their respective configuration files.
+
+**1. The MCP Server Object**
+
+Copy this JSON snippet. This is the only configuration you need.
+
+```json
+{
+  "mcpServers": {
+    "mcp-tiptap-editor": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-tiptap-editor"
+      ]
+    }
+  }
+}
+```
+
+**2. Locate Your Tool's Configuration File**
+
+Find the appropriate configuration file for your tool and paste the `mcpServers` object into it.
+
+*   **Claude (Manual):**
+    *   **Linux:** `~/.config/Claude/claude_desktop_config.json`
+    *   **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+    *   **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+*   **Google Gemini CLI:** `~/.gemini/settings.json`
+*   **Windsurf (Codium):** `~/.codeium/windsurf/mcp_config.json`
+*   **Roo Code:** `cline_mcp_settings.json` (location may vary)
+
+#### **GUI-Based Setup**
+
+Some tools allow you to add MCP servers through their settings interface.
+
+*   **Cursor:**
+    1.  Go to `File > Settings > MCP Tools`.
+    2.  Click "Add Custom MCP".
+    3.  Enter the **Name** (`mcp-tiptap-editor`), **Command** (`npx`), and **Args** (`-y`, `mcp-tiptap-editor`).
+
+*   **JetBrains AI Assistant (IntelliJ, PyCharm, etc.):**
+    1.  Go to `Settings > Tools > AI Assistant > Model Context Protocol (MCP)`.
+    2.  Add a new server with the same command and arguments.
+
+After adding the configuration, you may need to restart the tool or use a built-in "refresh" command to load the `mcp-tiptap-editor`.
+
 ### Example Workflows
 
-**Move paragraph without rewriting:**
+**Move a paragraph without rewriting:**
 ```typescript
 // 1. Load document
 document.load_from_file({ documentId: "article", filePath: "article.md" })
