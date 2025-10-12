@@ -25,103 +25,120 @@ TipTap provides:
 - **Headless architecture**: No DOM required - perfect for server-side operations
 - **Virtual document**: Instantiate editors in Node.js without a browser
 - **Atomic operations**: Precise transformations tracked by line/column
-- **Extensible**: Rich ecosystem of extensions for various text operations
+- **Extensible**: Rich ecosystem of extensions for various text operations## Use Cases
 
-## Use Cases
+The primary advantage of this MCP server is **token efficiency**. By performing surgical, atomic operations, AI assistants can make complex changes to documents with minimal token overhead, leading to faster response times and lower API costs.
 
-### Token Efficiency
-```
-Traditional: "Rewrite this 500-word paragraph with X changed"
-→ Costs: ~600 tokens (regenerating entire paragraph)
+### Token Savings Examples
 
-TipTap MCP: "Cut line 15-18, paste above line 10"
-→ Costs: ~20 tokens (surgical operation)
-```
+| Operation | Traditional Regeneration | TipTap MCP Tool | Token Savings |
+| :--- | :--- | :--- | :--- |
+| **Move Paragraph** | Rewrite section (~500 tokens) | `move_lines` (~20 tokens) | **~96%** |
+| **Rename Variable** | Rewrite code block (~300 tokens) | `replace_all` (~50 tokens) | **~83%** |
+| **Indent 10 Lines** | Rewrite indented code (~150 tokens) | `indent_lines` (~20 tokens) | **~87%** |
+| **Format 5 Matches**| Find & rewrite 5 times (~200 tokens) | `apply_formatting_to_matches` (~25 tokens) | **~88%** |
 
-### Precise Editing
-- Move a paragraph above another without rewriting either
-- Change a single word at line 42, column 15
-- Insert a sentence between two existing sentences
-- Swap two sections without regenerating content
+### Common Workflows
+- **Precise Editing**: Change a single word at `line: 42, column: 15` without touching the rest of the sentence.
+- **Structural Reorganization**: Move the "Conclusion" section before the "Discussion" section using a single `move_block` command.
+- **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
+- **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.## MCP Tools
 
-### Format Preservation
-- Maintain existing formatting while making edits
-- Apply formatting to specific ranges
-- Track changes at document structure level
-
-## MCP Tools
-
-The server provides the following tools for AI assistants:
+The server provides a rich set of tools for AI assistants, categorized by function.
 
 ### Document Management
-- `create_document` - Initialize a new TipTap document
-- `load_document` - Load document from file
-- `save_document` - Save document to file
-- `get_document_content` - Retrieve current document content
+- `load_from_file`: Load document content from a file.
+- `save_to_file`: Save document content to a file.
+- `get_document_content`: Retrieve current document content in various formats (text, html, json).
+- `get_document_info`: Get document statistics (lines, words, etc.), with an option for detailed markdown analysis.
+- `list_documents`: List all active document IDs.
+- `delete_document`: Close and delete a document instance.
 
-### Selection & Navigation
-- `select_range` - Select text by line:column range
-- `get_selection` - Get current selection details
-- `find_text` - Search and return positions
-- `get_position_info` - Get line:column from offset or vice versa
+### Editing & Text Manipulation
+- `insert_text`: Insert text at a precise line:column position.
+- `delete_range`: Delete text within a specific character-level range.
+- `replace_range`: Replace text in a specific range.
+- `replace_all`: Replace all occurrences of a search text.
+- `delete_all_matches`: Delete all occurrences of a search text.
 
-### Editing Operations
-- `insert_text` - Insert at specific position
-- `delete_range` - Delete from line:column to line:column
-- `replace_range` - Replace selected range with new text
-- `cut_text` - Cut selected range to clipboard
-- `copy_text` - Copy selected range to clipboard
-- `paste_text` - Paste clipboard content at position
+### Clipboard Operations
+- `cut_text`: Cut a text range to the clipboard.
+- `copy_text`: Copy a text range to the clipboard.
+- `paste_text`: Paste clipboard content at a position.
+- `cut_block`: Cut an entire markdown block (by heading) to the clipboard.
+- `copy_block`: Copy an entire markdown block to the clipboard.
+- `paste_block`: Paste a block from the clipboard.### Selection & Navigation
+- `get_text_in_range`: Get the text content within a specific range.
+- `select_paragraph_at_line`: Get the range of the paragraph at a given line.
+- `select_word_at_position`: Get the range of the word at a given position.
+- `expand_selection`: Intelligently expand a selection to the next semantic boundary (word, sentence, paragraph).
+- `find_text`: Find all occurrences of text and return their positions.
+- `find_heading`: Find a heading by its text and return its line number and level.
 
-### Text Manipulation
-- `move_range` - Move text range to new position
-- `swap_ranges` - Swap two text ranges
-- `duplicate_range` - Duplicate a text range
+### Line-based Operations
+- `get_lines`: Get a specific range of lines.
+- `insert_lines`: Insert an array of lines at a specific position.
+- `delete_lines`: Delete a range of lines.
+- `move_lines`: Move a range of lines to a new position.
+- `indent_lines`: Indent a range of lines.
+- `dedent_lines`: Dedent a range of lines.
+- `comment_lines`: Add comment syntax to a range of lines.
+- `uncomment_lines`: Remove comment syntax from a range of lines.
 
-### Formatting
-- `apply_formatting` - Apply bold, italic, heading, etc.
-- `remove_formatting` - Strip formatting from range
-- `get_formatting` - Query formatting at position
+### Markdown & Formatting
+- `apply_formatting`: Apply formatting (bold, italic, etc.) to a text range.
+- `apply_formatting_to_matches`: Apply formatting to all matches of a search.
+- `promote_heading`: Decrease a heading's level (e.g., h3 -&gt; h2).
+- `demote_heading`: Increase a heading's level (e.g., h2 -&gt; h3).
+- `convert_to_list`: Convert a range of lines to a bullet or numbered list.
+- `convert_list_type`: Toggle a list between bullet and numbered formats.
+- `wrap_in_blockquote`: Wrap a range of lines in a blockquote.
+- `extract_blockquote`: Remove blockquote formatting from a range of lines.
+- `auto_format_code_blocks`: Automatically detect and add language tags to code blocks.
+- `convert_heading_levels`: Change all headings of one level to another.### Structural Analysis & Navigation
+- `get_table_of_contents`: Extract a table of contents with all headings.
+- `get_block_boundaries`: Get the start and end lines for a markdown block.
+- `get_block`: Get the content of an entire markdown section by its heading.
+- `move_block`: Move an entire markdown section to a new position.
+- `get_next_heading`: Find the next heading from a given line.
+- `get_previous_heading`: Find the previous heading from a given line.
+- `get_parent_heading`: Find the parent heading in the hierarchy.
+- `get_sibling_headings`: Find all sibling headings under the same parent.
+
+### Extraction
+- `extract_code_blocks`: Get all code blocks with their language and content.
+- `extract_links`: Get all links with their text and URL.
+- `extract_images`: Get all image references.
+
+### Whitespace & Utilities
+- `normalize_whitespace`: Collapse multiple blank lines into a single one.
+- `trim_trailing_whitespace`: Remove trailing whitespace from all lines.
+- `ensure_final_newline`: Ensure the document ends with a newline.
+- `validate_markdown`: Check for markdown syntax errors.
+
+### History & Versioning
+- `undo`: Undo the last operation.
+- `redo`: Redo the last undone operation.
+- `get_history`: Get the current undo/redo status.
+- `compute_diff`: Compute the line-level difference between two documents.
+- `apply_patch`: Apply a set of insert/delete/replace operations to a document.
+- `get_changed_lines`: Get the line numbers that have changed since the document was created.
 
 ### Advanced Operations
-- `split_paragraph` - Split at position
-- `join_paragraphs` - Merge adjacent paragraphs
-- `get_document_structure` - Get hierarchical outline
-- `transform_text` - Apply custom transformations
+- `execute_sequence`: Execute a sequence of multiple tool calls in a single transaction.## Architecture
 
-## Architecture
+This MCP server is designed for local-only use via standard input/output (STDIO), ensuring fast, low-latency communication with clients like Claude Desktop without the need for an HTTP server.
 
-### Virtual Editor
-The server creates headless TipTap instances using JSDOM for server-side operation:
+**Core Components**:
+- `src/index.ts`: The main FastMCP server that manages tool definitions and communication.
+- `src/tiptap/client.ts`: A powerful wrapper around a headless TipTap editor instance. It uses JSDOM to run in a Node.js environment and handles all core document manipulations.
+- `src/tools/tiptap.ts`: Contains the definitions for all 69 MCP tools, mapping user-friendly commands to the underlying `tiptapClient` methods.
 
-```typescript
-import { Editor } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import { JSDOM } from 'jsdom'
-
-// Create virtual DOM element
-const dom = new JSDOM('<!DOCTYPE html><div id="editor"></div>')
-const element = dom.window.document.querySelector('#editor')
-
-// Initialize headless editor
-const editor = new Editor({
-  element,
-  extensions: [StarterKit],
-  content: documentText
-})
-```
-
-### Position Tracking
-All operations use line:column coordinates for human-readable positioning:
-- `{ line: 5, column: 12 }` - Line 5, character 12
-- Automatic conversion to/from ProseMirror offsets
-- Range-based operations: `{ from: {line, col}, to: {line, col} }`
-
-### STDIO Transport
-Local-only MCP implementation using standard input/output:
-- No HTTP server required
-- Direct integration with Claude Desktop and other MCP clients
-- Fast, low-latency communication
+**Key Features**:
+- **Line:Column Addressing**: All operations use a human-readable, 1-indexed `{line, column}` coordinate system for intuitive text manipulation.
+- **Per-Document Instances**: The server can manage multiple independent document sessions, each with its own content, clipboard, and history.
+- **Built-in History**: TipTap automatically maintains an undo/redo history (up to 100 operations deep) for each document.
+- **Synchronous API**: The tool design ensures predictable, atomic operations, making it easier for AI assistants to reason about document state.
 
 ## Installation
 
@@ -160,20 +177,17 @@ Add to your Claude Desktop config (`claude_desktop_config.json`):
 
 **Move paragraph without rewriting:**
 ```
-1. create_document with initial content
-2. find_text "Introduction" → gets line 5
-3. find_text "Conclusion" → gets line 50
-4. select_range from line 5-8 (intro paragraph)
-5. cut_text
-6. select_range line 50, column 0
-7. paste_text
+1. load_from_file with initial content
+2. find_heading "Introduction" → gets line 5
+3. find_heading "Conclusion" → gets line 50
+4. move_block "Introduction" to line 50
 ```
 
 **Surgical word replacement:**
 ```
-1. load_document "article.md"
+1. load_from_file "article.md"
 2. find_text "algorithm" → returns all positions
-3. select_range at first occurrence (line 12, col 15-24)
+3. select_word_at_position at first occurrence (line 12, col 15)
 4. replace_range with "method"
 ```
 
@@ -214,7 +228,6 @@ Additional extensions can be enabled as needed.
 ## Roadmap
 
 - [ ] Support for collaborative editing cursors
-- [ ] Undo/redo with granular history
 - [ ] Rich text format conversion (Markdown ↔ HTML)
 - [ ] Multi-document session management
 - [ ] Custom extension support
