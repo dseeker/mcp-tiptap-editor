@@ -1,3 +1,13 @@
+# [2.0.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v1.0.1...v2.0.0) (2025-10-12)
+
+
+* feat!: Major version 2.0.0 with grouped tool architecture ([b4216a9](https://github.com/dseeker/mcp-tiptap-editor/commit/b4216a93c27fcfe461b8083f1130019467d5e0e1))
+
+
+### BREAKING CHANGES
+
+* Completely restructured MCP tool API from 65+ flat tools to 9 grouped modules. All tool invocations now require 'tool' and 'operation' parameters. For example, the previous 'insert_text' tool is now called as {tool: 'edit', operation: 'insert_text', ...}. This affects all MCP client implementations and requires updating integration code.
+
 ## [1.0.1](https://github.com/dseeker/mcp-tiptap-editor/compare/v1.0.0...v1.0.1) (2025-10-11)
 
 
