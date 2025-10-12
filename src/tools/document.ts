@@ -171,7 +171,8 @@ EXAMPLE
           if (!filePath) throw new Error('filePath is required for save_to_file');
 
           const content = tiptapClient.getContent(documentId, format as 'text' | 'html' | 'json');
-          const contentStr = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
+          const contentStr =
+            typeof content === 'string' ? content : JSON.stringify(content, null, 2);
           writeFileSync(filePath, contentStr, 'utf-8');
 
           return {
@@ -192,8 +193,7 @@ EXAMPLE
             content: [
               {
                 type: 'text',
-                text:
-                  format === 'json' ? JSON.stringify(content, null, 2) : (content as string)
+                text: format === 'json' ? JSON.stringify(content, null, 2) : (content as string)
               }
             ]
           };
@@ -222,7 +222,8 @@ Characters: ${info.characterCount}`
             content: [
               {
                 type: 'text',
-                text: docs.length > 0 ? `Active documents: ${docs.join(', ')}` : 'No active documents'
+                text:
+                  docs.length > 0 ? `Active documents: ${docs.join(', ')}` : 'No active documents'
               }
             ]
           };
@@ -271,9 +272,7 @@ Characters: ${info.characterCount}`
 
           if (diff.modified.length > 0) {
             summary.push('Modified lines:');
-            diff.modified.forEach((m) =>
-              summary.push(`  ~${m.line}: "${m.old}" → "${m.new}"`)
-            );
+            diff.modified.forEach((m) => summary.push(`  ~${m.line}: "${m.old}" → "${m.new}"`));
           }
 
           return {

@@ -190,10 +190,7 @@ EXAMPLE
       .describe('Format for apply_style/apply_heading'),
     startLine: z.number().optional().describe('Start line for line-based operations'),
     endLine: z.number().optional().describe('End line for line-based operations'),
-    listType: z
-      .enum(['bullet', 'numbered'])
-      .optional()
-      .describe('List type for to_list'),
+    listType: z.enum(['bullet', 'numbered']).optional().describe('List type for to_list'),
     indentString: z.string().optional().describe('Indent string (default: "  ")'),
     commentSyntax: z.string().optional().describe('Comment syntax (default: "// ")'),
     fromLevel: z.number().min(1).max(6).optional().describe('Source heading level'),
@@ -231,9 +228,7 @@ EXAMPLE
             throw new Error('format must be h1-h6 for apply_heading');
 
           const level = parseInt(format.substring(1));
-          const lines = tiptapClient
-            .getContent(documentId, 'text')
-            .split('\n');
+          const lines = tiptapClient.getContent(documentId, 'text').split('\n');
           const lineText = lines[line - 1];
 
           // Remove existing heading markers and apply new level
@@ -255,8 +250,7 @@ EXAMPLE
 
         case 'convert_levels': {
           const { fromLevel, toLevel } = args;
-          if (fromLevel === undefined)
-            throw new Error('fromLevel is required for convert_levels');
+          if (fromLevel === undefined) throw new Error('fromLevel is required for convert_levels');
           if (toLevel === undefined) throw new Error('toLevel is required for convert_levels');
 
           tiptapClient.convertHeadingLevels(documentId, fromLevel, toLevel);
@@ -360,8 +354,7 @@ EXAMPLE
 
         case 'extract_quote': {
           const { startLine, endLine } = args;
-          if (startLine === undefined)
-            throw new Error('startLine is required for extract_quote');
+          if (startLine === undefined) throw new Error('startLine is required for extract_quote');
           if (endLine === undefined) throw new Error('endLine is required for extract_quote');
 
           tiptapClient.extractBlockquote(documentId, startLine, endLine);
@@ -420,8 +413,7 @@ EXAMPLE
           const { startLine, endLine } = args;
           if (startLine === undefined)
             throw new Error('startLine is required for deduplicate_lines');
-          if (endLine === undefined)
-            throw new Error('endLine is required for deduplicate_lines');
+          if (endLine === undefined) throw new Error('endLine is required for deduplicate_lines');
 
           tiptapClient.deduplicateLines(documentId, startLine, endLine);
 
@@ -476,15 +468,12 @@ EXAMPLE
 
         case 'toggle_comment': {
           const { startLine, endLine, commentSyntax = '// ' } = args;
-          if (startLine === undefined)
-            throw new Error('startLine is required for toggle_comment');
+          if (startLine === undefined) throw new Error('startLine is required for toggle_comment');
           if (endLine === undefined) throw new Error('endLine is required for toggle_comment');
 
           // Check if lines are commented
           const lines = tiptapClient.getLines(documentId, startLine, endLine);
-          const allCommented = lines.every((line) =>
-            line.trim().startsWith(commentSyntax.trim())
-          );
+          const allCommented = lines.every((line) => line.trim().startsWith(commentSyntax.trim()));
 
           if (allCommented) {
             tiptapClient.uncommentLines(documentId, startLine, endLine, commentSyntax);

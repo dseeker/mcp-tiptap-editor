@@ -237,8 +237,7 @@ EXAMPLE
 
         case 'get_boundaries': {
           const { startLine } = args;
-          if (startLine === undefined)
-            throw new Error('startLine is required for get_boundaries');
+          if (startLine === undefined) throw new Error('startLine is required for get_boundaries');
 
           const boundaries = tiptapClient.getBlockBoundaries(documentId, startLine);
 

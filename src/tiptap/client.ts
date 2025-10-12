@@ -1962,8 +1962,9 @@ class TipTapClient {
         transformed = text.toLowerCase();
         break;
       case 'titlecase':
-        transformed = text.replace(/\w\S*/g, (txt) =>
-          txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase()
+        transformed = text.replace(
+          /\w\S*/g,
+          (txt) => txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase()
         );
         break;
       case 'camelcase':

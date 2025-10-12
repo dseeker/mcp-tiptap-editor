@@ -71,10 +71,7 @@ EXAMPLE
       .string()
       .optional()
       .describe('Text to search for (find_text/format_matches/delete_matches)'),
-    caseSensitive: z
-      .boolean()
-      .optional()
-      .describe('Case sensitive search (default: false)'),
+    caseSensitive: z.boolean().optional().describe('Case sensitive search (default: false)'),
     text: z.string().optional().describe('Heading text for find_heading'),
     level: z.number().min(1).max(6).optional().describe('Heading level (1-6)'),
     format: z

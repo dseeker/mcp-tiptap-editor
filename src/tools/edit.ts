@@ -209,8 +209,7 @@ EXAMPLE
         case 'replace_all': {
           const { searchText, replaceText, caseSensitive = false } = args;
           if (!searchText) throw new Error('searchText is required for replace_all');
-          if (replaceText === undefined)
-            throw new Error('replaceText is required for replace_all');
+          if (replaceText === undefined) throw new Error('replaceText is required for replace_all');
 
           const count = tiptapClient.replaceAll(documentId, searchText, replaceText, caseSensitive);
 

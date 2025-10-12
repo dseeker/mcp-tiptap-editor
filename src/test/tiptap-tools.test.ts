@@ -402,7 +402,7 @@ describe('TipTap MCP Grouped Tools', () => {
       expect(result.content[0].text).toContain('Deduplicated lines 1-5');
 
       const content = tiptapClient.getContent(testDocId, 'text');
-      const lines = content.split('\n').filter(l => l.trim());
+      const lines = content.split('\n').filter((l) => l.trim());
       expect(lines.length).toBe(3);
     });
   });
