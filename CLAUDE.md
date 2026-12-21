@@ -113,6 +113,8 @@ Tests should cover:
 - `structure` - get_toc, get_hierarchy, extract_code/links/images, validate (`autofix`), auto_format_code, update_toc, get_statistics
 - `section` - get, replace_body, delete, move, duplicate, swap, rename (fixes `#slug` links), concat, split_by_heading; heading-path addressing, cross-document via `toDocumentId`
 - `format` - styles, headings, lists, quotes, case conversions, sort/dedupe lines, whitespace, comments
+- `section` - get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading (by heading path)
+- `data` - markdown tables/lists as data: table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort
 - `history` - undo, redo, get_history
 - `execute_sequence` - batch operations atomically; `mode:'mapped'` makes all coordinates refer to the original document
 

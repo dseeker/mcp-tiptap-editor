@@ -44,7 +44,7 @@ The primary advantage of this MCP server is **token efficiency**. By performing 
 - **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
 - **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.## MCP Tools
 
-The server provides **10 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
+The server provides **11 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
 
 ### Tool Groups Overview
 
@@ -58,6 +58,7 @@ The server provides **10 grouped tools** for AI assistants, organized by operati
 | **structure** | 9 | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate [autofix], auto_format_code, update_toc, get_statistics) |
 | **format** | 24 | Text styling and transformation (apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment) |
 | **section** | 9 | Heading-path sections (get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading); cross-document via toDocumentId |
+| **data** | 8 | Markdown tables/lists as data (table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort); address by nth/within/line |
 | **history** | 7 | Undo/redo and checkpoints (undo, redo, get_history, checkpoint, revert, list_checkpoints, diff) |
 | **sequence** | 1 | Batch operations (execute a sequence of operations atomically) |
 
@@ -101,7 +102,7 @@ All grouped tools follow this pattern:
 <summary><b>document</b> - Document Management (12 operations)</summary>
 
 - **load_from_file**: Load document from filesystem
-- **save_to_file**: Save document to filesystem
+- **save_to_file**: Save document to filesystem. Text round-trips byte-exact: indentation, space runs, tabs and trailing spaces are kept (one paragraph per line, no HTML parsing). A UTF-8 BOM is stripped on load and a CRLF file (every break `\r\n`) is normalized to `\n` in memory; both are restored on text save. Mixed line endings are kept as-is (stray `\r` stays in the line). A final newline is kept as a trailing empty line, so its presence or absence round-trips.
 - **get_content**: Retrieve content (text/html/json format)
 - **get_info**: Get statistics (lines, words, characters)
 - **list**: List all active document IDs
@@ -448,6 +449,12 @@ npm run test:watch
 - **jsdom** - Virtual DOM for headless operation
 - **fastmcp** - MCP server framework
 - **zod** - Schema validation
+
+### Bundle Size
+`dist/index.js` was 13.1 MB unminified. Biggest contributors (bun 1.2.21 has no metafile, measured from the bundle's per-module markers): jsdom 3.4 MB, effect 2.1 MB, undici 1.0 MB, MCP server SDK 0.8 MB, fastmcp 0.7 MB, mcp-proxy 0.6 MB, zod 0.5 MB.
+- `--minify` (adopted): 7.5 MB, startup unchanged (~0.6 s initialize + tools/list).
+- Externalizing jsdom/effect/undici: smaller file but startup ~2x slower (~1.2-1.6 s, many files resolved from node_modules), so rejected.
+- CI (`.github/workflows/ci.yml`) smoke-tests the built bundle with `scripts/eval/smoke.mjs` on Node 18/20/22.
 
 ### Editor Extensions
 The server uses the following TipTap extensions:

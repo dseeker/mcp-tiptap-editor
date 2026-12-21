@@ -111,7 +111,7 @@ describe('format tool', () => {
     test('dedent removes leading indentation', async () => {
       setup('    a\n  b\nc');
       await run({ operation: 'dedent', startLine: 1, endLine: 3 });
-      expect(textOf()).toBe('a\nb\nc');
+      expect(textOf()).toBe('  a\nb\nc');
     });
 
     test('indent prefixes lines with indentString', async () => {

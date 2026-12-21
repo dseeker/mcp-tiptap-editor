@@ -8,7 +8,7 @@ import { statSync, readFileSync } from 'fs';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient } from '../tiptap/client.js';
+import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText } from './rev-history.js';
 import { requireParams, type RequiredParams } from './validate.js';
@@ -36,7 +36,30 @@ function recordFile(documentId: string, filePath: string): void {
   pathsByDoc.set(documentId, paths);
 }
 
+/** On-disk encoding details stripped at load and restored at save, so files round-trip byte-exact */
+interface FileEncoding {
+  bom: boolean;
+  crlf: boolean;
+}
+const encodingByDoc = new Map<string, FileEncoding>();
+onDocumentLifecycle((_event, documentId) => encodingByDoc.delete(documentId));
+
+/** Strip a UTF-8 BOM and, when every line break is CRLF, normalize to LF (mixed EOLs stay as-is). */
+export function decodeFileText(raw: string): { text: string; encoding: FileEncoding } {
+  const bom = raw.startsWith('\uFEFF');
+  const body = bom ? raw.slice(1) : raw;
+  const lf = (body.match(/\n/g) ?? []).length;
+  const crlf = lf > 0 && (body.match(/\r\n/g) ?? []).length === lf;
+  return { text: crlf ? body.replace(/\r\n/g, '\n') : body, encoding: { bom, crlf } };
+}
+
+export function encodeFileText(text: string, encoding: FileEncoding): string {
+  const body = encoding.crlf ? text.replace(/\n/g, '\r\n') : text;
+  return encoding.bom ? '\uFEFF' + body : body;
+}
+
 function forgetDocument(documentId: string): void {
+  encodingByDoc.delete(documentId);
   for (const p of pathsByDoc.get(documentId) ?? []) loadedFiles.delete(p);
   pathsByDoc.delete(documentId);
 }
@@ -447,7 +470,9 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
             tiptapClient.createDocument(documentId, '');
           }
 
-          tiptapClient.setContent(documentId, content, 'text');
+          const { text, encoding } = decodeFileText(content);
+          tiptapClient.setContent(documentId, text, 'text');
+          encodingByDoc.set(documentId, encoding);
           recordFile(documentId, filePath);
           const info = tiptapClient.getDocumentInfo(documentId);
 
@@ -465,8 +490,13 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           const { filePath, format = 'text', overwrite = false, force = false } = args;
 
           const content = tiptapClient.getContent(documentId, format as 'text' | 'html' | 'json');
+          const encoding = encodingByDoc.get(documentId);
           const contentStr =
-            typeof content === 'string' ? content : JSON.stringify(content, null, 2);
+            typeof content !== 'string'
+              ? JSON.stringify(content, null, 2)
+              : format === 'text' && encoding
+                ? encodeFileText(content, encoding)
+                : content;
           const safePath = resolveSafePath(filePath);
           if (force !== true) assertUnchangedOnDisk(safePath);
           saveFileContent(filePath, contentStr, overwrite === true);

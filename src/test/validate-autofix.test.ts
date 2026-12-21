@@ -25,6 +25,10 @@ describe('autofixMarkdown', () => {
     expect(fix('- a\n\n  more\n* b\n')).toBe('- a\n\n  more\n- b\n');
   });
 
+  test('nested levels keep their indent and their own marker', () => {
+    expect(fix('- a\n  * b\n  + c\n    code  \n')).toBe('- a\n  * b\n  * c\n    code\n');
+  });
+
   test('mixed markers inside one list are normalised', () => {
     expect(fix('- a\n* b\n')).toBe('- a\n- b\n');
   });

@@ -16,17 +16,6 @@ import { Mapping, StepMap } from '@tiptap/pm/transform';
 import { JSDOM } from 'jsdom';
 import log from '../utils/logger.js';
 
-const HTML_ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;'
-};
-
-/**
- * Escape text so it is parsed as literal characters, not as HTML markup
- */
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
 function textNode(text: string): { type: 'text'; text: string } | [] {
   return text ? { type: 'text', text } : [];
@@ -116,8 +105,18 @@ function emitLifecycle(event: LifecycleEvent, documentId: string): void {
   lifecycleListeners.forEach((listener) => listener(event, documentId));
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+/**
+ * Plain text -> ProseMirror JSON: one paragraph per '\n'-separated line, each holding the exact
+ * line as a single text node. Bypasses HTML parsing, so indentation, runs of spaces, tabs and
+ * trailing spaces survive byte-exact.
+ */
+function textToDoc(text: string): JSONContent {
+  return {
+    type: 'doc',
+    content: text
+      .split('\n')
+      .map((line) => ({ type: 'paragraph', content: [textNode(line)].flat() }))
+  };
 }
 
 export interface HeadingNode {
@@ -350,23 +349,6 @@ class TipTapClient {
     editorElement.id = `editor-${documentId}`;
     container.appendChild(editorElement);
 
-    // Convert plain text with newlines to HTML
-    let content = initialContent;
-    if (initialContent && format === 'text') {
-      // Plain text - preserve line structure
-      // Empty lines stay as empty paragraphs, non-empty lines as regular paragraphs
-      const lines = initialContent.split('\n');
-      const paragraphs = lines
-        .map((line) => {
-          if (line.trim() === '') {
-            return '<p></p>'; // Empty paragraph for blank lines
-          }
-          return `<p>${escapeHtml(line)}</p>`;
-        })
-        .join('');
-      content = paragraphs;
-    }
-
     // Create editor instance
     const editor = new Editor({
       element: editorElement,
@@ -380,7 +362,7 @@ class TipTapClient {
           placeholder: 'Start typing...'
         })
       ],
-      content: content || '<p></p>'
+      content: format === 'text' ? textToDoc(initialContent) : initialContent || '<p></p>'
     });
 
     // Create document state
@@ -620,21 +602,6 @@ class TipTapClient {
     const editor = this.getEditor(documentId);
     this.assertWithinLimits(content, false);
 
-    // Convert plain text with newlines to HTML
-    let processedContent = content;
-    if (format === 'text' && content) {
-      const lines = content.split('\n');
-      const paragraphs = lines
-        .map((line) => {
-          if (line.trim() === '') {
-            return '<p></p>'; // Empty paragraph for blank lines
-          }
-          return `<p>${escapeHtml(line)}</p>`;
-        })
-        .join('');
-      processedContent = paragraphs;
-    }
-
     if (format === 'json') {
       try {
         editor.commands.setContent(JSON.parse(content));
@@ -642,7 +609,7 @@ class TipTapClient {
         throw new TipTapError(`Invalid JSON content: ${(error as Error).message}`);
       }
     } else {
-      editor.commands.setContent(processedContent);
+      editor.commands.setContent(format === 'text' ? textToDoc(content) : content);
     }
     const docState = this.documents.get(documentId);
     if (docState) docState.baselineUndoDepth = undoDepth(editor.state);
@@ -1025,12 +992,11 @@ class TipTapClient {
   ): void {
     const lines = this.getLines(documentId, startLine, endLine);
     const uncommentedLines = lines.map((line) => {
-      const trimmed = line.trim();
+      const trimmed = line.trimStart();
+      const indent = line.slice(0, line.length - trimmed.length);
+      if (trimmed.startsWith(commentSyntax)) return indent + trimmed.slice(commentSyntax.length);
       if (trimmed.startsWith(commentSyntax.trim())) {
-        // Remove comment syntax and restore original indentation
-        const indent = line.substring(0, line.indexOf(trimmed));
-        const content = trimmed.substring(commentSyntax.trim().length);
-        return indent + content;
+        return indent + trimmed.slice(commentSyntax.trim().length);
       }
       return line;
     });

@@ -12,6 +12,7 @@ import { navigateTool } from './navigate.js';
 import { structureTool } from './structure.js';
 import { formatTool } from './format.js';
 import { sectionTool } from './section.js';
+import { dataTool } from './data.js';
 import { sequenceTool } from './sequence.js';
 
 /**
@@ -27,6 +28,7 @@ export const tiptapGroupedTools = [
   structureTool, // Structure analysis: get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate, auto_format_code, update_toc, get_statistics
   formatTool, // Formatting: apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment
   sectionTool, // Sections by heading path: get, replace_body, delete, move, duplicate, swap, concat, split_by_heading
+  dataTool, // Markdown tables/lists: table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort
   historyTool, // History: undo, redo, get_history
   sequenceTool // Batch operations: execute_sequence
 ];

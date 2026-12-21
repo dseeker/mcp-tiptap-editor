@@ -63,8 +63,7 @@ describe('document.apply_patch unified diff', () => {
   });
 
   test('trailing whitespace tolerance', async () => {
-    make('a\nb\nc');
-    tiptapClient.insertText(D, { line: 1, column: 2 }, '  ');
+    make('a  \nb\nc');
     await patch('@@ -1,2 +1,2 @@\n a\n-b\n+B\n');
     expect(text()).toBe('a  \nB\nc'); // document's own trailing whitespace is kept
   });

@@ -70,6 +70,16 @@ describe('navigate.select', () => {
     expect(await select("line:containing('x = 1')")).toContain('L16 line');
   });
 
+  test('nested list with indented continuation is one list block', async () => {
+    tiptapClient.createDocument('n', '- a\n  - nested\n\n    more\n- b\n\npara');
+    const r = await navigateTool.handler({
+      documentId: 'n',
+      operation: 'select',
+      selector: 'list'
+    });
+    expect(r.content[0].text).toContain('L1-5 list (5 lines)');
+  });
+
   test('no match', async () => {
     expect(await select('codeblock:nth(9)')).toBe('No match for codeblock:nth(9)');
   });

@@ -88,6 +88,23 @@ describe('section tool', () => {
     );
   });
 
+  test('move keeps indented code and nested lists byte-exact', async () => {
+    const body = [
+      '## A',
+      '```py',
+      'def f():',
+      '    return  1',
+      '```',
+      '- x',
+      '  - y  ',
+      '## B',
+      'b'
+    ];
+    tiptapClient.createDocument(A, body.join('\n'));
+    await run({ operation: 'move', path: 'A', after: 'B' });
+    expect(text()).toBe(['## B', 'b', '', ...body.slice(0, 7)].join('\n'));
+  });
+
   test('delete removes the section', async () => {
     tiptapClient.createDocument(A, DOC);
     expect(await msg({ operation: 'delete', path: 'Usage' })).toBe("deleted 'Usage' (2 lines)");

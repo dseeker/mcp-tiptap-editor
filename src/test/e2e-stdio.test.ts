@@ -16,6 +16,7 @@ const EXPECTED_TOOLS = [
   'structure',
   'format',
   'section',
+  'data',
   'history',
   'execute_sequence'
 ];
@@ -57,7 +58,7 @@ describe('stdio e2e', () => {
     expect(JSON.stringify({ tools }).length).toBeLessThan(21_000);
   });
 
-  test('lists exactly the 10 tools with annotations', async () => {
+  test('lists exactly the 11 tools with annotations', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...EXPECTED_TOOLS].sort());
     for (const tool of tools) {

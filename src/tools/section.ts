@@ -426,3 +426,5 @@ rename: fixLinks (default true) rewrites #anchors. split_by_heading: level (defa
     }
   }
 };
+
+export { resolve as resolveSection };
