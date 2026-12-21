@@ -464,14 +464,13 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
           const content = loadFileContent(filePath);
 
-          // Create document if it doesn't exist
-          const existingDocs = tiptapClient.listDocuments();
-          if (!existingDocs.includes(documentId)) {
-            tiptapClient.createDocument(documentId, '');
-          }
-
           const { text, encoding } = decodeFileText(content);
-          tiptapClient.setContent(documentId, text, 'text');
+          // New docs start with the file text so undo cannot revert past the load
+          if (tiptapClient.listDocuments().includes(documentId)) {
+            tiptapClient.setContent(documentId, text, 'text');
+          } else {
+            tiptapClient.createDocument(documentId, text);
+          }
           encodingByDoc.set(documentId, encoding);
           recordFile(documentId, filePath);
           const info = tiptapClient.getDocumentInfo(documentId);

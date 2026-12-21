@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { HeadingNode } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings, createOpaqueTracker } from '../tiptap/client.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -24,7 +24,7 @@ type FixCounts = Record<string, number>;
 const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
 function codeFlags(lines: string[]): boolean[] {
-  const fence = createFenceTracker();
+  const fence = createOpaqueTracker();
   return lines.map((line) => fence.isCode(line));
 }
 

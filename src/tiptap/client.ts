@@ -9,7 +9,7 @@ import TextAlign from '@tiptap/extension-text-align';
 import Placeholder from '@tiptap/extension-placeholder';
 import { createHash } from 'node:crypto';
 import type { Transaction } from '@tiptap/pm/state';
-import { undoDepth } from '@tiptap/pm/history';
+import { closeHistory, undoDepth } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, StepMap } from '@tiptap/pm/transform';
@@ -76,12 +76,41 @@ export function createFenceTracker(): { isCode(line: string): boolean } {
 const HEADING_PATTERN = /^(#{1,6})\s+(.+)$/;
 
 /**
+ * Like createFenceTracker, but also opaque: YAML front matter (--- at line 1) and multi-line
+ * HTML comments. Use where markdown structure (headings, autofix) must not look inside.
+ */
+export function createOpaqueTracker(): { isCode(line: string): boolean } {
+  const fence = createFenceTracker();
+  let lineNo = 0;
+  let inFrontMatter = false;
+  let inComment = false;
+  return {
+    isCode(line: string): boolean {
+      lineNo++;
+      if (lineNo === 1 && line.trimEnd() === '---') return (inFrontMatter = true);
+      if (inFrontMatter) {
+        if (/^(---|\.\.\.)\s*$/.test(line)) inFrontMatter = false;
+        return true;
+      }
+      if (inComment) {
+        if (line.includes('-->')) inComment = false;
+        return true;
+      }
+      if (fence.isCode(line)) return true;
+      const start = /^\s{0,3}<!--/.exec(line);
+      if (start && !line.slice(start[0].length).includes('-->')) return (inComment = true);
+      return false;
+    }
+  };
+}
+
+/**
  * ATX headings outside fenced code blocks, with optional closing hashes stripped.
  * Setext headings (underlined with === or ---) are intentionally not detected.
  */
 export function parseHeadings(lines: string[]): ParsedHeading[] {
   const headings: ParsedHeading[] = [];
-  const fence = createFenceTracker();
+  const fence = createOpaqueTracker();
   lines.forEach((line, index) => {
     if (fence.isCode(line)) return;
     const match = HEADING_PATTERN.exec(line);
@@ -234,6 +263,13 @@ export interface DocumentState {
   tracking: { fromLine: number; toLine: number } | null;
   /** Original doc + accumulated step maps while position mapping is active */
   mapping: { original: PMNode; maps: Mapping } | null;
+  /** Makes each tool call exactly one undo step (see historyGroupExtension) */
+  historyGroup: HistoryGroup;
+}
+
+/** 'open': next edit starts a new undo step; 'join': edits merge into it; null: default grouping */
+interface HistoryGroup {
+  mode: 'open' | 'join' | null;
 }
 
 export interface LastChange {
@@ -315,6 +351,27 @@ class TipTapClient {
     });
   }
 
+  /** Undo granularity = one tool call, not ProseMirror's 500ms/adjacency heuristic */
+  private historyGroupExtension(group: HistoryGroup): Extension {
+    return Extension.create({
+      name: 'historyGroup',
+      addProseMirrorPlugins: () => [
+        new Plugin({
+          filterTransaction: (tr) => {
+            if (!tr.docChanged || group.mode === null) return true;
+            if (group.mode === 'open') {
+              closeHistory(tr);
+              group.mode = 'join';
+            } else {
+              tr.setMeta('appendedTransaction', tr);
+            }
+            return true;
+          }
+        })
+      ]
+    });
+  }
+
   private assertWithinLimits(content: string, newDocument: boolean): void {
     const maxDocs = Number(process.env.TIPTAP_MAX_DOCUMENTS) || 50;
     const maxBytes = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
@@ -349,12 +406,14 @@ class TipTapClient {
     editorElement.id = `editor-${documentId}`;
     container.appendChild(editorElement);
 
+    const historyGroup: HistoryGroup = { mode: null };
     // Create editor instance
     const editor = new Editor({
       element: editorElement,
       extensions: [
         StarterKit,
         this.sizeLimitExtension(),
+        this.historyGroupExtension(historyGroup),
         TextAlign.configure({
           types: ['heading', 'paragraph']
         }),
@@ -373,7 +432,8 @@ class TipTapClient {
       rev: 0,
       lastChange: null,
       tracking: null,
-      mapping: null
+      mapping: null,
+      historyGroup
     };
     editor.on('transaction', ({ transaction }) => {
       if (!transaction.docChanged) return;
@@ -404,14 +464,19 @@ class TipTapClient {
   /** Start accumulating the changed line span across all transactions */
   beginChangeTracking(documentId: string): void {
     const state = this.documents.get(documentId);
-    if (state) state.tracking = { fromLine: Infinity, toLine: 0 };
+    if (!state) return;
+    state.tracking = { fromLine: Infinity, toLine: 0 };
+    state.historyGroup.mode = 'open';
   }
 
   /** Stop tracking; returns the union span or null if nothing changed */
   endChangeTracking(documentId: string): { fromLine: number; toLine: number } | null {
     const state = this.documents.get(documentId);
     const t = state?.tracking;
-    if (state) state.tracking = null;
+    if (state) {
+      state.tracking = null;
+      state.historyGroup.mode = null;
+    }
     return t && t.fromLine !== Infinity ? t : null;
   }
 
@@ -535,6 +600,11 @@ class TipTapClient {
     if (position.column < 1 || position.column > line.length + 1) {
       throw new PositionError(
         `Column ${position.column} out of range for line ${position.line} (1-${line.length + 1})`
+      );
+    }
+    if (/[\uDC00-\uDFFF]/.test(line[position.column - 1] ?? '')) {
+      throw new PositionError(
+        `Column ${position.column} on line ${position.line} splits a surrogate pair (emoji); use ${position.column - 1} or ${position.column + 1}`
       );
     }
 
@@ -1485,21 +1555,55 @@ class TipTapClient {
    * Insert lines at position
    */
   insertLines(documentId: string, line: number, lines: string[]): void {
-    const content = this.getContent(documentId, 'text') as string;
-    const allLines = content.split('\n');
-    allLines.splice(line - 1, 0, ...lines);
-    this.setContent(documentId, allLines.join('\n'), 'text');
+    if (!this.spliceLineNodes(documentId, line, 0, lines)) {
+      const allLines = (this.getContent(documentId, 'text') as string).split('\n');
+      allLines.splice(line - 1, 0, ...lines);
+      this.setContent(documentId, allLines.join('\n'), 'text');
+    }
     log.info(`Inserted ${lines.length} lines at line ${line} in document ${documentId}`);
+  }
+
+  /**
+   * Replace `count` line nodes starting at `line` with paragraphs for `lines`, as one minimal
+   * step (keeps marks elsewhere and precise position mapping). False when the doc has non-line
+   * top-level nodes, so callers fall back to a text rebuild.
+   */
+  private spliceLineNodes(
+    documentId: string,
+    line: number,
+    count: number,
+    lines: string[]
+  ): boolean {
+    const editor = this.getEditor(documentId);
+    const { doc, schema } = editor.state;
+    let allLineNodes = true;
+    doc.forEach((node) => {
+      if (!LINE_NODES.has(node.type.name)) allLineNodes = false;
+    });
+    if (!allLineNodes || line < 1 || line + count - 1 > doc.childCount + (count ? 0 : 1)) {
+      return false;
+    }
+    let from = 0;
+    for (let i = 0; i < line - 1; i++) from += doc.child(i).nodeSize;
+    let to = from;
+    for (let i = line - 1; i < line - 1 + count; i++) to += doc.child(i).nodeSize;
+    const keepOne = lines.length === 0 && count === doc.childCount;
+    const paragraphs = (keepOne ? [''] : lines).map((text) =>
+      schema.nodeFromJSON({ type: 'paragraph', content: [textNode(text)].flat() })
+    );
+    editor.view.dispatch(editor.state.tr.replaceWith(from, to, paragraphs));
+    return true;
   }
 
   /**
    * Delete lines by range
    */
   deleteLines(documentId: string, startLine: number, endLine: number): void {
-    const content = this.getContent(documentId, 'text') as string;
-    const allLines = content.split('\n');
-    allLines.splice(startLine - 1, endLine - startLine + 1);
-    this.setContent(documentId, allLines.join('\n'), 'text');
+    if (!this.spliceLineNodes(documentId, startLine, endLine - startLine + 1, [])) {
+      const allLines = (this.getContent(documentId, 'text') as string).split('\n');
+      allLines.splice(startLine - 1, endLine - startLine + 1);
+      this.setContent(documentId, allLines.join('\n'), 'text');
+    }
     log.info(`Deleted lines ${startLine}-${endLine} in document ${documentId}`);
   }
 
