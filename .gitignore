@@ -161,3 +161,4 @@ CLAUDE-reordered.md
 # test artifacts
 src/test/temp-test.md
 src/test/tmp-*/
+scripts/eval/results/

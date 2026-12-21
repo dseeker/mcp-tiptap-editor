@@ -6,7 +6,7 @@ import js from "@eslint/js";
 export default tseslint.config(
   {
     // Global ignores
-    ignores: ["dist/", ".archive/"],
+    ignores: ["dist/", ".archive/", "scripts/eval/results/"],
   },
   // Base recommended config
   js.configs.recommended,
