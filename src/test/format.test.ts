@@ -24,17 +24,11 @@ describe('format tool', () => {
   afterEach(() => tiptapClient.cleanup());
 
   describe('apply_style', () => {
-    test('html contains <strong>Hello</strong> after bold', async () => {
-      setup('Hello world');
-      await run({ operation: 'apply_style', range: range(1, 1, 1, 6), format: 'bold' });
-      expect(tiptapClient.getContent(ID, 'html')).toContain('<strong>Hello</strong>');
-    });
-
-    test('apply_style bold reports success and keeps text', async () => {
+    test('apply_style bold wraps the range in markdown markers', async () => {
       setup('Hello world');
       const r = await run({ operation: 'apply_style', range: range(1, 1, 1, 6), format: 'bold' });
       expect(r.content[0].text).toContain('Applied bold style');
-      expect(textOf()).toBe('Hello world');
+      expect(textOf()).toBe('**Hello** world');
     });
 
     test('requires range and format', async () => {

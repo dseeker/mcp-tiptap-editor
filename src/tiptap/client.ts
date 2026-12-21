@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import type { Transaction } from '@tiptap/pm/state';
 import { closeHistory, undoDepth } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
-import type { Node as PMNode } from '@tiptap/pm/model';
+import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, StepMap } from '@tiptap/pm/transform';
 import { JSDOM } from 'jsdom';
 import log from '../utils/logger.js';
@@ -23,18 +23,18 @@ function textNode(text: string): { type: 'text'; text: string } | [] {
 
 /** Queue replacement of [from, to) with text on tr, turning each '\n' into a real paragraph split. */
 function applyReplace(tr: Transaction, from: number, to: number, text: string): void {
-  if (to > from) tr.delete(from, to);
-  let cursor = from;
-  text.split('\n').forEach((part, index) => {
-    if (index > 0) {
-      tr.split(cursor);
-      cursor += 2; // closing + opening paragraph tokens
-    }
-    if (part) {
-      tr.insertText(part, cursor);
-      cursor += part.length;
-    }
-  });
+  if (!text.includes('\n')) {
+    if (text) tr.insertText(text, from, to);
+    else if (to > from) tr.delete(from, to);
+    return;
+  }
+  // Multi-line: one open slice of paragraphs (= splitting at each '\n') in a single step,
+  // instead of one split step per line (quadratic on large texts)
+  const schema = tr.doc.type.schema;
+  const paragraphs = text
+    .split('\n')
+    .map((part) => schema.nodes.paragraph.create(null, part ? schema.text(part) : null));
+  tr.replace(from, to, new Slice(Fragment.from(paragraphs), 1, 1));
 }
 
 /** Replace [from, to) with text in one transaction. */
@@ -172,6 +172,66 @@ export interface TextSelection {
 
 const LINE_NODES = new Set(['paragraph', 'heading']);
 
+const STYLE_MARKERS: Record<string, string> = { bold: '**', italic: '*', strike: '~~', code: '`' };
+
+function headingLevel(format: string): number {
+  const match = /^h([1-6])$/.exec(format.toLowerCase());
+  return match ? Number(match[1]) : 0;
+}
+
+/** Edit replacing a whole line with `level` heading markers + its text (existing markers dropped). */
+function headingEdit(
+  lineText: string,
+  line: number,
+  level: number
+): { range: Range; text: string } {
+  return {
+    range: { from: { line, column: 1 }, to: { line, column: lineText.length + 1 } },
+    text: '#'.repeat(level) + ' ' + lineText.replace(/^#+\s+/, '')
+  };
+}
+
+/** True when `marker` wraps [start, end) of `s` exactly (italic `*` never matches a bold `**`). */
+function hasMarkerAround(s: string, start: number, end: number, marker: string): boolean {
+  const n = marker.length;
+  if (start < n || end + n > s.length) return false;
+  if (s.slice(start - n, start) !== marker || s.slice(end, end + n) !== marker) return false;
+  if (marker !== '*') return true;
+  const bolder = (s[start - 2] === '*') !== (s[end + 1] === '*');
+  return !bolder && !(s[start - 2] === '*' && s[start - 3] !== '*');
+}
+
+/**
+ * Toggle a markdown style on columns [fromCol, toCol) of one line: unwrap when the selection
+ * already sits inside (or includes) the markers, otherwise wrap it.
+ */
+function styleEdit(
+  lineText: string,
+  line: number,
+  fromCol: number,
+  toCol: number,
+  format: string
+): { range: Range; text: string } {
+  const marker = STYLE_MARKERS[format.toLowerCase()];
+  if (!marker) throw new TipTapError(`Unknown format: ${format}`);
+  if (toCol <= fromCol) throw new TipTapError(`Cannot apply ${format} to an empty range`);
+  const start = fromCol - 1;
+  const end = toCol - 1;
+  const n = marker.length;
+  const at = (s: number, e: number): Range => ({
+    from: { line, column: s + 1 },
+    to: { line, column: e + 1 }
+  });
+  if (hasMarkerAround(lineText, start, end, marker)) {
+    return { range: at(start - n, end + n), text: lineText.slice(start, end) };
+  }
+  const inner = lineText.slice(start, end);
+  if (end - start > 2 * n && hasMarkerAround(lineText, start + n, end - n, marker)) {
+    return { range: at(start, end), text: inner.slice(n, -n) };
+  }
+  return { range: at(start, end), text: marker + inner + marker };
+}
+
 /** Map for a step that replaced the whole doc (setContent): shrink it to the really changed span */
 function diffStepMap(before: PMNode, after: PMNode): StepMap {
   const start = before.content.findDiffStart(after.content);
@@ -228,16 +288,10 @@ function lineAt(doc: Transaction['doc'], pos: number): number {
 
 /** Changed line span in the new document plus line-count delta */
 function computeLastChange(tr: Transaction): LastChange {
-  let from = Infinity;
-  let to = 0;
-  tr.mapping.maps.forEach((map, i) => {
-    map.forEach((_os, _oe, newStart, newEnd) => {
-      const rest = tr.mapping.slice(i + 1);
-      from = Math.min(from, rest.map(newStart, -1));
-      to = Math.max(to, rest.map(newEnd, 1));
-    });
-  });
-  if (from === Infinity) from = 0;
+  // Diff old vs new content: O(doc size), independent of step count (mapping each step through
+  // the rest was O(steps²) and took seconds for bulk replaces)
+  const from = tr.before.content.findDiffStart(tr.doc.content) ?? 0;
+  const to = Math.max(from, tr.before.content.findDiffEnd(tr.doc.content)?.b ?? from);
   return {
     fromLine: lineAt(tr.doc, from),
     toLine: lineAt(tr.doc, to),
@@ -587,37 +641,36 @@ class TipTapClient {
    * Maps logical plain text line:column to ProseMirror positions (with paragraph structure)
    */
   lineColumnToPosition(documentId: string, position: Position): number {
-    const text = this.getContent(documentId, 'text') as string;
-    const lines = text.split('\n');
+    return this.positionResolver(documentId)(position);
+  }
 
-    if (position.line < 1 || position.line > lines.length) {
-      throw new PositionError(`Line ${position.line} out of range (1-${lines.length})`);
-    }
-
-    const lineIndex = position.line - 1;
-    const line = lines[lineIndex];
-
-    if (position.column < 1 || position.column > line.length + 1) {
-      throw new PositionError(
-        `Column ${position.column} out of range for line ${position.line} (1-${line.length + 1})`
-      );
-    }
-    if (/[\uDC00-\uDFFF]/.test(line[position.column - 1] ?? '')) {
-      throw new PositionError(
-        `Column ${position.column} on line ${position.line} splits a surrogate pair (emoji); use ${position.column - 1} or ${position.column + 1}`
-      );
-    }
-
-    // Same line model as getContent('text'): one line per top-level paragraph/heading
+  /** Build a line:column -> ProseMirror resolver once (O(n)); each lookup is then O(1). */
+  private positionResolver(documentId: string): (position: Position) => number {
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
     const doc = this.getEditor(documentId).state.doc;
-    let current = 0;
-    let found = doc.content.size;
+    // Same line model as getContent('text'): one line per top-level paragraph/heading
+    const starts: number[] = [];
     doc.forEach((node, offset) => {
-      if (!LINE_NODES.has(node.type.name)) return;
-      current += 1;
-      if (current === position.line) found = offset + 1 + (position.column - 1);
+      if (LINE_NODES.has(node.type.name)) starts.push(offset + 1);
     });
-    return found;
+    return (position) => {
+      if (position.line < 1 || position.line > lines.length) {
+        throw new PositionError(`Line ${position.line} out of range (1-${lines.length})`);
+      }
+      const line = lines[position.line - 1];
+      if (position.column < 1 || position.column > line.length + 1) {
+        throw new PositionError(
+          `Column ${position.column} out of range for line ${position.line} (1-${line.length + 1})`
+        );
+      }
+      if (/[\uDC00-\uDFFF]/.test(line[position.column - 1] ?? '')) {
+        throw new PositionError(
+          `Column ${position.column} on line ${position.line} splits a surrogate pair (emoji); use ${position.column - 1} or ${position.column + 1}`
+        );
+      }
+      const start = starts[position.line - 1];
+      return start === undefined ? doc.content.size : start + (position.column - 1);
+    };
   }
 
   /**
@@ -765,9 +818,10 @@ class TipTapClient {
   replaceRanges(documentId: string, edits: Array<{ range: Range; text: string }>): void {
     if (edits.length === 0) return;
     const editor = this.getEditor(documentId);
+    const resolve = this.positionResolver(documentId);
     const resolved = edits.map((edit) => ({
-      from: this.lineColumnToPosition(documentId, edit.range.from),
-      to: this.lineColumnToPosition(documentId, edit.range.to),
+      from: resolve(edit.range.from),
+      to: resolve(edit.range.to),
       text: edit.text
     }));
     if (resolved.some((e) => e.to < e.from)) {
@@ -841,31 +895,39 @@ class TipTapClient {
    * Find text and return all positions
    */
   findText(documentId: string, searchText: string, caseSensitive: boolean = false): Position[] {
-    // Get plain text representation (what users see)
+    return this.findMatchRanges(documentId, searchText, caseSensitive).map((r) => r.from);
+  }
+
+  /** All non-overlapping matches as ranges, in document order. Linear in document size. */
+  findMatchRanges(documentId: string, searchText: string, caseSensitive = false): Range[] {
     const text = this.getContent(documentId, 'text') as string;
-    const positions: Position[] = [];
-
-    const searchPattern = caseSensitive ? searchText : searchText.toLowerCase();
-    const documentText = caseSensitive ? text : text.toLowerCase();
-
-    // Find all occurrences in plain text
-    let plainTextIndex = 0;
-    while ((plainTextIndex = documentText.indexOf(searchPattern, plainTextIndex)) !== -1) {
-      // Convert plain text index to line:column
-      const textBeforeMatch = text.substring(0, plainTextIndex);
-      const lines = textBeforeMatch.split('\n');
-      const line = lines.length;
-      const column = lines[lines.length - 1].length + 1;
-
-      positions.push({ line, column });
-      plainTextIndex += searchText.length;
+    if (!searchText) return [];
+    const needle = caseSensitive ? searchText : searchText.toLowerCase();
+    const haystack = caseSensitive ? text : text.toLowerCase();
+    const ranges: Range[] = [];
+    let line = 1;
+    let lineStart = 0;
+    let scanned = 0;
+    const toPosition = (index: number): Position => {
+      for (; scanned < index; scanned++) {
+        if (text.charCodeAt(scanned) === 10) {
+          line++;
+          lineStart = scanned + 1;
+        }
+      }
+      return { line, column: index - lineStart + 1 };
+    };
+    let index = 0;
+    while ((index = haystack.indexOf(needle, index)) !== -1) {
+      const from = toPosition(index);
+      ranges.push({ from, to: toPosition(index + searchText.length) });
+      index += searchText.length;
     }
-
-    return positions;
+    return ranges;
   }
 
   /**
-   * Replace all occurrences of search text with replacement text
+   * Replace all occurrences of search text with replacement text (one transaction)
    */
   replaceAll(
     documentId: string,
@@ -873,32 +935,12 @@ class TipTapClient {
     replaceText: string,
     caseSensitive: boolean = false
   ): number {
-    const editor = this.getEditor(documentId);
-
-    // Find all occurrences
-    const positions = this.findText(documentId, searchText, caseSensitive);
-
-    if (positions.length === 0) {
-      return 0;
-    }
-
-    // Replace from end to start to maintain position accuracy
-    const sortedPositions = [...positions].reverse();
-
-    for (const pos of sortedPositions) {
-      try {
-        const from = this.lineColumnToPosition(documentId, pos);
-        const to = from + searchText.length;
-
-        // Direct replacement without using replaceRange (which adds +1)
-        editor.chain().deleteRange({ from, to }).insertContentAt(from, textNode(replaceText)).run();
-      } catch {
-        // Skip invalid positions (e.g., trailing empty lines)
-        continue;
-      }
-    }
-
-    return positions.length;
+    const ranges = this.findMatchRanges(documentId, searchText, caseSensitive);
+    this.replaceRanges(
+      documentId,
+      ranges.map((range) => ({ range, text: replaceText }))
+    );
+    return ranges.length;
   }
 
   /**
@@ -937,38 +979,22 @@ class TipTapClient {
    * Select word at specific position
    */
   selectWordAtPosition(documentId: string, position: Position): Range {
-    const text = this.getContent(documentId, 'text');
-    const offset = this.lineColumnToPosition(documentId, position);
-
-    // Find word boundaries
-    let start = offset;
-    let end = offset;
-
+    this.lineColumnToPosition(documentId, position); // validates the position
+    const text = this.getLines(documentId, position.line, position.line)[0];
     // Word characters: letters, numbers, underscore, hyphen
-    const isWordChar = (char: string) => /["\w-"]/.test(char);
+    const isWordChar = (char: string) => /[\w-]/.test(char);
 
-    // If we're on a non-word character, find the next word character first
-    if (offset < text.length && !isWordChar(text[offset])) {
-      // Look forward for the next word character
-      while (end < text.length && !isWordChar(text[end])) {
-        end++;
-      }
-      start = end;
-    }
-
-    // Go backward to find start
-    while (start > 0 && isWordChar(text[start - 1])) {
-      start--;
-    }
-
-    // Go forward to find end
-    while (end < text.length && isWordChar(text[end])) {
-      end++;
-    }
+    let start = position.column - 1;
+    let end = start;
+    // On a non-word character: jump to the next word on this line
+    while (end < text.length && !isWordChar(text[end])) end++;
+    if (end > start) start = end;
+    while (start > 0 && isWordChar(text[start - 1])) start--;
+    while (end < text.length && isWordChar(text[end])) end++;
 
     return {
-      from: this.positionToLineColumn(documentId, start),
-      to: this.positionToLineColumn(documentId, end)
+      from: { line: position.line, column: start + 1 },
+      to: { line: position.line, column: end + 1 }
     };
   }
 
@@ -1428,7 +1454,7 @@ class TipTapClient {
   }
 
   /**
-   * Apply formatting to all search matches
+   * Apply a markdown style to every search match in one transaction (see applyFormatting)
    */
   applyFormattingToMatches(
     documentId: string,
@@ -1436,86 +1462,48 @@ class TipTapClient {
     format: string,
     caseSensitive: boolean = false
   ): number {
-    const positions = this.findText(documentId, searchText, caseSensitive);
-
-    if (positions.length === 0) {
-      return 0;
+    if (searchText.includes('\n')) {
+      throw new TipTapError('format_matches cannot style text spanning lines');
     }
-
-    // Apply formatting to each match (reverse order to maintain positions)
-    const sortedPositions = [...positions].reverse();
-    for (const pos of sortedPositions) {
-      const range: Range = {
-        from: pos,
-        to: { line: pos.line, column: pos.column + searchText.length }
-      };
-      this.applyFormatting(documentId, range, format);
-    }
-
-    return positions.length;
+    const ranges = this.findMatchRanges(documentId, searchText, caseSensitive);
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    const level = headingLevel(format);
+    const edits = level
+      ? [...new Set(ranges.map((r) => r.from.line))].map((line) =>
+          headingEdit(lines[line - 1], line, level)
+        )
+      : ranges.map((r) =>
+          styleEdit(lines[r.from.line - 1], r.from.line, r.from.column, r.to.column, format)
+        );
+    this.replaceRanges(documentId, edits);
+    return ranges.length;
   }
 
   /**
-   * Delete all search matches
+   * Delete all search matches (one transaction)
    */
   deleteAllMatches(documentId: string, searchText: string, caseSensitive: boolean = false): number {
-    const positions = this.findText(documentId, searchText, caseSensitive);
-
-    if (positions.length === 0) {
-      return 0;
-    }
-
-    // Delete in reverse order to maintain positions
-    const sortedPositions = [...positions].reverse();
-    for (const pos of sortedPositions) {
-      const range: Range = {
-        from: pos,
-        to: { line: pos.line, column: pos.column + searchText.length }
-      };
-      this.deleteRange(documentId, range);
-    }
-
-    return positions.length;
+    return this.replaceAll(documentId, searchText, '', caseSensitive);
   }
 
   /**
-   * Apply formatting to range
+   * Apply a style as markdown text: bold/italic/strike/code wrap (or unwrap) the range with
+   * markers; h1-h6 set the line's heading prefix. Single-line ranges only.
    */
   applyFormatting(documentId: string, range: Range, format: string): void {
-    const editor = this.getEditor(documentId);
-    const from = this.lineColumnToPosition(documentId, range.from);
-    const to = this.lineColumnToPosition(documentId, range.to);
-
-    const chain = (): ReturnType<typeof editor.chain> =>
-      editor.chain().setTextSelection({ from, to });
-
-    switch (format.toLowerCase()) {
-      case 'bold':
-        chain().toggleBold().run();
-        break;
-      case 'italic':
-        chain().toggleItalic().run();
-        break;
-      case 'strike':
-        chain().toggleStrike().run();
-        break;
-      case 'code':
-        chain().toggleCode().run();
-        break;
-      case 'h1':
-      case 'h2':
-      case 'h3':
-      case 'h4':
-      case 'h5':
-      case 'h6':
-        chain()
-          .setHeading({ level: parseInt(format.substring(1)) as 1 | 2 | 3 | 4 | 5 | 6 })
-          .run();
-        break;
-      default:
-        throw new TipTapError(`Unknown format: ${format}`);
+    if (range.from.line !== range.to.line) {
+      throw new TipTapError(`Cannot apply ${format} across lines; style one line at a time`);
     }
-
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    const lineText = lines[range.from.line - 1];
+    if (lineText === undefined) {
+      throw new PositionError(`Line ${range.from.line} out of range (1-${lines.length})`);
+    }
+    const level = headingLevel(format);
+    const edit = level
+      ? headingEdit(lineText, range.from.line, level)
+      : styleEdit(lineText, range.from.line, range.from.column, range.to.column, format);
+    this.replaceRanges(documentId, [edit]);
     log.info(`Applied ${format} formatting in document ${documentId}`);
   }
 
@@ -2116,7 +2104,8 @@ class TipTapClient {
       }
 
       // Check for malformed headings (# without space)
-      if (/^#{1,6}[^\s#]/.test(line)) {
+      // (a lone `#word` line is a tag, not a heading)
+      if (/^#{1,6}[^\s#]/.test(line) && !/^#[\w-]+$/.test(line)) {
         errors.push({
           line: i + 1,
           message: 'Heading should have space after #'

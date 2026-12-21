@@ -524,13 +524,14 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0, A, B and C are done: 10 tools, 607 tests, `tools/list` about 19.0k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`). Token benchmark: `bun scripts/eval/bench.ts` (results in "Measuring token savings": large total saving, modest output-only saving, a few tasks where the server loses on output tokens).
-Known limits: setext headings undetected; `bulk` single-line only; revert resets undo baseline; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; Bun (not node) crashes on `vm` timeouts, so run the server with node (the shipped bin does).
+Phases 0, A, B and C are done; Phase D is partly done (`data` tool for tables and lists, CI matrix, bundle diet). 11 tools, 664 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), minified bundle 6.95 MB. Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Benchmark: `bun scripts/eval/bench.ts` (see "Measuring token savings").
+Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; autofix that changes thousands of lines on a 30k-line doc takes ~8s (jsdom node-insert cost; a fix needs headless docs without a DOM view); Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
+Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, and `tools/list` has no headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
 Next, in order:
-1. Phase D data ops: tables and lists (`set_cell`, `add_row`, `sort_by_col`, `add_item`, `toggle_task`).
-2. Templates and placeholder fill; MCP resources (`tiptap://doc/{id}`, outline, section); elicitation for destructive bulk commits.
-3. Bundle diet (13 MB, jsdom inlined) and a Node 18/20/22 CI matrix.
-4. Re-run the benchmark with a caching-client baseline to bound the real-world saving.
+1. Headless documents without a JSDOM view (removes the O(n) DOM insert cost, large startup/bundle win).
+2. MCP resources (`tiptap://doc/{id}`, outline, section) and elicitation for destructive bulk commits, only if target clients support them.
+3. Benchmark with a caching-client baseline to bound the real-world saving.
+4. Setext headings; make `history.revert` one undoable step.
 
 ### Phase D - Data operations and surface
 - [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C

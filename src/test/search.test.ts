@@ -71,11 +71,10 @@ describe('search tool', () => {
       expect(text).toBe('Applied bold formatting to 2 occurrences of "hello"');
     });
 
-    test('format_matches wraps each match in <strong>', async () => {
+    test('format_matches wraps each match in **', async () => {
       await run({ operation: 'format_matches', searchText: 'hello', format: 'bold' });
-      const html = tiptapClient.getContent(DOC, 'html') as string;
-      expect(html.match(/<strong>/g)).toHaveLength(2);
-      expect(html.toLowerCase()).toContain('<strong>hello</strong>');
+      const text = tiptapClient.getContent(DOC, 'text') as string;
+      expect(text.match(/\*\*hello\*\*/gi)).toHaveLength(2);
     });
 
     test('respects caseSensitive and reports zero matches', async () => {

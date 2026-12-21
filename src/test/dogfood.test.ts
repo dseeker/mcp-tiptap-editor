@@ -85,8 +85,7 @@ describe('dogfood regressions', () => {
         { tool: 'edit', operation: 'insert_lines', params: { line: 5, lines: ['M'] } }
       ]
     });
-    expect(text('d')).toBe('b\nc\nd\nM\ne\nf\ng\nhello');
-    expect(tiptapClient.getContent('d', 'html')).toContain('<strong>he</strong>');
+    expect(text('d')).toBe('b\nc\nd\nM\ne\nf\ng\n**he**llo');
   });
 
   test('headings inside HTML comments and front matter are not headings', () => {

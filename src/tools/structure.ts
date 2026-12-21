@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import type { HeadingNode } from '../tiptap/client.js';
+import type { HeadingNode, Range } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings, createOpaqueTracker } from '../tiptap/client.js';
@@ -147,19 +147,34 @@ export function autofixMarkdown(text: string): { text: string; summary: string }
 function autofixDocument(documentId: string): string {
   const before = tiptapClient.getContent(documentId, 'text') as string;
   const { text, summary } = autofixMarkdown(before);
-  if (text !== before) {
-    const lines = before.split('\n');
-    tiptapClient.replaceRanges(documentId, [
-      {
-        range: {
-          from: { line: 1, column: 1 },
-          to: { line: lines.length, column: lines[lines.length - 1].length + 1 }
-        },
-        text
-      }
-    ]);
-  }
+  if (text !== before) tiptapClient.replaceRanges(documentId, [changedLinesEdit(before, text)]);
   return summary;
+}
+
+/** One edit covering only the lines that differ (common head/tail kept: less re-rendering). */
+function changedLinesEdit(before: string, after: string): { range: Range; text: string } {
+  const a = before.split('\n');
+  const b = after.split('\n');
+  let head = 0;
+  while (head < a.length - 1 && head < b.length - 1 && a[head] === b[head]) head++;
+  let tail = 0;
+  while (
+    tail < a.length - 1 - head &&
+    tail < b.length - 1 - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  )
+    tail++;
+  const lastLine = a.length - tail;
+  const middle = b.slice(head, b.length - tail);
+  const end = { line: lastLine, column: a[lastLine - 1].length + 1 };
+  // Anchor on the previous line end so whole lines can be removed, not just emptied
+  if (head > 0) {
+    const from = { line: head, column: a[head - 1].length + 1 };
+    return { range: { from, to: end }, text: ['', ...middle].join('\n') };
+  }
+  const from = { line: 1, column: 1 };
+  if (middle.length > 0) return { range: { from, to: end }, text: middle.join('\n') };
+  return { range: { from, to: { line: lastLine + 1, column: 1 } }, text: '' };
 }
 
 const inputSchema = z.object({
