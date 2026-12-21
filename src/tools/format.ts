@@ -95,19 +95,8 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const formatTool = {
   name: 'format',
-  description: `Styling, layout and text transforms. Operations:
-apply_style: inline style (bold, italic, ...). Requires: range, format.
-apply_heading: line to heading h1-h6. Requires: line, format.
-convert_levels: Requires: fromLevel, toLevel.
-indent / dedent: Requires: startLine, endLine. Optional: indentString.
-to_list: Requires: startLine, endLine, listType (bullet|numbered).
-toggle_list_type, wrap_quote, extract_quote: Requires: startLine, endLine.
-uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse: Requires: range.
-sort_lines: Requires: startLine, endLine. Optional: descending.
-deduplicate_lines: Requires: startLine, endLine.
-toggle_comment: Requires: startLine, endLine. Optional: commentSyntax.
-normalize_whitespace, trim_trailing, ensure_newline: whole document.
-Example: { "operation": "apply_style", "range": { "from": { "line": 5, "column": 10 }, "to": { "line": 5, "column": 20 } }, "format": "bold" }`,
+  description: `Styling, layout and text transforms. Operations: apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, toggle_comment, normalize_whitespace, trim_trailing, ensure_newline.
+Case/transform ops take range; the last three act on the whole document.`,
 
   inputSchema,
 

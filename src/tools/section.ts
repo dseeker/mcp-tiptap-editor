@@ -411,16 +411,9 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const sectionTool = {
   name: 'section',
-  description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text. Operations:
-get: Requires: path. Optional: bodyOnly.
-replace_body: keep heading, replace body. Requires: path, text.
-delete: Requires: path.
-move: Requires: path + one of before/after (heading path) or atEnd. Optional: toDocumentId (then before/after/atEnd refer to that doc).
-duplicate: like move, default after the original. Optional: newTitle.
-swap: Requires: path, with.
-rename: Requires: path, newTitle. Optional: fixLinks (default true, rewrites #anchors).
-concat: append documents. Requires: fromDocumentIds.
-split_by_heading: one new doc per heading. Optional: level (default 1), idPrefix. Ids: <prefix>-<n>.`,
+  description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text. Operations: get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading.
+move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original.
+rename: fixLinks (default true) rewrites #anchors. split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
   inputSchema,
 

@@ -198,22 +198,10 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const editTool = {
   name: 'edit',
-  description: `Token-efficient surgical edits by line:column (1-indexed; columns are UTF-16 units). Operations:
-insert_text: Requires: position, text.
-delete_range: Requires: range.
-replace_range: Requires: range, text.
-replace_all: replace every occurrence. Requires: searchText, replaceText. Optional: caseSensitive.
-get_text_range: read a range. Requires: range.
-get_lines: Requires: startLine, endLine.
-insert_lines: Requires: line, lines (array).
-delete_lines: Requires: startLine, endLine.
-move_lines: Requires: startLine, endLine, targetLine.
-replace_unique: replace literal text by content; errors with candidates on 0 or several matches unless occurrence given. Requires: find, with. Optional: within (heading), occurrence.
-insert_before / insert_after: insert next to a literal anchor, same rules. Requires: find, text.
-bulk: find/replace; dryRun default returns token. Requires: pattern, replacement. Optional: regex, caseSensitive, within, maxPreview.
-bulk_commit: apply previewed bulk; refused if doc changed. Requires: token.
-Range = { "from": {line,column}, "to": {line,column} }.
-Example: { "operation": "replace_range", "range": { "from": { "line": 10, "column": 15 }, "to": { "line": 10, "column": 22 } }, "text": "receive" }`,
+  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units). Operations: insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines, replace_unique, insert_before, insert_after, bulk, bulk_commit.
+replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
+bulk: find/replace; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
+Range = { "from": {line,column}, "to": {line,column} }.`,
 
   inputSchema,
 

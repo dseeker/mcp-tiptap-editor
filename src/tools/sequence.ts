@@ -172,8 +172,8 @@ const READ_OPS = /^(get_|extract_)/;
 
 export const sequenceTool = {
   name: 'execute_sequence',
-  description: `Run several operations in order in one call. Requires: operations: [{tool, operation, params, expect?}].
-Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so plan from one read with no offset arithmetic; atomic by default (any failure rolls everything back, undo history resets). Example: [{"tool":"edit","operation":"delete_range","params":{"range":{}}}]`,
+  description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
+Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic; atomic by default (any failure rolls everything back, undo history resets).`,
 
   inputSchema,
 

@@ -51,14 +51,8 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const clipboardTool = {
   name: 'clipboard',
-  description: `Cut/copy/paste text ranges and heading blocks; each document has its own clipboard. Operations:
-cut_text: delete range into clipboard. Requires: range.
-copy_text: Requires: range.
-paste_text: Requires: position.
-cut_block: cut a heading section (to the next heading of same or higher level). Requires: headingText.
-copy_block: Requires: headingText. Optional: level.
-paste_block: Requires: line.
-Example: { "operation": "cut_text", "range": { "from": { "line": 15, "column": 1 }, "to": { "line": 15, "column": 25 } } }`,
+  description: `Cut/copy/paste text ranges and heading blocks; each document has its own clipboard. Operations: cut_text, copy_text, paste_text, cut_block, copy_block, paste_block.
+Blocks run from the heading to the next heading of same or higher level.`,
 
   inputSchema,
 

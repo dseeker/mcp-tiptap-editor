@@ -185,15 +185,8 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const structureTool = {
   name: 'structure',
-  description: `Analyze document structure. Operations:
-get_toc: headings with levels and lines.
-get_hierarchy: nested heading tree.
-extract_code: code blocks with language and line.
-extract_links: all hyperlinks.
-update_toc: generate/insert a table of contents. Requires: insertLine. Optional: title.
-get_statistics: detailed counts (lines, words, chars, headings...).
-validate: check markdown; autofix:true applies safe fixes.
-Example: { "operation": "update_toc", "insertLine": 2, "title": "# Table of Contents" }`,
+  description: `Analyze document structure. Operations: get_toc, get_hierarchy, extract_code, extract_links, update_toc, get_statistics, validate.
+validate: autofix:true applies safe fixes.`,
 
   inputSchema,
 

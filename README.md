@@ -513,16 +513,15 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [x] `document.apply_patch` accepting a unified diff, applied by context (offset-tolerant, atomic, one undo step, `dryRun`)
 - [x] `structure.validate {autofix}`: server-side lint and mechanical fixes, summary-only result
 - [x] `navigate.select`: tiny selector grammar (`codeblock[lang=ts]:nth(2)`, `list:last`, `paragraph:containing('TODO')`) returning line ranges
-- [ ] `outputSchema` / `structuredContent` for read operations (fastmcp 3 supports it; needs description trimming first)
+- [-] `outputSchema` / `structuredContent`: dropped for now. Clients forward text and structured payloads both to the model, so it adds tokens instead of saving them; revisit only for programmatic (non-LLM) clients
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0, A, B and C are done: 10 tools, 606 tests, `tools/list` about 23.2k of a 24k guarded cap (headroom is the main constraint on new operations).
+Phases 0, A, B and C are done: 10 tools, 606 tests, `tools/list` about 19.4k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs` measures it).
 Known limits: setext headings undetected; `bulk` single-line only; revert resets undo baseline; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check.
 Next, in order:
-1. Trim `tools/list` descriptions to regain headroom, then `outputSchema`/`structuredContent` for read operations.
-2. Token benchmark: scripted before/after cost of the common edit workflows (design under "Measuring token savings").
-3. Phase D: tables and lists as data ops, templates, resources, elicitation, bundle diet and a Node CI matrix.
+1. Token benchmark: scripted before/after cost of the common edit workflows (design under "Measuring token savings").
+2. Phase D: tables and lists as data ops, templates, resources, elicitation, bundle diet and a Node CI matrix.
 
 ### Phase D - Data operations and surface
 - [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C

@@ -258,18 +258,10 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
 
 export const navigateTool = {
   name: 'navigate',
-  description: `Structure navigation. Operations:
-get_next / get_previous: Requires: fromLine. Optional: level.
-get_parent / get_siblings: Requires: fromLine.
-get_boundaries: block line range. Requires: startLine.
-get_block: block text. Requires: headingText.
-move_block: Requires: headingText, targetLine.
-select_paragraph: range of paragraph. Requires: line.
-select_word: Requires: position.
-expand_selection: grow range to word|sentence|paragraph. Requires: range. Optional: level.
-outline: heading map (line, level, words, hash; hashes show changed sections). Optional: maxDepth (1-6).
-select: line ranges by selector. Requires: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO'). Optional: maxResults.
-Example: { "operation": "get_next", "fromLine": 25, "level": 2 }`,
+  description: `Structure navigation. Operations: get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection, outline, select.
+expand_selection: grow range to word|sentence|paragraph (level).
+outline: heading map (line, level, words, hash; hashes show changed sections).
+select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
   inputSchema,
 

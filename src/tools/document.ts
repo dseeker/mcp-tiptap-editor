@@ -414,19 +414,12 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 
 export const documentTool = {
   name: 'document',
-  description: `Document lifecycle and file I/O on in-memory documents (documentId). Operations:
-create: new document (content, format text|html). Requires: documentId.
-set_content: replace all content (format text|html|json). Requires: documentId, content.
-load_from_file: load a file into a new/existing document. Requires: documentId, filePath. Path must be inside TIPTAP_ALLOWED_ROOTS (default cwd); max 10 MiB.
-save_to_file: Requires: documentId, filePath. Refuses existing files unless overwrite:true; loaded files are checked for external changes (force:true skips only that).
-read: windowed "L<n>: text" read, prefer for large docs. Requires: documentId. Optional: startLine, endLine, heading, maxTokens (2000), cursor (from "[truncated; next cursor=N]").
-get_content: full text|html|json. Requires: documentId.
-get_info: line/word/char counts. Requires: documentId.
-list: active document ids.
-delete: close document. Requires: documentId.
-changes: diff since a revision (sinceRev, from a [rev N] footer). Requires: documentId, sinceRev.
-compute_diff: line diff. Requires: sourceDocId, targetDocId.
-apply_patch: unified diff (@@ hunks, matched by context, atomic; dryRun) or {operations}. Requires: documentId, patch.`,
+  description: `In-memory documents and file I/O. Operations: create, set_content, load_from_file, save_to_file, read, get_content, get_info, list, delete, changes, compute_diff, apply_patch.
+load_from_file: path inside TIPTAP_ALLOWED_ROOTS (default cwd), max 10 MiB.
+save_to_file: refuses existing files unless overwrite:true; checks for external changes (force:true skips).
+read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
+changes: sinceRev from a [rev N] footer.
+apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
   inputSchema,
 

@@ -54,7 +54,7 @@ afterAll(async () => {
 describe('stdio e2e', () => {
   test('tools/list payload stays compact', async () => {
     const { tools } = await client.listTools();
-    expect(JSON.stringify({ tools }).length).toBeLessThan(24_000);
+    expect(JSON.stringify({ tools }).length).toBeLessThan(21_000);
   });
 
   test('lists exactly the 10 tools with annotations', async () => {
