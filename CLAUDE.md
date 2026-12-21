@@ -23,7 +23,7 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 ### Core Components
 
 **TipTap Client** (`src/tiptap/client.ts`):
-- Headless TipTap editor using JSDOM (no browser required)
+- Headless ProseMirror documents (`src/tiptap/headless.ts`, no DOM, no browser)
 - Manages virtual editor instances
 - Provides line:column ↔ ProseMirror position conversion
 - Handles clipboard operations per document
@@ -43,7 +43,7 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 
 ### Key Design Decisions
 
-1. **Virtual DOM with JSDOM**: TipTap requires DOM elements, so we use JSDOM to create headless editors
+1. **No DOM**: each document is a ProseMirror `EditorState` (StarterKit-compatible schema) with history, size-limit and one-undo-per-call plugins; html is parsed/serialised by a tiny built-in converter
 2. **Line:Column Addressing**: More intuitive than ProseMirror offsets for AI/humans
 3. **Per-Document State**: Each document has its own editor instance and clipboard
 4. **Synchronous API**: All operations are synchronous for predictable behavior
@@ -92,7 +92,6 @@ Tests should cover:
 - `@tiptap/core` - Core TipTap editor
 - `@tiptap/pm` - ProseMirror library
 - `@tiptap/starter-kit` - Basic extensions (paragraph, heading, bold, italic, etc.)
-- `jsdom` - Virtual DOM for headless operation
 - `fastmcp` - MCP server framework
 - `zod` - Schema validation
 
@@ -152,7 +151,6 @@ All tool handlers catch errors and return user-friendly messages.
 - **Stateful**: documents live in memory until deleted. Disk access only via `document.load`/`save`.
 - **Line model**: content is one paragraph per line. Markdown is plain text, not real TipTap nodes (see ROADMAP in README).
 - **Single process**: shared in-memory Map, no locking, no limits on doc count/size yet.
-- **Placeholder** extension has no effect headlessly.
 
 ## Roadmap
 

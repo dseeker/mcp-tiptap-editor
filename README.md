@@ -245,7 +245,7 @@ This MCP server is designed for local-only use via standard input/output (STDIO)
 
 **Core Components**:
 - `src/index.ts`: The main FastMCP server that manages tool definitions and communication.
-- `src/tiptap/client.ts`: A powerful wrapper around a headless TipTap editor instance. It uses JSDOM to run in a Node.js environment and handles all core document manipulations.
+- `src/tiptap/client.ts`: document manager and all core manipulations on headless ProseMirror state (`src/tiptap/headless.ts`: schema, history, DOM-free html converter); no JSDOM.
 - `src/tools/`: Grouped tool definitions organized by operation type:
   - `document.ts` - Document lifecycle operations
   - `edit.ts` - Text editing operations
@@ -443,17 +443,13 @@ npm run test:watch
 ## Technical Details
 
 ### Dependencies
-- **@tiptap/core** - Core TipTap editor
-- **@tiptap/pm** - ProseMirror libraries
-- **@tiptap/starter-kit** - Essential extensions
-- **jsdom** - Virtual DOM for headless operation
+- **@tiptap/pm** - ProseMirror libraries (model, state, transform, history)
 - **fastmcp** - MCP server framework
 - **zod** - Schema validation
 
 ### Bundle Size
-`dist/index.js` was 13.1 MB unminified. Biggest contributors (bun 1.2.21 has no metafile, measured from the bundle's per-module markers): jsdom 3.4 MB, effect 2.1 MB, undici 1.0 MB, MCP server SDK 0.8 MB, fastmcp 0.7 MB, mcp-proxy 0.6 MB, zod 0.5 MB.
-- `--minify` (adopted): 7.5 MB, startup unchanged (~0.6 s initialize + tools/list).
-- Externalizing jsdom/effect/undici: smaller file but startup ~2x slower (~1.2-1.6 s, many files resolved from node_modules), so rejected.
+`dist/index.js` was 13.1 MB unminified (jsdom 3.4 MB, effect 2.1 MB, undici 1.0 MB). `--minify` took it to 7 MB; dropping jsdom and the TipTap `Editor` (documents are plain headless ProseMirror state) took it to 3.6 MB with initialize + tools/list at ~0.35 s (was ~0.6 s).
+- Externalizing big packages was rejected: smaller file but startup ~2x slower.
 - CI (`.github/workflows/ci.yml`) smoke-tests the built bundle with `scripts/eval/smoke.mjs` on Node 18/20/22.
 
 ### Editor Extensions
@@ -524,21 +520,20 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0, A, B and C are done; Phase D is partly done (`data` tool for tables and lists, CI matrix, bundle diet). 11 tools, 664 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), minified bundle 6.95 MB. Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Benchmark: `bun scripts/eval/bench.ts` (see "Measuring token savings").
-Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; autofix that changes thousands of lines on a 30k-line doc takes ~8s (jsdom node-insert cost; a fix needs headless docs without a DOM view); Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
+Phases 0, A, B and C are done; Phase D is partly done (`data` tool for tables and lists, CI matrix, bundle diet). 11 tools, 664 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), minified bundle 3.6 MB, no JSDOM. Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Benchmark: `bun scripts/eval/bench.ts` (see "Measuring token savings").
+Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; autofix that changes thousands of lines on a 30k-line doc takes ~8s (not reproduced on the headless engine, which removed the DOM cost; re-measure before treating as open); Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
 Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, and `tools/list` has no headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
 Next, in order:
-1. Headless documents without a JSDOM view (removes the O(n) DOM insert cost, large startup/bundle win).
-2. MCP resources (`tiptap://doc/{id}`, outline, section) and elicitation for destructive bulk commits, only if target clients support them.
-3. Benchmark with a caching-client baseline to bound the real-world saving.
-4. Setext headings; make `history.revert` one undoable step.
+1. MCP resources (`tiptap://doc/{id}`, outline, section) and elicitation for destructive bulk commits, only if target clients support them.
+2. Benchmark with a caching-client baseline to bound the real-world saving.
+3. Setext headings; make `history.revert` one undoable step.
 
 ### Phase D - Data operations and surface
-- [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C
-- [ ] Templates and placeholder fill (`from_template`, `fill_placeholders`)
+- [x] Tables and lists as data ops: `data` tool (`table_get`, `set_cell`, `add_row`, `delete_row`, `sort_by`, `list_add_item`, `list_toggle_task`, `list_sort`)
+- [-] Templates and placeholder fill: skipped (`section.duplicate` + `edit.bulk` cover it; no `tools/list` headroom)
 - [ ] MCP resources (`tiptap://doc/{id}`, `/outline`, `/section/{path}`) with subscriptions; client support is uneven, so secondary
 - [ ] Elicitation to confirm destructive bulk commits
-- [ ] Bundle diet (13 MB, jsdom inlined) and Node 18/20/22 CI matrix
+- [x] Bundle diet (13.1 -> 3.6 MB: minify + headless engine without jsdom) and Node 18/20/22 CI matrix
 
 ### Cut (no token win or out of scope)
 Server-side sampling rewrites, multi-cursor (covered by mapped batches), raw mark toggles such as sub/superscript, syntax highlighting, collaboration/Yjs, custom extension loading, file watching beyond the hash check.

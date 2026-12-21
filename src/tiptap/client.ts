@@ -3,17 +3,13 @@
  * Provides headless text editing capabilities with line/column positioning
  */
 
-import { Editor, Extension, type JSONContent } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import TextAlign from '@tiptap/extension-text-align';
-import Placeholder from '@tiptap/extension-placeholder';
 import { createHash } from 'node:crypto';
 import type { Transaction } from '@tiptap/pm/state';
 import { closeHistory, undoDepth } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, StepMap } from '@tiptap/pm/transform';
-import { JSDOM } from 'jsdom';
+import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
 
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
@@ -38,10 +34,10 @@ function applyReplace(tr: Transaction, from: number, to: number, text: string): 
 }
 
 /** Replace [from, to) with text in one transaction. */
-function replaceWithText(editor: Editor, from: number, to: number, text: string): void {
+function replaceWithText(editor: DocHandle, from: number, to: number, text: string): void {
   const tr = editor.state.tr;
   applyReplace(tr, from, to, text);
-  editor.view.dispatch(tr);
+  editor.dispatch(tr);
 }
 
 export interface ParsedHeading {
@@ -139,13 +135,13 @@ function emitLifecycle(event: LifecycleEvent, documentId: string): void {
  * line as a single text node. Bypasses HTML parsing, so indentation, runs of spaces, tabs and
  * trailing spaces survive byte-exact.
  */
-function textToDoc(text: string): JSONContent {
-  return {
+function textToDoc(text: string): PMNode {
+  return schema.nodeFromJSON({
     type: 'doc',
     content: text
       .split('\n')
       .map((line) => ({ type: 'paragraph', content: [textNode(line)].flat() }))
-  };
+  });
 }
 
 export interface HeadingNode {
@@ -306,7 +302,7 @@ export interface DocumentInfo {
 }
 
 export interface DocumentState {
-  editor: Editor;
+  editor: DocHandle;
   clipboard: string;
   /** Undo depth right after creation/setContent; edits beyond it count as changes */
   baselineUndoDepth: number;
@@ -354,78 +350,39 @@ export class PositionError extends TipTapError {
  */
 class TipTapClient {
   private documents: Map<string, DocumentState> = new Map();
-  private dom: JSDOM;
+  /** Rejects any edit (insert, paste, replace, sequence...) that grows the document past the size cap. */
+  private sizeLimitPlugin(): Plugin {
+    return new Plugin({
+      filterTransaction: (tr) => {
+        const maxSize = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
+        if (tr.docChanged && tr.doc.content.size > maxSize) {
+          throw new TipTapError(`Edit would exceed the ${maxSize} size limit`);
+        }
+        return true;
+      }
+    });
+  }
 
-  constructor() {
-    // Create virtual DOM for headless operation
-    this.dom = new JSDOM(
-      '<!DOCTYPE html><html><body><div id="editor-container"></div></body></html>'
-    );
-
-    // Set global document for TipTap (needed for bundled environments)
-    if (typeof document === 'undefined') {
-      (globalThis as Record<string, unknown>).document = this.dom.window.document;
-      (globalThis as Record<string, unknown>).window = this.dom.window;
-    }
-
-    // Mock requestAnimationFrame for TipTap (not provided by JSDOM)
-    if (typeof this.dom.window.requestAnimationFrame === 'undefined') {
-      this.dom.window.requestAnimationFrame = (callback: FrameRequestCallback) => {
-        return setTimeout(callback, 16) as unknown as number; // ~60fps
-      };
-      this.dom.window.cancelAnimationFrame = (id: number) => {
-        clearTimeout(id);
-      };
-      (globalThis as Record<string, unknown>).requestAnimationFrame =
-        this.dom.window.requestAnimationFrame;
-      (globalThis as Record<string, unknown>).cancelAnimationFrame =
-        this.dom.window.cancelAnimationFrame;
-    }
+  /** Undo granularity = one tool call, not ProseMirror's 500ms/adjacency heuristic */
+  private historyGroupPlugin(group: HistoryGroup): Plugin {
+    return new Plugin({
+      filterTransaction: (tr) => {
+        if (!tr.docChanged || group.mode === null) return true;
+        if (group.mode === 'open') {
+          closeHistory(tr);
+          group.mode = 'join';
+        } else {
+          tr.setMeta('appendedTransaction', tr);
+        }
+        return true;
+      }
+    });
   }
 
   /**
    * Enforce TIPTAP_MAX_DOCUMENTS / TIPTAP_MAX_DOCUMENT_BYTES (read at call time).
    * ponytail: no idle-eviction of old documents yet; add if memory pressure shows up.
    */
-  /** Rejects any edit (insert, paste, replace, sequence...) that grows the document past the size cap. */
-  private sizeLimitExtension(): Extension {
-    return Extension.create({
-      name: 'sizeLimit',
-      addProseMirrorPlugins: () => [
-        new Plugin({
-          filterTransaction: (tr) => {
-            const maxSize = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
-            if (tr.docChanged && tr.doc.content.size > maxSize) {
-              throw new TipTapError(`Edit would exceed the ${maxSize} size limit`);
-            }
-            return true;
-          }
-        })
-      ]
-    });
-  }
-
-  /** Undo granularity = one tool call, not ProseMirror's 500ms/adjacency heuristic */
-  private historyGroupExtension(group: HistoryGroup): Extension {
-    return Extension.create({
-      name: 'historyGroup',
-      addProseMirrorPlugins: () => [
-        new Plugin({
-          filterTransaction: (tr) => {
-            if (!tr.docChanged || group.mode === null) return true;
-            if (group.mode === 'open') {
-              closeHistory(tr);
-              group.mode = 'join';
-            } else {
-              tr.setMeta('appendedTransaction', tr);
-            }
-            return true;
-          }
-        })
-      ]
-    });
-  }
-
   private assertWithinLimits(content: string, newDocument: boolean): void {
     const maxDocs = Number(process.env.TIPTAP_MAX_DOCUMENTS) || 50;
     const maxBytes = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
@@ -450,33 +407,12 @@ class TipTapClient {
     }
     this.assertWithinLimits(initialContent, true);
 
-    // Create element for this editor
-    const container = this.dom.window.document.getElementById('editor-container');
-    if (!container) {
-      throw new TipTapError('Failed to create editor container');
-    }
-
-    const editorElement = this.dom.window.document.createElement('div');
-    editorElement.id = `editor-${documentId}`;
-    container.appendChild(editorElement);
-
     const historyGroup: HistoryGroup = { mode: null };
-    // Create editor instance
-    const editor = new Editor({
-      element: editorElement,
-      extensions: [
-        StarterKit,
-        this.sizeLimitExtension(),
-        this.historyGroupExtension(historyGroup),
-        TextAlign.configure({
-          types: ['heading', 'paragraph']
-        }),
-        Placeholder.configure({
-          placeholder: 'Start typing...'
-        })
-      ],
-      content: format === 'text' ? textToDoc(initialContent) : initialContent || '<p></p>'
-    });
+    const initialDoc = format === 'text' ? textToDoc(initialContent) : htmlToDoc(initialContent);
+    const editor = new DocHandle(initialDoc, [
+      this.sizeLimitPlugin(),
+      this.historyGroupPlugin(historyGroup)
+    ]);
 
     // Create document state
     const docState: DocumentState = {
@@ -489,7 +425,7 @@ class TipTapClient {
       mapping: null,
       historyGroup
     };
-    editor.on('transaction', ({ transaction }) => {
+    editor.onTransaction((transaction) => {
       if (!transaction.docChanged) return;
       docState.rev += 1;
       docState.lastChange = computeLastChange(transaction);
@@ -604,7 +540,7 @@ class TipTapClient {
   /**
    * Get editor instance (throw if not found)
    */
-  private getEditor(documentId: string): Editor {
+  private getEditor(documentId: string): DocHandle {
     const docState = this.documents.get(documentId);
     if (!docState) {
       throw new TipTapError(`Document ${documentId} not found`);
@@ -684,37 +620,20 @@ class TipTapClient {
 
     switch (format) {
       case 'text': {
-        // Use custom text extraction to preserve exact line structure
-        const json = editor.getJSON();
+        // One line per top-level paragraph / non-empty heading (other blocks are not lines)
         const lines: string[] = [];
-
-        if (json.content) {
-          for (const node of json.content) {
-            if (node.type === 'paragraph') {
-              if (node.content && node.content.length > 0) {
-                // Non-empty paragraph - extract text
-                const text = node.content.map((c: JSONContent) => c.text || '').join('');
-                lines.push(text);
-              } else {
-                // Empty paragraph - blank line
-                lines.push('');
-              }
-            } else if (node.type === 'heading' && node.content) {
-              // Heading - extract text
-              const text = node.content.map((c: JSONContent) => c.text || '').join('');
-              lines.push(text);
-            }
+        editor.state.doc.forEach((node) => {
+          const name = node.type.name;
+          if (name === 'paragraph' || (name === 'heading' && node.childCount > 0)) {
+            lines.push(node.textContent);
           }
-        }
-
+        });
         return lines.join('\n');
       }
       case 'html':
-        return editor.getHTML();
-      case 'json':
-        return editor.getJSON();
+        return docToHtml(editor.state.doc);
       default:
-        return editor.getText();
+        return editor.state.doc.toJSON();
     }
   }
 
@@ -727,12 +646,14 @@ class TipTapClient {
 
     if (format === 'json') {
       try {
-        editor.commands.setContent(JSON.parse(content));
+        const doc = schema.nodeFromJSON(JSON.parse(content));
+        doc.check();
+        editor.setDoc(doc);
       } catch (error) {
         throw new TipTapError(`Invalid JSON content: ${(error as Error).message}`);
       }
     } else {
-      editor.commands.setContent(format === 'text' ? textToDoc(content) : content);
+      editor.setDoc(format === 'text' ? textToDoc(content) : htmlToDoc(content));
     }
     const docState = this.documents.get(documentId);
     if (docState) docState.baselineUndoDepth = undoDepth(editor.state);
@@ -781,7 +702,7 @@ class TipTapClient {
       throw new PositionError('Invalid range: end is before start');
     }
 
-    editor.commands.deleteRange({ from, to });
+    editor.dispatch(editor.state.tr.delete(from, to));
     log.info(`Deleted range in document ${documentId}`);
   }
 
@@ -837,7 +758,7 @@ class TipTapClient {
     }
     const tr = editor.state.tr;
     for (const e of [...ordered].reverse()) applyReplace(tr, e.from, e.to, e.text);
-    editor.view.dispatch(tr);
+    editor.dispatch(tr);
     log.info(`Replaced ${edits.length} ranges in document ${documentId}`);
   }
 
@@ -1515,12 +1436,7 @@ class TipTapClient {
     if (!docState) {
       throw new TipTapError(`Document ${documentId} not found`);
     }
-    docState.editor.destroy();
     this.documents.delete(documentId);
-
-    // Remove DOM element
-    const element = this.dom.window.document.getElementById(`editor-${documentId}`);
-    element?.remove();
     emitLifecycle('deleted', documentId);
 
     log.info(`Deleted document: ${documentId}`);
@@ -1579,7 +1495,7 @@ class TipTapClient {
     const paragraphs = (keepOne ? [''] : lines).map((text) =>
       schema.nodeFromJSON({ type: 'paragraph', content: [textNode(text)].flat() })
     );
-    editor.view.dispatch(editor.state.tr.replaceWith(from, to, paragraphs));
+    editor.dispatch(editor.state.tr.replaceWith(from, to, paragraphs));
     return true;
   }
 
@@ -2141,13 +2057,13 @@ class TipTapClient {
   undo(documentId: string): boolean {
     const editor = this.getEditor(documentId);
 
-    const canUndo = editor.can().undo();
+    const canUndo = editor.canUndo();
     if (!canUndo) {
       log.info(`Cannot undo - at beginning of history`);
       return false;
     }
 
-    const success = editor.commands.undo();
+    const success = editor.undo();
     if (success) {
       log.info(`Undo operation successful`);
     }
@@ -2160,13 +2076,13 @@ class TipTapClient {
   redo(documentId: string): boolean {
     const editor = this.getEditor(documentId);
 
-    const canRedo = editor.can().redo();
+    const canRedo = editor.canRedo();
     if (!canRedo) {
       log.info(`Cannot redo - at end of history`);
       return false;
     }
 
-    const success = editor.commands.redo();
+    const success = editor.redo();
     if (success) {
       log.info(`Redo operation successful`);
     }
@@ -2180,8 +2096,8 @@ class TipTapClient {
     const editor = this.getEditor(documentId);
 
     return {
-      canUndo: editor.can().undo(),
-      canRedo: editor.can().redo()
+      canUndo: editor.canUndo(),
+      canRedo: editor.canRedo()
     };
   }
 
@@ -2408,9 +2324,6 @@ class TipTapClient {
    */
   cleanup(): void {
     const ids = [...this.documents.keys()];
-    for (const docState of this.documents.values()) {
-      docState.editor.destroy();
-    }
     this.documents.clear();
     ids.forEach((id) => emitLifecycle('deleted', id));
     log.info('Cleaned up all documents');
