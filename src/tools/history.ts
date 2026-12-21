@@ -190,7 +190,7 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const historyTool = {
   name: 'history',
-  description: `Per-document undo/redo and named checkpoints. Operations: undo, redo, get_history, checkpoint, revert, list_checkpoints, diff.
+  description: `Per-document undo/redo and named checkpoints.
 checkpoint: max 20 per document, same name overwrites. revert: undo afterwards is NOT guaranteed. diff: checkpoint vs current text.`,
 
   inputSchema,

@@ -185,7 +185,8 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const structureTool = {
   name: 'structure',
-  description: `Analyze document structure. Operations: get_toc, get_hierarchy, extract_code, extract_links, update_toc, get_statistics, validate.
+  description: `Analyze document structure (get_toc, get_hierarchy, extract_code/links/images, validate, get_statistics...).
+All read-only except update_toc, validate autofix:true and auto_format_code.
 validate: autofix:true applies safe fixes.`,
 
   inputSchema,

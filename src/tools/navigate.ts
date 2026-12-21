@@ -258,7 +258,8 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
 
 export const navigateTool = {
   name: 'navigate',
-  description: `Structure navigation. Operations: get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection, outline, select.
+  description: `Structure navigation.
+Read-only except move_block.
 expand_selection: grow range to word|sentence|paragraph (level).
 outline: heading map (line, level, words, hash; hashes show changed sections).
 select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,

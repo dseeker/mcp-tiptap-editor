@@ -57,7 +57,10 @@ const inputSchema = z.object({
     .enum(['sequential', 'mapped'])
     .optional()
     .describe('mapped: every line/column in ALL steps refers to the document as of this call'),
-  atomic: z.boolean().optional().describe('Roll back everything if a step fails (default: mapped)')
+  atomic: z
+    .boolean()
+    .optional()
+    .describe('Roll back everything if a step fails (default true when mode=mapped)')
 });
 type Args = Omit<z.infer<typeof inputSchema>, 'mode' | 'atomic'> & {
   operations: Array<z.infer<typeof inputSchema>['operations'][number]>;
@@ -173,7 +176,7 @@ const READ_OPS = /^(get_|extract_)/;
 export const sequenceTool = {
   name: 'execute_sequence',
   description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
-Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic; atomic by default (any failure rolls everything back, undo history resets).`,
+Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back, undo history resets).`,
 
   inputSchema,
 

@@ -174,19 +174,25 @@ const inputSchema = z.object({
   // Operation-specific parameters (all optional)
   position: PositionSchema.optional(),
   range: RangeSchema.optional(),
-  text: z.string().optional().describe('insert_text/replace_range text'),
+  text: z.string().optional().describe('insert_text/replace_range/insert_before/insert_after text'),
   searchText: z.string().optional(),
   replaceText: z.string().optional(),
   caseSensitive: z.boolean().optional(),
   startLine: z.number().optional(),
   endLine: z.number().optional(),
   lines: z.array(z.string()).optional(),
-  line: z.number().optional(),
+  line: z
+    .number()
+    .optional()
+    .describe('insert_lines: insert before this line (lineCount+1 appends)'),
   find: z.string().optional().describe('literal anchor text'),
-  with: z.string().optional(),
+  with: z.string().optional().describe('replace_unique: new text'),
   occurrence: z.number().optional().describe('1-based match when several'),
-  within: z.string().optional().describe("heading or 'Parent > Child' path to restrict to"),
-  targetLine: z.number().optional(),
+  within: z
+    .string()
+    .optional()
+    .describe("replace_unique/insert_*/bulk: heading or 'Parent > Child' path to search in"),
+  targetLine: z.number().optional().describe('move_lines: move before this original line'),
   pattern: z.string().optional().describe('bulk: text/regex (single-line)'),
   replacement: z.string().optional().describe('bulk: replacement; regex allows $1'),
   regex: z.boolean().optional(),
@@ -198,10 +204,13 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const editTool = {
   name: 'edit',
-  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units). Operations: insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines, replace_unique, insert_before, insert_after, bulk, bulk_commit.
+  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units).
 replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
 bulk: find/replace; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
-Range = { "from": {line,column}, "to": {line,column} }.`,
+Range = { "from": {line,column}, "to": {line,column} }.
+Params: replace_all searchText/replaceText; replace_unique find/with; bulk pattern/replacement.
+e.g. {operation:"replace_unique",find:"teh cat",with:"the cat",within:"Intro",expect:{rev:7}}
+Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
 
   inputSchema,
 

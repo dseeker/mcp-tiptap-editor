@@ -194,7 +194,10 @@ const inputSchema = z.object({
 
   // Operation-specific parameters (all optional)
   content: z.string().optional().describe('Content for create/set_content'),
-  filePath: z.string().optional().describe('File path for load/save operations'),
+  filePath: z
+    .string()
+    .optional()
+    .describe('load/save path; must be inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
   overwrite: z
     .boolean()
     .optional()
@@ -206,9 +209,7 @@ const inputSchema = z.object({
   format: z
     .enum(['text', 'html', 'json'])
     .optional()
-    .describe(
-      'Content format: get_content/save_to_file (text|html|json), create (text|html), set_content (text|html|json)'
-    ),
+    .describe('text|html|json (create: text|html only)'),
   startLine: z.number().int().optional().describe('read: first line (1-indexed)'),
   endLine: z.number().int().optional().describe('read: last line (inclusive)'),
   heading: z
@@ -414,8 +415,8 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 
 export const documentTool = {
   name: 'document',
-  description: `In-memory documents and file I/O. Operations: create, set_content, load_from_file, save_to_file, read, get_content, get_info, list, delete, changes, compute_diff, apply_patch.
-load_from_file: path inside TIPTAP_ALLOWED_ROOTS (default cwd), max 10 MiB.
+  description: `In-memory documents and file I/O.
+load_from_file: max 10 MiB.
 save_to_file: refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.

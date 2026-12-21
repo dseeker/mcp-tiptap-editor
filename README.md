@@ -517,11 +517,13 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0, A, B and C are done: 10 tools, 606 tests, `tools/list` about 19.4k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs` measures it).
-Known limits: setext headings undetected; `bulk` single-line only; revert resets undo baseline; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check.
+Phases 0, A, B and C are done: 10 tools, 607 tests, `tools/list` about 19.0k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`). Token benchmark: `bun scripts/eval/bench.ts` (results in "Measuring token savings": large total saving, modest output-only saving, a few tasks where the server loses on output tokens).
+Known limits: setext headings undetected; `bulk` single-line only; revert resets undo baseline; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; Bun (not node) crashes on `vm` timeouts, so run the server with node (the shipped bin does).
 Next, in order:
-1. Token benchmark: scripted before/after cost of the common edit workflows (design under "Measuring token savings").
-2. Phase D: tables and lists as data ops, templates, resources, elicitation, bundle diet and a Node CI matrix.
+1. Phase D data ops: tables and lists (`set_cell`, `add_row`, `sort_by_col`, `add_item`, `toggle_task`).
+2. Templates and placeholder fill; MCP resources (`tiptap://doc/{id}`, outline, section); elicitation for destructive bulk commits.
+3. Bundle diet (13 MB, jsdom inlined) and a Node 18/20/22 CI matrix.
+4. Re-run the benchmark with a caching-client baseline to bound the real-world saving.
 
 ### Phase D - Data operations and surface
 - [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C
@@ -534,9 +536,30 @@ Next, in order:
 Server-side sampling rewrites, multi-cursor (covered by mapped batches), raw mark toggles such as sub/superscript, syntax highlighting, collaboration/Yjs, custom extension loading, file watching beyond the hash check.
 
 ### Measuring token savings
-- About 10 scripted tasks on 3 fixture docs (2k, 10k, 40k tokens): fix a typo, rename a term in one section, move a section, copy a section across documents, rewrite a paragraph, reorder a list, update a table cell, 5 scattered edits, revert an experiment.
-- Three arms: client built-in Read/Edit/Write, current server, server with new features. Temperature 0, 5 runs per task per arm; success means the final file equals the golden file.
-- Metrics from API `usage`: median output tokens (primary), cost, round trips, failure rate. Keep a replay variant that only records tool-result sizes so CI catches regressions without API cost.
+Deterministic replay benchmark, no API cost: `bun scripts/eval/bench.ts [small|medium|large]` (also run on the small fixture by `src/test/bench.test.ts`).
+- 11 tasks on 3 generated fixtures (about 2k, 10k, 40k tokens; token proxy = chars/4). Each task runs through the real tool handlers and the final document must equal a golden computed with plain string operations (the baseline arm is checked the same way).
+- Baseline arm: a model with only built-in Read/Edit/Write. It reads the whole file (input = file size) and emits Edit calls (output = tool name + JSON arguments); the old_string grows until unique. Server arm: output = tool name + JSON arguments of every call, input = result text it must read. Input counts tool results only (not re-sent context), and the baseline re-reads the file per task.
+- Results, 10k-token document (out / in tokens):
+
+| task | baseline out/in | server out/in | saved (total) | saved (out) | trips base/server |
+|---|---|---|---|---|---|
+| fix a typo | 28 / 9553 | 22 / 17 | 100% | 21% | 2 / 1 |
+| rename term in one section | 32 / 9553 | 45 / 103 | 98% | -41% | 2 / 2 |
+| move a section | 174 / 9562 | 19 / 23 | 100% | 89% | 3 / 1 |
+| copy a section across docs | 76 / 9558 | 27 / 12 | 100% | 64% | 3 / 1 |
+| rewrite one paragraph | 70 / 9553 | 55 / 56 | 99% | 21% | 2 / 2 |
+| reorder a list item | 71 / 9562 | 63 / 56 | 99% | 11% | 3 / 3 |
+| update a table cell | 32 / 9553 | 27 / 18 | 100% | 16% | 2 / 1 |
+| 5 scattered edits | 107 / 9592 | 130 / 37 | 98% | -21% | 6 / 1 |
+| rename heading + fix links | 56 / 9562 | 22 / 26 | 100% | 61% | 3 / 1 |
+| apply a unified diff | 60 / 9562 | 74 / 21 | 99% | -23% | 3 / 1 |
+| revert an experiment | 61 / 9562 | 62 / 82 | 99% | -2% | 3 / 3 |
+| **total** | 767 / 105172 | 546 / 451 | 99% | 29% | 32 / 17 |
+| **median** | | | 99% | 16% | |
+
+- The saved (total) column is dominated by the baseline's full-file read; if the model already holds the file in context from an earlier task, only the output column and the round trips apply. Output-only the server loses on three tasks (bulk rename with dry run, 5 scattered edits, unified diff) and ties on the revert experiment, because the baseline's Edit calls are already tiny there.
+- Fixed per-session cost: `tools/list` is about 4.0k tokens (zod-to-json-schema of the registry; `scripts/eval/measure-tools-list.mjs` measures the built server). At the 10k size that is paid back within the first task; at 2k within two.
+- Still open: the real-model arms (temperature 0, 5 runs per task, success = golden match, usage from the API) and a server-with-new-features arm.
 
 ### Phase 0 - Housekeeping (done or in progress)
 - [x] P0/P1 items above, 424 tests, about 93% line coverage, CI runs format, `tsc`, lint, tests

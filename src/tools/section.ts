@@ -40,7 +40,7 @@ const inputSchema = z.object({
     'concat',
     'split_by_heading'
   ]),
-  path: z.string().optional(),
+  path: z.string().optional().describe("heading path, 'Parent > Child'"),
   text: z.string().optional(),
   bodyOnly: z.boolean().optional(),
   before: z.string().optional(),
@@ -48,7 +48,7 @@ const inputSchema = z.object({
   atEnd: z.boolean().optional(),
   toDocumentId: z.string().optional(),
   newTitle: z.string().optional(),
-  with: z.string().optional(),
+  with: z.string().optional().describe('swap: other section path'),
   fromDocumentIds: z.array(z.string()).optional(),
   level: z.number().optional(),
   idPrefix: z.string().optional(),
@@ -411,7 +411,7 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const sectionTool = {
   name: 'section',
-  description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text. Operations: get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading.
+  description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text.
 move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original.
 rename: fixLinks (default true) rewrites #anchors. split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
