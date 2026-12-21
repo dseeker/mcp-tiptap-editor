@@ -104,7 +104,7 @@ describe('TipTap Client', () => {
     test('should convert line:column to position', () => {
       // Start of document
       const pos1 = tiptapClient.lineColumnToPosition(testDocId, { line: 1, column: 1 });
-      expect(pos1).toBe(0);
+      expect(pos1).toBe(1);
 
       // Start of line 2 (after paragraph boundary)
       const pos2 = tiptapClient.lineColumnToPosition(testDocId, { line: 2, column: 1 });

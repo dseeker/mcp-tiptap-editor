@@ -11,6 +11,7 @@ import { searchTool } from './search.js';
 import { navigateTool } from './navigate.js';
 import { structureTool } from './structure.js';
 import { formatTool } from './format.js';
+import { sectionTool } from './section.js';
 import { sequenceTool } from './sequence.js';
 
 /**
@@ -25,6 +26,7 @@ export const tiptapGroupedTools = [
   navigateTool, // Navigation: get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection
   structureTool, // Structure analysis: get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate, auto_format_code, update_toc, get_statistics
   formatTool, // Formatting: apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment
+  sectionTool, // Sections by heading path: get, replace_body, delete, move, duplicate, swap, concat, split_by_heading
   historyTool, // History: undo, redo, get_history
   sequenceTool // Batch operations: execute_sequence
 ];

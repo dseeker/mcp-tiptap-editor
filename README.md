@@ -457,13 +457,78 @@ Additional extensions can be enabled as needed.
 
 ## Roadmap
 
-- [ ] Support for collaborative editing cursors
-- [ ] Rich text format conversion (Markdown ↔ HTML)
-- [ ] Multi-document session management
-- [ ] Custom extension support
-- [ ] Performance optimization for large documents
-- [ ] Syntax highlighting for code blocks
-- [ ] Table manipulation operations
+Based on a review against the MCP spec (revision 2025-11-25, checked from memory, re-verify against current docs before implementing) and a TipTap coverage analysis (installed: TipTap 2.27.3, fastmcp 1.27.7).
+
+**Done (2.0.0):** 9 grouped tools, line:column editing, file load/save, undo/redo, block/markdown helpers, batch sequences.
+
+### P0 - Correctness and safety
+- [x] Stop writing to stdout (`console.log` in `src/tools/index.ts` and the logger's `info` break STDIO framing); log to stderr
+- [x] HTML-escape text when building paragraphs (`<`, `>`, `&` currently corrupt content)
+- [x] Confine `load`/`save` file paths (allowed roots / MCP roots, size cap, `overwrite` flag)
+- [x] Return `isError` on failures (throw `UserError`) instead of plain text
+- File I/O opens with `O_NOFOLLOW` and reads/writes through the same file descriptor with a byte cap. Set `TIPTAP_ALLOWED_ROOTS` to a project dir (filesystem root and home are refused).
+
+### P1 - MCP spec compliance and DX
+- [x] Per-operation required-param validation (`requireParams`, `Requires:` lines in descriptions); full `oneOf` schemas not done (flat schema kept for client compatibility and token cost)
+- [x] Tool `title` and conservative annotations (every group has a mutating operation, so `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: false`); splitting read-only operations into separate tools would rename tools (breaking), so not done
+- [ ] `outputSchema` / `structuredContent` for read operations (check fastmcp 3.x support)
+- [x] `document.create` and `set_content`
+- [x] End-to-end MCP tests over real STDIO (`src/test/e2e-stdio.test.ts`)
+- [x] Limits: `TIPTAP_MAX_DOCUMENTS` (50), `TIPTAP_MAX_DOCUMENT_BYTES` (5 MiB); idle eviction not done
+- [x] Upgraded to fastmcp 3.x / SDK 1.32 (fastmcp 1.27 never declared the `completions` capability, so the server crashed on startup with current SDKs)
+
+### Product direction
+
+Goal: the model never re-emits text it only wants to move, rename or tweak. It sends short references (quoted context, heading paths, anchors) and the server does the copying and transforming. Output tokens cost about 5x input tokens and are slow, so features are ranked by (token savings x reliability) / effort, not by TipTap coverage. Raw TipTap features (tables, marks, ...) come only where they enable a reference-based operation.
+
+Note: the ideas below come from an Opus brainstorm that did not check the MCP spec live (spec notes are from memory, revision 2025-11-25); verify before building resources, prompts or structured output.
+
+### Phase A - Reliable, cheap edits (works on the current line model)
+- [x] `edit.replace_unique` / `insert_before` / `insert_after`: edit by quoted context, error with candidate snippets if 0 or more than 1 match; optional `within` section
+- [x] Minimal mutation results: `{changed ranges, lines_delta, rev, hash}` instead of echoed content; revision counter per document
+- [x] `expect` preconditions on mutations (`rev` or `text`), refuse on mismatch
+- [x] Outline-first reading: `navigate.outline` (heading path, line, word count, hash) and windowed `read` with `maxTokens` and a `next` cursor
+- [x] Search results with snippet, section path, line/col; multi-document search
+- [x] Named checkpoints: `history.checkpoint`, `revert`, `diff {from}`
+- [x] Write-through safety: `load` records mtime and hash, `save` refuses if the file changed on disk
+- Notes: regex search runs in a `node:vm` sandbox with a 300 ms timeout (accurate on node, late/absent for polynomial patterns under bun); `revert` resets the undo baseline, so checkpoint first; the `find_text` output format is now compact snippets (breaking for parsers of the old text)
+
+### Phase B - Reference operations
+- [x] Section ops by heading path (`get`, `replace_body`, `move`, `duplicate`, `delete`, `swap`), including across documents, plus `concat` and `split_by_heading` (named clipboard slots not built)
+- [x] `execute_sequence` v2: all positions refer to the original document and are mapped through each step (one transaction + mapping), all-or-nothing, per-step `expect`
+- [x] Bulk edit with preview and commit (`edit.bulk` dry run + `edit.bulk_commit {token}`; regex runs in a timed sandbox)
+- [x] `document.changes {since_rev}`: diff since last read
+- [x] MCP prompts that teach the cheap workflow (outline, find, anchored edit, expect)
+- [ ] `outputSchema` / `structuredContent` for read operations (check fastmcp 3 support)
+- Notes: fastmcp 3 supports `outputSchema`/`structuredContent` (verified via Context7) so the remaining item is unblocked but not built; `tools/list` is ~22.8k chars of a 24k guarded cap, so new operations need description trimming; mapped sequences use a coordinate table (ops not listed run unmapped); `bulk` is single-line only; setext headings are not detected
+
+### Phase C - Document model upgrade
+- [ ] TipTap v3 + markdown import/export into real nodes (headings, lists, quotes); line:col stays as a compatibility view
+- [ ] Stable block IDs / position-mapped anchors that survive edits
+- [ ] Semantic selectors (`codeblock[lang=ts]:nth(2)`, `list:last > item:last`, `paragraph:containing('TODO')`), usable by any operation (keep the grammar tiny)
+- [ ] Rename with reference fix-up (heading rename updates TOC and `#slug` links)
+- [ ] Structured patch input (unified diff / ed-script applied by context)
+- [ ] Server-side lint and autofix returning only a summary
+
+### Phase D - Data operations and surface
+- [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C
+- [ ] Templates and placeholder fill (`from_template`, `fill_placeholders`)
+- [ ] MCP resources (`tiptap://doc/{id}`, `/outline`, `/section/{path}`) with subscriptions; client support is uneven, so secondary
+- [ ] Elicitation to confirm destructive bulk commits
+- [ ] Bundle diet (13 MB, jsdom inlined) and Node 18/20/22 CI matrix
+
+### Cut (no token win or out of scope)
+Server-side sampling rewrites, multi-cursor (covered by mapped batches), raw mark toggles such as sub/superscript, syntax highlighting, collaboration/Yjs, custom extension loading, file watching beyond the hash check.
+
+### Measuring token savings
+- About 10 scripted tasks on 3 fixture docs (2k, 10k, 40k tokens): fix a typo, rename a term in one section, move a section, copy a section across documents, rewrite a paragraph, reorder a list, update a table cell, 5 scattered edits, revert an experiment.
+- Three arms: client built-in Read/Edit/Write, current server, server with new features. Temperature 0, 5 runs per task per arm; success means the final file equals the golden file.
+- Metrics from API `usage`: median output tokens (primary), cost, round trips, failure rate. Keep a replay variant that only records tool-result sizes so CI catches regressions without API cost.
+
+### Phase 0 - Housekeeping (done or in progress)
+- [x] P0/P1 items above, 424 tests, about 93% line coverage, CI runs format, `tsc`, lint, tests
+- [ ] Clear the 60 `no-explicit-any` lint warnings
+- [ ] Decide on committing `bun.lock`
 
 ## License
 

@@ -3,12 +3,114 @@
  * Provides headless text editing capabilities with line/column positioning
  */
 
-import { Editor } from '@tiptap/core';
+import { Editor, Extension, type JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import TextAlign from '@tiptap/extension-text-align';
 import Placeholder from '@tiptap/extension-placeholder';
+import { createHash } from 'node:crypto';
+import type { Transaction } from '@tiptap/pm/state';
+import { undoDepth } from '@tiptap/pm/history';
+import { Plugin } from '@tiptap/pm/state';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { Mapping, StepMap } from '@tiptap/pm/transform';
 import { JSDOM } from 'jsdom';
 import log from '../utils/logger.js';
+
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+};
+
+/**
+ * Escape text so it is parsed as literal characters, not as HTML markup
+ */
+/** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
+function textNode(text: string): { type: 'text'; text: string } | [] {
+  return text ? { type: 'text', text } : [];
+}
+
+/** Queue replacement of [from, to) with text on tr, turning each '\n' into a real paragraph split. */
+function applyReplace(tr: Transaction, from: number, to: number, text: string): void {
+  if (to > from) tr.delete(from, to);
+  let cursor = from;
+  text.split('\n').forEach((part, index) => {
+    if (index > 0) {
+      tr.split(cursor);
+      cursor += 2; // closing + opening paragraph tokens
+    }
+    if (part) {
+      tr.insertText(part, cursor);
+      cursor += part.length;
+    }
+  });
+}
+
+/** Replace [from, to) with text in one transaction. */
+function replaceWithText(editor: Editor, from: number, to: number, text: string): void {
+  const tr = editor.state.tr;
+  applyReplace(tr, from, to, text);
+  editor.view.dispatch(tr);
+}
+
+export interface ParsedHeading {
+  /** 0-based line index */
+  index: number;
+  level: number;
+  text: string;
+}
+
+const FENCE_PATTERN = /^\s*(```|~~~)/;
+const HEADING_PATTERN = /^(#{1,6})\s+(.+)$/;
+
+/**
+ * ATX headings outside fenced code blocks, with optional closing hashes stripped.
+ * Setext headings (underlined with === or ---) are intentionally not detected.
+ */
+export function parseHeadings(lines: string[]): ParsedHeading[] {
+  const headings: ParsedHeading[] = [];
+  let fence: string | null = null;
+  lines.forEach((line, index) => {
+    const marker = FENCE_PATTERN.exec(line)?.[1];
+    if (marker) {
+      if (fence === null) fence = marker;
+      else if (fence === marker) fence = null;
+      return;
+    }
+    if (fence !== null) return;
+    const match = HEADING_PATTERN.exec(line);
+    if (!match) return;
+    const text = match[2].replace(/\s+#+\s*$/, '').trim();
+    if (text) headings.push({ index, level: match[1].length, text });
+  });
+  return headings;
+}
+
+type LifecycleEvent = 'created' | 'deleted';
+type LifecycleListener = (event: LifecycleEvent, documentId: string) => void;
+const lifecycleListeners: LifecycleListener[] = [];
+
+/** Subscribe to document create/delete (cleanup emits 'deleted' for every document). */
+export function onDocumentLifecycle(listener: LifecycleListener): void {
+  lifecycleListeners.push(listener);
+}
+
+function emitLifecycle(event: LifecycleEvent, documentId: string): void {
+  lifecycleListeners.forEach((listener) => listener(event, documentId));
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+}
+
+export interface HeadingNode {
+  line: number;
+  level: number;
+  text: string;
+  children: HeadingNode[];
+}
 
 export interface Position {
   line: number;
@@ -25,6 +127,81 @@ export interface TextSelection {
   text: string;
 }
 
+const LINE_NODES = new Set(['paragraph', 'heading']);
+
+/** Map for a step that replaced the whole doc (setContent): shrink it to the really changed span */
+function diffStepMap(before: PMNode, after: PMNode): StepMap {
+  const start = before.content.findDiffStart(after.content);
+  const end = before.content.findDiffEnd(after.content);
+  if (start === null || !end) return StepMap.empty;
+  const overlap = Math.max(0, start - Math.min(end.a, end.b));
+  return new StepMap([start, end.a + overlap - start, end.b + overlap - start]);
+}
+
+function replacesWholeDoc(map: StepMap, before: PMNode): boolean {
+  const r = (map as unknown as { ranges: number[] }).ranges;
+  return before.content.size > 0 && r.length === 3 && r[0] === 0 && r[1] === before.content.size;
+}
+
+function recordStepMaps(maps: Mapping, tr: Transaction): void {
+  tr.steps.forEach((step, i) => {
+    const before = tr.docs[i];
+    const map = step.getMap();
+    maps.appendMap(
+      replacesWholeDoc(map, before) ? diffStepMap(before, tr.docs[i + 1] ?? tr.doc) : map
+    );
+  });
+}
+
+/** Start-of-content position of 1-based `line` in `doc` (offset past the node opening) */
+function lineStartPos(doc: PMNode, line: number): number | null {
+  let current = 0;
+  let found: number | null = null;
+  doc.forEach((node, offset) => {
+    if (!LINE_NODES.has(node.type.name)) return;
+    current += 1;
+    if (current === line) found = offset + 1;
+  });
+  return found;
+}
+
+/** Line count using the same model as getContent('text'): one line per top-level paragraph/heading */
+function countLines(doc: Transaction['doc']): number {
+  let n = 0;
+  doc.forEach((node) => {
+    if (LINE_NODES.has(node.type.name)) n += 1;
+  });
+  return Math.max(1, n);
+}
+
+/** 1-based line of a position under the getContent('text') line model */
+function lineAt(doc: Transaction['doc'], pos: number): number {
+  let line = 0;
+  doc.forEach((node, offset) => {
+    if (LINE_NODES.has(node.type.name) && offset <= pos) line += 1;
+  });
+  return Math.max(1, line);
+}
+
+/** Changed line span in the new document plus line-count delta */
+function computeLastChange(tr: Transaction): LastChange {
+  let from = Infinity;
+  let to = 0;
+  tr.mapping.maps.forEach((map, i) => {
+    map.forEach((_os, _oe, newStart, newEnd) => {
+      const rest = tr.mapping.slice(i + 1);
+      from = Math.min(from, rest.map(newStart, -1));
+      to = Math.max(to, rest.map(newEnd, 1));
+    });
+  });
+  if (from === Infinity) from = 0;
+  return {
+    fromLine: lineAt(tr.doc, from),
+    toLine: lineAt(tr.doc, to),
+    linesDelta: countLines(tr.doc) - countLines(tr.before)
+  };
+}
+
 export interface DocumentInfo {
   lineCount: number;
   characterCount: number;
@@ -34,6 +211,21 @@ export interface DocumentInfo {
 export interface DocumentState {
   editor: Editor;
   clipboard: string;
+  /** Undo depth right after creation/setContent; edits beyond it count as changes */
+  baselineUndoDepth: number;
+  /** Increments on every document-changing transaction (edits, undo, redo) */
+  rev: number;
+  lastChange: LastChange | null;
+  /** Union of changed line spans while change tracking is active */
+  tracking: { fromLine: number; toLine: number } | null;
+  /** Original doc + accumulated step maps while position mapping is active */
+  mapping: { original: PMNode; maps: Mapping } | null;
+}
+
+export interface LastChange {
+  fromLine: number;
+  toLine: number;
+  linesDelta: number;
 }
 
 /**
@@ -68,8 +260,8 @@ class TipTapClient {
 
     // Set global document for TipTap (needed for bundled environments)
     if (typeof document === 'undefined') {
-      (global as any).document = this.dom.window.document;
-      (global as any).window = this.dom.window;
+      (globalThis as Record<string, unknown>).document = this.dom.window.document;
+      (globalThis as Record<string, unknown>).window = this.dom.window;
     }
 
     // Mock requestAnimationFrame for TipTap (not provided by JSDOM)
@@ -80,18 +272,58 @@ class TipTapClient {
       this.dom.window.cancelAnimationFrame = (id: number) => {
         clearTimeout(id);
       };
-      (global as any).requestAnimationFrame = this.dom.window.requestAnimationFrame;
-      (global as any).cancelAnimationFrame = this.dom.window.cancelAnimationFrame;
+      (globalThis as Record<string, unknown>).requestAnimationFrame =
+        this.dom.window.requestAnimationFrame;
+      (globalThis as Record<string, unknown>).cancelAnimationFrame =
+        this.dom.window.cancelAnimationFrame;
+    }
+  }
+
+  /**
+   * Enforce TIPTAP_MAX_DOCUMENTS / TIPTAP_MAX_DOCUMENT_BYTES (read at call time).
+   * ponytail: no idle-eviction of old documents yet; add if memory pressure shows up.
+   */
+  /** Rejects any edit (insert, paste, replace, sequence...) that grows the document past the size cap. */
+  private sizeLimitExtension(): Extension {
+    return Extension.create({
+      name: 'sizeLimit',
+      addProseMirrorPlugins: () => [
+        new Plugin({
+          filterTransaction: (tr) => {
+            const maxSize = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
+            if (tr.docChanged && tr.doc.content.size > maxSize) {
+              throw new TipTapError(`Edit would exceed the ${maxSize} size limit`);
+            }
+            return true;
+          }
+        })
+      ]
+    });
+  }
+
+  private assertWithinLimits(content: string, newDocument: boolean): void {
+    const maxDocs = Number(process.env.TIPTAP_MAX_DOCUMENTS) || 50;
+    const maxBytes = Number(process.env.TIPTAP_MAX_DOCUMENT_BYTES) || 5 * 1024 * 1024;
+    if (newDocument && this.documents.size >= maxDocs) {
+      throw new TipTapError(`Document limit reached (${maxDocs})`);
+    }
+    if (Buffer.byteLength(content, 'utf8') > maxBytes) {
+      throw new TipTapError(`Content exceeds ${maxBytes} byte limit`);
     }
   }
 
   /**
    * Create a new document/editor instance
    */
-  createDocument(documentId: string, initialContent: string = ''): void {
+  createDocument(
+    documentId: string,
+    initialContent: string = '',
+    format: 'text' | 'html' = 'text'
+  ): void {
     if (this.documents.has(documentId)) {
       throw new TipTapError(`Document ${documentId} already exists`);
     }
+    this.assertWithinLimits(initialContent, true);
 
     // Create element for this editor
     const container = this.dom.window.document.getElementById('editor-container');
@@ -105,7 +337,7 @@ class TipTapClient {
 
     // Convert plain text with newlines to HTML
     let content = initialContent;
-    if (initialContent && !initialContent.startsWith('<')) {
+    if (initialContent && format === 'text') {
       // Plain text - preserve line structure
       // Empty lines stay as empty paragraphs, non-empty lines as regular paragraphs
       const lines = initialContent.split('\n');
@@ -114,7 +346,7 @@ class TipTapClient {
           if (line.trim() === '') {
             return '<p></p>'; // Empty paragraph for blank lines
           }
-          return `<p>${line}</p>`;
+          return `<p>${escapeHtml(line)}</p>`;
         })
         .join('');
       content = paragraphs;
@@ -125,6 +357,7 @@ class TipTapClient {
       element: editorElement,
       extensions: [
         StarterKit,
+        this.sizeLimitExtension(),
         TextAlign.configure({
           types: ['heading', 'paragraph']
         }),
@@ -138,12 +371,118 @@ class TipTapClient {
     // Create document state
     const docState: DocumentState = {
       editor,
-      clipboard: ''
+      clipboard: '',
+      baselineUndoDepth: undoDepth(editor.state),
+      rev: 0,
+      lastChange: null,
+      tracking: null,
+      mapping: null
     };
+    editor.on('transaction', ({ transaction }) => {
+      if (!transaction.docChanged) return;
+      docState.rev += 1;
+      docState.lastChange = computeLastChange(transaction);
+      if (docState.mapping) recordStepMaps(docState.mapping.maps, transaction);
+      const t = docState.tracking;
+      if (t) {
+        t.fromLine = Math.min(t.fromLine, docState.lastChange.fromLine);
+        t.toLine = Math.max(t.toLine, docState.lastChange.toLine);
+      }
+    });
 
     this.documents.set(documentId, docState);
+    emitLifecycle('created', documentId);
 
     log.info(`Created document: ${documentId}`);
+  }
+
+  getRevision(documentId: string): number {
+    return this.documents.get(documentId)?.rev ?? 0;
+  }
+
+  getLastChange(documentId: string): LastChange | null {
+    return this.documents.get(documentId)?.lastChange ?? null;
+  }
+
+  /** Start accumulating the changed line span across all transactions */
+  beginChangeTracking(documentId: string): void {
+    const state = this.documents.get(documentId);
+    if (state) state.tracking = { fromLine: Infinity, toLine: 0 };
+  }
+
+  /** Stop tracking; returns the union span or null if nothing changed */
+  endChangeTracking(documentId: string): { fromLine: number; toLine: number } | null {
+    const state = this.documents.get(documentId);
+    const t = state?.tracking;
+    if (state) state.tracking = null;
+    return t && t.fromLine !== Infinity ? t : null;
+  }
+
+  /** Freeze the current doc as the coordinate base for mapPosition/mapLine */
+  beginMapping(documentId: string): void {
+    const state = this.documents.get(documentId);
+    if (state) state.mapping = { original: state.editor.state.doc, maps: new Mapping() };
+  }
+
+  endMapping(documentId: string): void {
+    const state = this.documents.get(documentId);
+    if (state) state.mapping = null;
+  }
+
+  /** line:column in the doc at beginMapping -> line:column in the current doc */
+  mapPosition(documentId: string, position: Position, assoc: 1 | -1): Position {
+    const state = this.documents.get(documentId);
+    if (!state?.mapping) throw new TipTapError('Position mapping is not active');
+    const { original, maps } = state.mapping;
+    const start = lineStartPos(original, position.line);
+    if (start === null)
+      throw new PositionError(`Line ${position.line} out of range (original doc)`);
+    const node = original.resolve(start).parent;
+    if (position.column < 1 || position.column > node.content.size + 1) {
+      throw new PositionError(
+        `Column ${position.column} out of range for original line ${position.line}`
+      );
+    }
+    const mapped = maps.map(start + position.column - 1, assoc);
+    return this.positionToLineColumn(
+      documentId,
+      Math.min(mapped, state.editor.state.doc.content.size)
+    );
+  }
+
+  /** True when an earlier step deleted the text this original-doc position points at */
+  isPositionDeleted(documentId: string, position: Position, assoc: 1 | -1): boolean {
+    const state = this.documents.get(documentId);
+    if (!state?.mapping) return false;
+    const start = lineStartPos(state.mapping.original, position.line);
+    if (start === null) return false;
+    return state.mapping.maps.mapResult(start + position.column - 1, assoc).deleted;
+  }
+
+  /** Original line number -> current line number via its start (or end) of line */
+  mapLine(documentId: string, line: number, edge: 'start' | 'end', assoc: 1 | -1): number {
+    const state = this.documents.get(documentId);
+    if (!state?.mapping) throw new TipTapError('Position mapping is not active');
+    const { original, maps } = state.mapping;
+    const count = countLines(original);
+    if (line > count) return line - count + countLines(state.editor.state.doc);
+    const start = lineStartPos(original, line);
+    if (start === null) throw new PositionError(`Line ${line} out of range (original doc)`);
+    const pos = edge === 'start' ? start : start + original.resolve(start).parent.content.size;
+    const mapped = Math.min(maps.map(pos, assoc), state.editor.state.doc.content.size);
+    return this.positionToLineColumn(documentId, mapped).line;
+  }
+
+  getLineCount(documentId: string): number {
+    const state = this.documents.get(documentId);
+    return state ? countLines(state.editor.state.doc) : 0;
+  }
+
+  /** Short content fingerprint (sha1 of plain text, 12 hex chars); '-' above 1 MiB */
+  getContentHash(documentId: string): string {
+    const text = this.getContent(documentId, 'text');
+    if (text.length > 1024 * 1024) return '-';
+    return createHash('sha1').update(text).digest('hex').slice(0, 12);
   }
 
   /**
@@ -162,14 +501,6 @@ class TipTapClient {
    * Maps ProseMirror positions (with paragraph structure) to logical plain text line:column
    */
   positionToLineColumn(documentId: string, pos: number): Position {
-    const text = this.getContent(documentId, 'text') as string;
-    const lines = text.split('\n');
-
-    // Build a mapping of plain text offset to line:column
-    let plainTextOffset = 0;
-    let currentLine = 1;
-    let currentCol = 1;
-
     // Convert ProseMirror position to plain text offset first
     const editor = this.getEditor(documentId);
     const doc = editor.state.doc;
@@ -210,44 +541,29 @@ class TipTapClient {
       );
     }
 
-    // Calculate the plain text offset (as if newlines were actual characters)
-    let plainTextOffset = 0;
-    for (let i = 0; i < lineIndex; i++) {
-      plainTextOffset += lines[i].length + 1; // +1 for newline
-    }
-    plainTextOffset += position.column - 1;
-
-    // Now convert plain text offset to ProseMirror position
-    // We need to scan through ProseMirror positions to find the matching plain text offset
-    const editor = this.getEditor(documentId);
-    const doc = editor.state.doc;
-
-    for (let pmPos = 0; pmPos <= doc.content.size; pmPos++) {
-      const textBefore = doc.textBetween(0, pmPos, '\n');
-      const currentPlainTextOffset = textBefore.length;
-
-      if (currentPlainTextOffset === plainTextOffset) {
-        return pmPos;
-      }
-
-      if (currentPlainTextOffset > plainTextOffset) {
-        // We've gone past - return the previous position
-        return pmPos - 1;
-      }
-    }
-
-    // Return end of document if we didn't find it
-    return doc.content.size;
+    // Same line model as getContent('text'): one line per top-level paragraph/heading
+    const doc = this.getEditor(documentId).state.doc;
+    let current = 0;
+    let found = doc.content.size;
+    doc.forEach((node, offset) => {
+      if (!LINE_NODES.has(node.type.name)) return;
+      current += 1;
+      if (current === position.line) found = offset + 1 + (position.column - 1);
+    });
+    return found;
   }
 
   /**
    * Get document content
    */
+  getContent(documentId: string, format?: 'text' | 'html'): string;
+  getContent(documentId: string, format: 'json'): object;
+  getContent(documentId: string, format: 'text' | 'html' | 'json'): string | object;
   getContent(documentId: string, format: 'text' | 'html' | 'json' = 'text'): string | object {
     const editor = this.getEditor(documentId);
 
     switch (format) {
-      case 'text':
+      case 'text': {
         // Use custom text extraction to preserve exact line structure
         const json = editor.getJSON();
         const lines: string[] = [];
@@ -257,7 +573,7 @@ class TipTapClient {
             if (node.type === 'paragraph') {
               if (node.content && node.content.length > 0) {
                 // Non-empty paragraph - extract text
-                const text = node.content.map((c: any) => c.text || '').join('');
+                const text = node.content.map((c: JSONContent) => c.text || '').join('');
                 lines.push(text);
               } else {
                 // Empty paragraph - blank line
@@ -265,13 +581,14 @@ class TipTapClient {
               }
             } else if (node.type === 'heading' && node.content) {
               // Heading - extract text
-              const text = node.content.map((c: any) => c.text || '').join('');
+              const text = node.content.map((c: JSONContent) => c.text || '').join('');
               lines.push(text);
             }
           }
         }
 
         return lines.join('\n');
+      }
       case 'html':
         return editor.getHTML();
       case 'json':
@@ -286,23 +603,34 @@ class TipTapClient {
    */
   setContent(documentId: string, content: string, format: 'text' | 'html' | 'json' = 'text'): void {
     const editor = this.getEditor(documentId);
+    this.assertWithinLimits(content, false);
 
     // Convert plain text with newlines to HTML
     let processedContent = content;
-    if (format === 'text' && content && !content.startsWith('<')) {
+    if (format === 'text' && content) {
       const lines = content.split('\n');
       const paragraphs = lines
         .map((line) => {
           if (line.trim() === '') {
             return '<p></p>'; // Empty paragraph for blank lines
           }
-          return `<p>${line}</p>`;
+          return `<p>${escapeHtml(line)}</p>`;
         })
         .join('');
       processedContent = paragraphs;
     }
 
-    editor.commands.setContent(processedContent);
+    if (format === 'json') {
+      try {
+        editor.commands.setContent(JSON.parse(content));
+      } catch (error) {
+        throw new TipTapError(`Invalid JSON content: ${(error as Error).message}`);
+      }
+    } else {
+      editor.commands.setContent(processedContent);
+    }
+    const docState = this.documents.get(documentId);
+    if (docState) docState.baselineUndoDepth = undoDepth(editor.state);
     log.info(`Updated content for document: ${documentId}`);
   }
 
@@ -332,7 +660,7 @@ class TipTapClient {
     const editor = this.getEditor(documentId);
     const pos = this.lineColumnToPosition(documentId, position);
 
-    editor.commands.insertContentAt(pos, text);
+    replaceWithText(editor, pos, pos, text);
     log.info(`Inserted text at ${position.line}:${position.column} in document ${documentId}`);
   }
 
@@ -344,6 +672,9 @@ class TipTapClient {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
     const to = this.lineColumnToPosition(documentId, range.to);
+    if (to < from) {
+      throw new PositionError('Invalid range: end is before start');
+    }
 
     editor.commands.deleteRange({ from, to });
     log.info(`Deleted range in document ${documentId}`);
@@ -369,9 +700,39 @@ class TipTapClient {
     const from = this.lineColumnToPosition(documentId, range.from);
     const to = this.lineColumnToPosition(documentId, range.to);
 
-    editor.chain().deleteRange({ from, to }).insertContentAt(from, text).run();
+    if (to < from) {
+      throw new PositionError('Invalid range: end is before start');
+    }
+
+    replaceWithText(editor, from, to, text);
 
     log.info(`Replaced range in document ${documentId}`);
+  }
+
+  /** Apply many non-overlapping replacements in ONE transaction (one undo step, one rev bump). */
+  replaceRanges(documentId: string, edits: Array<{ range: Range; text: string }>): void {
+    if (edits.length === 0) return;
+    const editor = this.getEditor(documentId);
+    const resolved = edits.map((edit) => ({
+      from: this.lineColumnToPosition(documentId, edit.range.from),
+      to: this.lineColumnToPosition(documentId, edit.range.to),
+      text: edit.text
+    }));
+    if (resolved.some((e) => e.to < e.from)) {
+      throw new PositionError('Invalid range: end is before start');
+    }
+    const ordered = resolved
+      .map((e, order) => ({ ...e, order }))
+      .sort((x, y) => x.from - y.from || x.to - y.to || x.order - y.order);
+    for (let i = 1; i < ordered.length; i++) {
+      if (ordered[i].from < ordered[i - 1].to) {
+        throw new PositionError('Overlapping edits are not allowed');
+      }
+    }
+    const tr = editor.state.tr;
+    for (const e of [...ordered].reverse()) applyReplace(tr, e.from, e.to, e.text);
+    editor.view.dispatch(tr);
+    log.info(`Replaced ${edits.length} ranges in document ${documentId}`);
   }
 
   /**
@@ -478,8 +839,8 @@ class TipTapClient {
         const to = from + searchText.length;
 
         // Direct replacement without using replaceRange (which adds +1)
-        editor.chain().deleteRange({ from, to }).insertContentAt(from, replaceText).run();
-      } catch (error) {
+        editor.chain().deleteRange({ from, to }).insertContentAt(from, textNode(replaceText)).run();
+      } catch {
         // Skip invalid positions (e.g., trailing empty lines)
         continue;
       }
@@ -787,22 +1148,10 @@ class TipTapClient {
     level?: number
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
-
-    for (let i = fromLine; i < lines.length; i++) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
-      if (match) {
-        const headingLevel = match[1].length;
-        if (!level || headingLevel === level) {
-          return {
-            line: i + 1,
-            text: match[2],
-            level: headingLevel
-          };
-        }
-      }
-    }
-
-    return null;
+    const found = parseHeadings(lines).find(
+      (h) => h.index >= fromLine && (!level || h.level === level)
+    );
+    return found ? { line: found.index + 1, text: found.text, level: found.level } : null;
   }
 
   /**
@@ -815,21 +1164,10 @@ class TipTapClient {
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
 
-    for (let i = fromLine - 2; i >= 0; i--) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
-      if (match) {
-        const headingLevel = match[1].length;
-        if (!level || headingLevel === level) {
-          return {
-            line: i + 1,
-            text: match[2],
-            level: headingLevel
-          };
-        }
-      }
-    }
-
-    return null;
+    const found = parseHeadings(lines)
+      .filter((h) => h.index <= fromLine - 2 && (!level || h.level === level))
+      .pop();
+    return found ? { line: found.index + 1, text: found.text, level: found.level } : null;
   }
 
   /**
@@ -840,13 +1178,14 @@ class TipTapClient {
     fromLine: number
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
+    const headingAt = new Map(parseHeadings(lines).map((h) => [h.index, h]));
 
     // Find current heading's level
     let currentLevel: number | null = null;
     for (let i = fromLine - 1; i >= 0; i--) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
+      const match = headingAt.get(i);
       if (match) {
-        currentLevel = match[1].length;
+        currentLevel = match.level;
         break;
       }
     }
@@ -857,13 +1196,13 @@ class TipTapClient {
 
     // Find parent (heading with lower level number)
     for (let i = fromLine - 2; i >= 0; i--) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
+      const match = headingAt.get(i);
       if (match) {
-        const headingLevel = match[1].length;
+        const headingLevel = match.level;
         if (headingLevel < currentLevel) {
           return {
             line: i + 1,
-            text: match[2],
+            text: match.text,
             level: headingLevel
           };
         }
@@ -881,14 +1220,15 @@ class TipTapClient {
     fromLine: number
   ): Array<{ line: number; text: string; level: number }> {
     const lines = this.getContent(documentId, 'text').split('\n');
+    const headingAt = new Map(parseHeadings(lines).map((h) => [h.index, h]));
     const siblings: Array<{ line: number; text: string; level: number }> = [];
 
     // Find current heading's level
     let currentLevel: number | null = null;
     for (let i = fromLine - 1; i >= 0; i--) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
+      const match = headingAt.get(i);
       if (match) {
-        currentLevel = match[1].length;
+        currentLevel = match.level;
         break;
       }
     }
@@ -900,18 +1240,18 @@ class TipTapClient {
     // Find parent heading to determine sibling scope
     let parentLevel = 0;
     for (let i = fromLine - 2; i >= 0; i--) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
-      if (match && match[1].length < currentLevel) {
-        parentLevel = match[1].length;
+      const match = headingAt.get(i);
+      if (match && match.level < currentLevel) {
+        parentLevel = match.level;
         break;
       }
     }
 
     // Collect all headings at same level under same parent
     for (let i = 0; i < lines.length; i++) {
-      const match = lines[i].match(/^(#{1,6})\s+(.+)$/);
+      const match = headingAt.get(i);
       if (match) {
-        const headingLevel = match[1].length;
+        const headingLevel = match.level;
 
         // Stop if we hit a heading at or above parent level (new section)
         if (headingLevel <= parentLevel && i > 0) {
@@ -921,7 +1261,7 @@ class TipTapClient {
         if (headingLevel === currentLevel) {
           siblings.push({
             line: i + 1,
-            text: match[2],
+            text: match.text,
             level: headingLevel
           });
         }
@@ -1095,20 +1435,21 @@ class TipTapClient {
     const from = this.lineColumnToPosition(documentId, range.from);
     const to = this.lineColumnToPosition(documentId, range.to);
 
-    editor.chain().setTextSelection({ from, to });
+    const chain = (): ReturnType<typeof editor.chain> =>
+      editor.chain().setTextSelection({ from, to });
 
     switch (format.toLowerCase()) {
       case 'bold':
-        editor.commands.toggleBold();
+        chain().toggleBold().run();
         break;
       case 'italic':
-        editor.commands.toggleItalic();
+        chain().toggleItalic().run();
         break;
       case 'strike':
-        editor.commands.toggleStrike();
+        chain().toggleStrike().run();
         break;
       case 'code':
-        editor.commands.toggleCode();
+        chain().toggleCode().run();
         break;
       case 'h1':
       case 'h2':
@@ -1116,8 +1457,9 @@ class TipTapClient {
       case 'h4':
       case 'h5':
       case 'h6':
-        const level = parseInt(format.substring(1)) as 1 | 2 | 3 | 4 | 5 | 6;
-        editor.commands.setHeading({ level });
+        chain()
+          .setHeading({ level: parseInt(format.substring(1)) as 1 | 2 | 3 | 4 | 5 | 6 })
+          .run();
         break;
       default:
         throw new TipTapError(`Unknown format: ${format}`);
@@ -1131,16 +1473,18 @@ class TipTapClient {
    */
   deleteDocument(documentId: string): void {
     const docState = this.documents.get(documentId);
-    if (docState) {
-      docState.editor.destroy();
-      this.documents.delete(documentId);
-
-      // Remove DOM element
-      const element = this.dom.window.document.getElementById(`editor-${documentId}`);
-      element?.remove();
-
-      log.info(`Deleted document: ${documentId}`);
+    if (!docState) {
+      throw new TipTapError(`Document ${documentId} not found`);
     }
+    docState.editor.destroy();
+    this.documents.delete(documentId);
+
+    // Remove DOM element
+    const element = this.dom.window.document.getElementById(`editor-${documentId}`);
+    element?.remove();
+    emitLifecycle('deleted', documentId);
+
+    log.info(`Deleted document: ${documentId}`);
   }
 
   // ============================================================================
@@ -1215,26 +1559,11 @@ class TipTapClient {
     text: string,
     level?: number
   ): { line: number; level: number } | null {
-    const content = this.getContent(documentId, 'text') as string;
-    const lines = content.split('\n');
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-
-      if (headingMatch) {
-        const headingLevel = headingMatch[1].length;
-        const headingText = headingMatch[2].trim();
-
-        if (headingText === text || headingText.includes(text)) {
-          if (level === undefined || headingLevel === level) {
-            return { line: i + 1, level: headingLevel };
-          }
-        }
-      }
-    }
-
-    return null;
+    const lines = this.getContent(documentId, 'text').split('\n');
+    const found = parseHeadings(lines).find(
+      (h) => h.text.includes(text) && (level === undefined || h.level === level)
+    );
+    return found ? { line: found.index + 1, level: found.level } : null;
   }
 
   /**
@@ -1245,6 +1574,9 @@ class TipTapClient {
     const lines = content.split('\n');
 
     // Find the heading level at startLine
+    if (startLine < 1 || startLine > lines.length) {
+      throw new PositionError(`Line ${startLine} out of range (1-${lines.length})`);
+    }
     const startLineText = lines[startLine - 1];
     const headingMatch = startLineText.match(/^(#{1,6})\s+/);
 
@@ -1254,21 +1586,9 @@ class TipTapClient {
 
     const headingLevel = headingMatch[1].length;
 
-    // Find the end (next heading of same or higher level)
-    let endLine = lines.length;
-
-    for (let i = startLine; i < lines.length; i++) {
-      const line = lines[i];
-      const nextHeadingMatch = line.match(/^(#{1,6})\s+/);
-
-      if (nextHeadingMatch) {
-        const nextLevel = nextHeadingMatch[1].length;
-        if (nextLevel <= headingLevel) {
-          endLine = i; // Don't include the next heading
-          break;
-        }
-      }
-    }
+    // End = next heading of same or higher level (ignoring fenced code)
+    const next = parseHeadings(lines).find((h) => h.index >= startLine && h.level <= headingLevel);
+    const endLine = next ? next.index : lines.length;
 
     return { start: startLine, end: endLine };
   }
@@ -1370,35 +1690,14 @@ class TipTapClient {
    * Get table of contents (all headings)
    */
   getTableOfContents(documentId: string): Array<{ line: number; level: number; text: string }> {
-    const content = this.getContent(documentId, 'text') as string;
-    const lines = content.split('\n');
-    const toc: Array<{ line: number; level: number; text: string }> = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-
-      if (headingMatch) {
-        toc.push({
-          line: i + 1,
-          level: headingMatch[1].length,
-          text: headingMatch[2].trim()
-        });
-      }
-    }
-
-    return toc;
+    const lines = this.getContent(documentId, 'text').split('\n');
+    return parseHeadings(lines).map((h) => ({ line: h.index + 1, level: h.level, text: h.text }));
   }
 
   /**
    * Get hierarchical document structure from headings
    */
-  getDocumentStructure(documentId: string): Array<{
-    line: number;
-    level: number;
-    text: string;
-    children: any[];
-  }> {
+  getDocumentStructure(documentId: string): HeadingNode[] {
     const flatToc = this.getTableOfContents(documentId);
 
     if (flatToc.length === 0) {
@@ -1406,8 +1705,8 @@ class TipTapClient {
     }
 
     // Build hierarchical structure
-    const root: any[] = [];
-    const stack: any[] = [];
+    const root: HeadingNode[] = [];
+    const stack: HeadingNode[] = [];
 
     for (const heading of flatToc) {
       const node = {
@@ -1538,10 +1837,9 @@ class TipTapClient {
       [];
 
     // Regex for inline links: [text](url)
-    const inlineLinkRegex = /'\[([^\]]+)\]\(([^)]+)\)'/g;
-    // Regex for reference links: [text][ref] and [ref]: url
-    const refLinkRegex = /'\[([^\]]+)\]\[([^\]]+)\]'/g;
-    const refDefRegex = /^'\[([^\]]+)\]:\s*(.+)$'/;
+    const inlineLinkRegex = /(?<!!)\[([^\]]+)\]\(([^)]+)\)/g;
+    // Regex for reference definitions: [ref]: url
+    const refDefRegex = /^\[([^\]]+)\]:\s*(.+)$/;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -1581,7 +1879,7 @@ class TipTapClient {
     const images: Array<{ line: number; alt: string; url: string }> = [];
 
     // Regex for images: ![alt](url)
-    const imageRegex = /!\'\[([^\]]*)\]\(([^)]+)\)'/g;
+    const imageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -1605,17 +1903,9 @@ class TipTapClient {
   convertHeadingLevels(documentId: string, fromLevel: number, toLevel: number): void {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
-    const converted: string[] = [];
-
-    for (const line of lines) {
-      const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-
-      if (headingMatch && headingMatch[1].length === fromLevel) {
-        const newHashes = '#'.repeat(toLevel);
-        converted.push(`${newHashes} ${headingMatch[2]}`);
-      } else {
-        converted.push(line);
-      }
+    const converted = [...lines];
+    for (const h of parseHeadings(lines)) {
+      if (h.level === fromLevel) converted[h.index] = `${'#'.repeat(toLevel)} ${h.text}`;
     }
 
     this.setContent(documentId, converted.join('\n'), 'text');
@@ -1749,7 +2039,7 @@ class TipTapClient {
       }
 
       // Check for malformed links [text](url)
-      if (/'\[[^\]]+\]\([^)]*$/.test(line) || /'\[[^\]]+\$\([^)]+\)\'/.test(line)) {
+      if (/\[[^\]]+\]\([^)]*$/.test(line) || /\[[^\]]+\$\([^)]+\)/.test(line)) {
         errors.push({
           line: i + 1,
           message: 'Malformed link syntax'
@@ -1880,11 +2170,11 @@ class TipTapClient {
    */
   getChangedLines(documentId: string): Array<number> {
     const editor = this.getEditor(documentId);
-    const history = editor.state.history$ || { done: [], undone: [] };
+    const baseline = this.documents.get(documentId)?.baselineUndoDepth ?? 0;
 
-    // Simple implementation: return all lines if there's any history
+    // Simple implementation: return all lines if there's any history beyond creation
     // A more sophisticated version would track exact changed positions
-    if (history.done.length === 0) {
+    if (undoDepth(editor.state) <= baseline) {
       return []; // No changes
     }
 
@@ -1976,17 +2266,17 @@ class TipTapClient {
         break;
       case 'snakecase':
         transformed = text
+          .replace(/([A-Z])/g, ' $1')
+          .trim()
           .replace(/\s+/g, '_')
-          .replace(/([A-Z])/g, '_$1')
-          .toLowerCase()
-          .replace(/^_/, '');
+          .toLowerCase();
         break;
       case 'kebabcase':
         transformed = text
+          .replace(/([A-Z])/g, ' $1')
+          .trim()
           .replace(/\s+/g, '-')
-          .replace(/([A-Z])/g, '-$1')
-          .toLowerCase()
-          .replace(/^-/, '');
+          .toLowerCase();
         break;
       case 'slugify':
         transformed = text
@@ -2043,10 +2333,12 @@ class TipTapClient {
    * Cleanup all editors
    */
   cleanup(): void {
-    for (const [id, docState] of this.documents) {
+    const ids = [...this.documents.keys()];
+    for (const docState of this.documents.values()) {
       docState.editor.destroy();
     }
     this.documents.clear();
+    ids.forEach((id) => emitLifecycle('deleted', id));
     log.info('Cleaned up all documents');
   }
 }

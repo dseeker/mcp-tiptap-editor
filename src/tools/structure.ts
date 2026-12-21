@@ -5,82 +5,51 @@
  */
 
 import { z } from 'zod';
+import type { HeadingNode } from '../tiptap/client.js';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { requireParams, type RequiredParams } from './validate.js';
+
+const REQUIRED: RequiredParams = {
+  update_toc: ['insertLine']
+};
+
+const inputSchema = z.object({
+  documentId: z.string(),
+  operation: z.enum([
+    'get_toc',
+    'get_hierarchy',
+    'extract_code',
+    'extract_links',
+    'extract_images',
+    'validate',
+    'auto_format_code',
+    'update_toc',
+    'get_statistics'
+  ]),
+
+  // Operation-specific parameters (all optional)
+  insertLine: z.number().optional(),
+  title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
+});
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
 
 export const structureTool = {
   name: 'structure',
-  description: `A suite of tools for analyzing and extracting the structural elements of a document. Ideal for understanding composition, validating content, and performing structure-aware operations.
+  description: `Analyze document structure. Operations:
+get_toc: headings with levels and lines.
+get_hierarchy: nested heading tree.
+extract_code: code blocks with language and line.
+extract_links: all hyperlinks.
+update_toc: generate/insert a table of contents. Requires: insertLine. Optional: title.
+get_statistics: detailed counts (lines, words, chars, headings...).
+Example: { "operation": "update_toc", "insertLine": 2, "title": "# Table of Contents" }`,
 
----
-get_toc
-Extract a table of contents from the document, listing all headings with their levels and line numbers.
+  inputSchema,
 
-USE CASES
- Get a quick overview of the document's sections.
- Use as a basis for navigation.
-EXAMPLE
-    { "operation": "get_toc" }
-
----
-get_hierarchy
-Get the document's heading structure as a nested tree.
-
-USE CASES
- Visualize the parent-child relationships between sections.
- Understand the document's outline.
-EXAMPLE
-    { "operation": "get_hierarchy" }
-
----
-extract_code
-Extract all code blocks, including their language and line number.
-
-EXAMPLE
-    { "operation": "extract_code" }
-
----
-extract_links
-Extract all hyperlinks from the document.
-
-EXAMPLE
-    { "operation": "extract_links" }
-
----
-update_toc
-Generate or update a table of contents and insert it at a specified line.
-
-EXAMPLE
-    { "operation": "update_toc", "insertLine": 2, "title": "# Table of Contents" }
-
----
-get_statistics
-Retrieve detailed statistics about the document, including counts for lines, words, characters, headings, and more.
-
-EXAMPLE
-    { "operation": "get_statistics" }`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operation: z
-      .enum([
-        'get_toc',
-        'get_hierarchy',
-        'extract_code',
-        'extract_links',
-        'extract_images',
-        'validate',
-        'auto_format_code',
-        'update_toc',
-        'get_statistics'
-      ])
-      .describe('Structure operation to perform'),
-
-    // Operation-specific parameters (all optional)
-    insertLine: z.number().optional().describe('Line number for update_toc'),
-    title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
+    requireParams('structure', args, REQUIRED);
     try {
       const { documentId, operation } = args;
 
@@ -131,7 +100,7 @@ EXAMPLE
           }
 
           // Format hierarchy as tree
-          function formatNode(node: any, depth = 0): string {
+          function formatNode(node: HeadingNode, depth = 0): string {
             const indent = '  '.repeat(depth);
             let result = `${indent}${node.text} (line ${node.line}, h${node.level})\n`;
             if (node.children && node.children.length > 0) {
@@ -285,7 +254,6 @@ EXAMPLE
 
         case 'update_toc': {
           const { insertLine, title = '## Table of Contents' } = args;
-          if (insertLine === undefined) throw new Error('insertLine is required for update_toc');
 
           tiptapClient.updateTOC(documentId, insertLine, title);
 
@@ -323,15 +291,8 @@ List Items: ${stats.listItemCount}`
         default:
           throw new Error(`Unknown operation: ${operation}`);
       }
-    } catch (error: any) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error in structure.${args.operation}: ${error.message}`
-          }
-        ]
-      };
+    } catch (error) {
+      throw new UserError(`Error in structure.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

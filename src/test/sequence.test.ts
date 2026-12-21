@@ -34,9 +34,9 @@ describe('Execute Sequence Tool', () => {
           params: {
             range: {
               from: { line: 4, column: 1 },
-              to: { line: 4, column: 5 }
+              to: { line: 4, column: 4 }
             },
-            text: 'That'
+            text: 'The end'
           }
         }
       ]
@@ -46,7 +46,7 @@ describe('Execute Sequence Tool', () => {
 
     const content = tiptapClient.getContent(testDocId, 'text');
     expect(content).toContain('NEW LINE');
-    expect(content).toContain('That is a test');
+    expect(content).toBe('NEW LINE\nHello world\nThis is a test\nThe end of document');
   });
 
   test('should execute clipboard operations in sequence (cut and paste)', async () => {
@@ -115,36 +115,36 @@ describe('Execute Sequence Tool', () => {
   test('should abort on first error and return partial results', async () => {
     tiptapClient.createDocument(testDocId, 'Test content');
 
-    const result = await sequenceTool.handler({
-      documentId: testDocId,
-      operations: [
-        {
-          tool: 'edit',
-          operation: 'insert_text',
-          params: {
-            text: 'Step 1\n',
-            position: { line: 1, column: 1 }
+    await expect(
+      sequenceTool.handler({
+        documentId: testDocId,
+        operations: [
+          {
+            tool: 'edit',
+            operation: 'insert_text',
+            params: {
+              text: 'Step 1\n',
+              position: { line: 1, column: 1 }
+            }
+          },
+          {
+            tool: 'edit',
+            operation: 'invalid_operation',
+            params: {}
+          },
+          {
+            tool: 'edit',
+            operation: 'insert_text',
+            params: {
+              text: 'Step 3\n',
+              position: { line: 1, column: 1 }
+            }
           }
-        },
-        {
-          tool: 'edit',
-          operation: 'invalid_operation',
-          params: {}
-        },
-        {
-          tool: 'edit',
-          operation: 'insert_text',
-          params: {
-            text: 'Step 3\n',
-            position: { line: 1, column: 1 }
-          }
-        }
-      ]
-    });
-
-    expect(result.content[0].text).toContain('Sequence aborted at step 2');
-    expect(result.content[0].text).toContain('Completed steps:');
-    expect(result.content[0].text).toContain('1. edit.insert_text');
+        ]
+      })
+    ).rejects.toThrow(
+      /Sequence aborted at step 2[\s\S]*Completed steps:[\s\S]*1\. edit\.insert_text/
+    );
 
     const content = tiptapClient.getContent(testDocId, 'text');
     expect(content).toContain('Step 1');
@@ -187,19 +187,18 @@ describe('Execute Sequence Tool', () => {
   test('should handle unknown tool group error', async () => {
     tiptapClient.createDocument(testDocId, 'Test content');
 
-    const result = await sequenceTool.handler({
-      documentId: testDocId,
-      operations: [
-        {
-          tool: 'nonexistent_tool',
-          operation: 'some_operation',
-          params: {}
-        }
-      ]
-    });
-
-    expect(result.content[0].text).toContain('Sequence aborted at step 1');
-    expect(result.content[0].text).toContain('Unknown tool group: nonexistent_tool');
+    await expect(
+      sequenceTool.handler({
+        documentId: testDocId,
+        operations: [
+          {
+            tool: 'nonexistent_tool',
+            operation: 'some_operation',
+            params: {}
+          }
+        ]
+      })
+    ).rejects.toThrow(/Sequence aborted at step 1[\s\S]*Unknown tool group: nonexistent_tool/);
   });
 
   test('should execute complex multi-tool workflow', async () => {
@@ -254,5 +253,19 @@ describe('Execute Sequence Tool', () => {
     });
 
     expect(result.content[0].text).toContain('Executed 0 operation(s) successfully');
+  });
+
+  test('should not abort when a step output contains "Error:"', async () => {
+    tiptapClient.createDocument(testDocId, 'Error: just text\nline two');
+
+    const result = await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        { tool: 'edit', operation: 'get_lines', params: { startLine: 1, endLine: 1 } },
+        { tool: 'edit', operation: 'get_lines', params: { startLine: 2, endLine: 2 } }
+      ]
+    });
+
+    expect(result.content[0].text).toContain('Error: just text');
   });
 });

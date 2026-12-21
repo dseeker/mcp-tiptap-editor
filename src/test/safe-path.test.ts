@@ -1,0 +1,235 @@
+/**
+ * Tests for path confinement, size limits and overwrite protection on document load/save
+ */
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs';
+import { delimiter, join } from 'path';
+import { UserError } from 'fastmcp';
+import { documentTool } from '../tools/document';
+import { tiptapClient } from '../tiptap/client';
+import {
+  MAX_FILE_BYTES,
+  readFileCapped,
+  resolveSafePath,
+  writeFileNoFollow
+} from '../utils/safe-path';
+
+const ALLOWED_ROOTS_ENV = 'TIPTAP_ALLOWED_ROOTS';
+const testDocId = 'safe-path-doc';
+
+describe('Safe path handling', () => {
+  let fixtureDir: string;
+  let rootDir: string;
+  let outsideDir: string;
+  let outsideFile: string;
+
+  beforeEach(() => {
+    fixtureDir = mkdtempSync(join(__dirname, 'safe-path-fixture-'));
+    rootDir = join(fixtureDir, 'root');
+    outsideDir = join(fixtureDir, 'outside');
+    outsideFile = join(outsideDir, 'secret.md');
+    mkdirSync(rootDir);
+    mkdirSync(outsideDir);
+    writeFileSync(outsideFile, 'secret');
+    process.env[ALLOWED_ROOTS_ENV] = rootDir;
+    tiptapClient.createDocument(testDocId, 'Hello world');
+  });
+
+  afterEach(() => {
+    delete process.env[ALLOWED_ROOTS_ENV];
+    tiptapClient.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  });
+
+  describe('resolveSafePath', () => {
+    test('accepts a path inside the allowed root', () => {
+      const target = join(rootDir, 'notes.md');
+
+      expect(resolveSafePath(target)).toBe(join(realpathSync(rootDir), 'notes.md'));
+    });
+
+    test('rejects traversal out of the working directory', () => {
+      expect(() => resolveSafePath('../../etc/passwd')).toThrow(/outside the allowed roots/);
+    });
+
+    test('rejects traversal out of the allowed root', () => {
+      expect(() => resolveSafePath(join(rootDir, '..', 'outside', 'secret.md'))).toThrow(
+        /outside the allowed roots/
+      );
+    });
+
+    test('rejects an absolute path outside the allowed root', () => {
+      expect(() => resolveSafePath(outsideFile)).toThrow(/outside the allowed roots/);
+    });
+
+    test('rejects a symlink file that points outside the allowed root', () => {
+      symlinkSync(outsideFile, join(rootDir, 'link.md'));
+
+      expect(() => resolveSafePath(join(rootDir, 'link.md'))).toThrow(/outside the allowed roots/);
+    });
+
+    test('rejects a new file inside a symlinked directory that points outside', () => {
+      symlinkSync(outsideDir, join(rootDir, 'linked-dir'));
+
+      expect(() => resolveSafePath(join(rootDir, 'linked-dir', 'new.md'))).toThrow(
+        /outside the allowed roots/
+      );
+    });
+
+    test('refuses a filesystem-root or home allowed root', () => {
+      process.env[ALLOWED_ROOTS_ENV] = '/';
+      expect(() => resolveSafePath(outsideFile)).toThrow(/too broad/);
+    });
+
+    test('accepts any root listed in TIPTAP_ALLOWED_ROOTS', () => {
+      process.env[ALLOWED_ROOTS_ENV] = [rootDir, outsideDir].join(delimiter);
+
+      expect(() => resolveSafePath(outsideFile)).not.toThrow();
+    });
+  });
+
+  describe('document load_from_file', () => {
+    test('refuses a traversal path with a UserError', async () => {
+      const load = documentTool.handler({
+        documentId: testDocId,
+        operation: 'load_from_file',
+        filePath: '../../etc/passwd'
+      });
+
+      await expect(load).rejects.toBeInstanceOf(UserError);
+      await expect(load).rejects.toThrow(/outside the allowed roots/);
+    });
+
+    test('refuses files larger than MAX_FILE_BYTES', async () => {
+      const bigFile = join(rootDir, 'big.md');
+      writeFileSync(bigFile, Buffer.alloc(MAX_FILE_BYTES + 1));
+
+      await expect(
+        documentTool.handler({
+          documentId: testDocId,
+          operation: 'load_from_file',
+          filePath: bigFile
+        })
+      ).rejects.toThrow(/too large/);
+    });
+
+    test('loads a file inside the allowed root', async () => {
+      const notes = join(rootDir, 'notes.md');
+      writeFileSync(notes, 'Loaded text');
+
+      const result = await documentTool.handler({
+        documentId: testDocId,
+        operation: 'load_from_file',
+        filePath: notes
+      });
+
+      expect(result.content[0].text).toContain('Loaded');
+      expect(tiptapClient.getContent(testDocId, 'text')).toContain('Loaded text');
+    });
+  });
+
+  describe('document save_to_file', () => {
+    test('refuses to overwrite an existing file without overwrite flag', async () => {
+      const notes = join(rootDir, 'notes.md');
+      writeFileSync(notes, 'original');
+
+      const save = documentTool.handler({
+        documentId: testDocId,
+        operation: 'save_to_file',
+        filePath: notes
+      });
+
+      await expect(save).rejects.toThrow('File exists; pass overwrite: true');
+      expect(readFileSync(notes, 'utf-8')).toBe('original');
+    });
+
+    test('overwrites an existing file when overwrite is true', async () => {
+      const notes = join(rootDir, 'notes.md');
+      writeFileSync(notes, 'original');
+
+      const result = await documentTool.handler({
+        documentId: testDocId,
+        operation: 'save_to_file',
+        filePath: notes,
+        overwrite: true
+      });
+
+      expect(result.content[0].text).toContain('Saved');
+      expect(readFileSync(notes, 'utf-8')).toContain('Hello world');
+    });
+
+    test('creates a new file inside the allowed root without overwrite flag', async () => {
+      const fresh = join(rootDir, 'fresh.md');
+
+      const result = await documentTool.handler({
+        documentId: testDocId,
+        operation: 'save_to_file',
+        filePath: fresh
+      });
+
+      expect(result.content[0].text).toContain('Saved');
+      expect(readFileSync(fresh, 'utf-8')).toContain('Hello world');
+    });
+
+    test('refuses to write outside the allowed root', async () => {
+      await expect(
+        documentTool.handler({
+          documentId: testDocId,
+          operation: 'save_to_file',
+          filePath: join(outsideDir, 'written.md'),
+          overwrite: true
+        })
+      ).rejects.toThrow(/outside the allowed roots/);
+    });
+  });
+
+  describe('descriptor-based I/O', () => {
+    test('read rejects a symlink as the final component', () => {
+      const link = join(rootDir, 'link.md');
+      symlinkSync(outsideFile, link);
+      expect(() => readFileCapped(link)).toThrow();
+    });
+
+    test('write rejects a symlink as the final component, with and without overwrite', () => {
+      const link = join(rootDir, 'link.md');
+      symlinkSync(outsideFile, link);
+      expect(() => writeFileNoFollow(link, 'x', true)).toThrow();
+      expect(() => writeFileNoFollow(link, 'x', false)).toThrow();
+      expect(readFileSync(outsideFile, 'utf-8')).toBe('secret');
+    });
+
+    test('read enforces the byte cap', () => {
+      const big = join(rootDir, 'big.md');
+      writeFileSync(big, Buffer.alloc(MAX_FILE_BYTES + 1));
+      expect(() => readFileCapped(big)).toThrow(/too large/);
+    });
+
+    test('read returns content at exactly the cap', () => {
+      const exact = join(rootDir, 'exact.md');
+      writeFileSync(exact, 'a'.repeat(MAX_FILE_BYTES));
+      expect(readFileCapped(exact)).toHaveLength(MAX_FILE_BYTES);
+    });
+
+    test('write without overwrite fails with EEXIST on an existing file', () => {
+      const file = join(rootDir, 'exists.md');
+      writeFileSync(file, 'old');
+      expect(() => writeFileNoFollow(file, 'new', false)).toThrow(/EEXIST|exists/i);
+    });
+
+    test('overwrite truncates existing content', () => {
+      const file = join(rootDir, 'trunc.md');
+      writeFileSync(file, 'long old content');
+      writeFileNoFollow(file, 'new', true);
+      expect(readFileSync(file, 'utf-8')).toBe('new');
+    });
+  });
+});

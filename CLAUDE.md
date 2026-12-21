@@ -103,72 +103,17 @@ Tests should cover:
 
 ## Tool Categories
 
-### Document Management (File-based only)
-- `load_from_file` - Load document from filesystem
-- `save_to_file` - Save document to filesystem
-- `get_document_content` - Retrieve text/HTML/JSON
-- `get_document_info` - Stats (lines, words, chars)
-- `list_documents` - Active document IDs
-- `delete_document` - Close document
+9 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
 
-### Editing
-- `insert_text` - At line:column
-- `delete_range` - From line:col to line:col
-- `replace_range` - Replace range with new text
-- `get_text_in_range` - Extract text from range
-
-### Clipboard
-- `cut_text` - Delete and copy to clipboard
-- `copy_text` - Copy without deleting
-- `paste_text` - Paste at position
-
-### Search
-- `find_text` - Find all positions (case sensitive option)
-
-### Formatting
-- `apply_formatting` - bold, italic, strike, code, h1-h6
-
-### Block Operations
-- `find_heading` - Find heading by text and level
-- `get_block_boundaries` - Get start/end of markdown block
-- `get_block` - Get markdown block by heading
-- `move_block` - Move block to different position
-- `cut_block` - Cut block to clipboard
-- `copy_block` - Copy block to clipboard
-- `paste_block` - Paste block at position
-
-### Line Operations
-- `get_lines` - Get specific line range
-- `insert_lines` - Insert array of lines
-- `delete_lines` - Delete line range
-- `move_lines` - Move lines to new position
-
-### Markdown Extraction
-- `extract_code_blocks` - Get all code blocks with language
-- `extract_links` - Get all links with line numbers
-- `extract_images` - Get all image references
-
-### Markdown Utilities
-- `get_table_of_contents` - Extract all headings
-- `update_toc` - Auto-generate table of contents
-- `convert_heading_levels` - Change heading levels
-
-### Validation & Statistics
-- `validate_markdown` - Check markdown syntax
-- `get_statistics` - Detailed document stats
-
-### History
-- `undo` - Undo last operation
-- `redo` - Redo last undone operation
-- `get_history` - View edit history
-
-### Whitespace
-- `normalize_whitespace` - Collapse multiple blank lines
-- `trim_trailing_whitespace` - Remove trailing spaces
-- `ensure_final_newline` - Ensure file ends with newline
-
-### Batch Operations
-- `execute_sequence` - Execute multiple operations atomically
+- `document` - load, save, get_content, get_info, list, delete, compute_diff, apply_patch
+- `edit` - insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines
+- `clipboard` - cut/copy/paste for text and blocks (per-document clipboard)
+- `search` - find_text, find_heading, format_matches, delete_matches, get_changes
+- `navigate` - get_next/previous/parent/siblings, get_boundaries, get_block, move_block, select_*, expand_selection
+- `structure` - get_toc, get_hierarchy, extract_code/links/images, validate, auto_format_code, update_toc, get_statistics
+- `format` - styles, headings, lists, quotes, case conversions, sort/dedupe lines, whitespace, comments
+- `history` - undo, redo, get_history
+- `execute_sequence` - batch operations atomically
 
 ## Position Coordinate System
 
@@ -200,20 +145,15 @@ All tool handlers catch errors and return user-friendly messages.
 
 ## Important Notes
 
-- **No remote deployment**: All Cloudflare Workers code is archived
-- **STDIO only**: Direct Claude Desktop integration
-- **Stateful**: Documents persist until explicitly deleted
-- **No persistence**: Documents are in-memory only (no disk storage by default)
-- **Thread-safe**: Each document is isolated
+- **STDIO only**: stdout carries JSON-RPC. Never write to stdout (`console.log`); use stderr.
+- **Stateful**: documents live in memory until deleted. Disk access only via `document.load`/`save`.
+- **Line model**: content is one paragraph per line. Markdown is plain text, not real TipTap nodes (see ROADMAP in README).
+- **Single process**: shared in-memory Map, no locking, no limits on doc count/size yet.
+- **Placeholder** extension has no effect headlessly.
 
-## Future Enhancements
+## Roadmap
 
-- File system integration (load/save from disk)
-- Undo/redo support
-- Multi-cursor operations
-- Table editing
-- Markdown ↔ HTML conversion
-- Syntax highlighting for code blocks
+Single source of truth: README "Roadmap" section (phases P0-P3). Update it there, not here.
 
 # Important Instruction Reminders
 

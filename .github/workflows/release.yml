@@ -33,6 +33,8 @@ jobs:
           fi
 
       - run: bun run format:check
+      - run: npx tsc --noEmit
+      - run: bun run lint
       - run: bun test
       - run: bun run build
 

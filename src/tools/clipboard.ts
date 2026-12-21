@@ -4,99 +4,72 @@
  */
 
 import { z } from 'zod';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
-  line: z.number().describe('Line number (1-indexed)'),
-  column: z.number().describe('Column number (1-indexed)')
+  line: z.number(),
+  column: z.number()
 });
 
 const RangeSchema = z.object({
-  from: PositionSchema.describe('Start position'),
-  to: PositionSchema.describe('End position')
+  from: PositionSchema,
+  to: PositionSchema
 });
+
+const REQUIRED: RequiredParams = {
+  cut_text: ['range'],
+  copy_text: ['range'],
+  paste_text: ['position'],
+  cut_block: ['headingText'],
+  copy_block: ['headingText'],
+  paste_block: ['line']
+};
+
+const inputSchema = z.object({
+  documentId: z.string(),
+  operation: z.enum([
+    'cut_text',
+    'copy_text',
+    'paste_text',
+    'cut_block',
+    'copy_block',
+    'paste_block'
+  ]),
+
+  // Operation-specific parameters (all optional)
+  range: RangeSchema.optional(),
+  position: PositionSchema.optional(),
+  headingText: z.string().optional(),
+  level: z.number().min(1).max(6).optional(),
+  line: z.number().optional()
+});
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
 
 export const clipboardTool = {
   name: 'clipboard',
-  description: `A complete suite for cut, copy, and paste operations, supporting both character-level text and structural markdown blocks. Each document maintains its own independent clipboard.
+  description: `Cut/copy/paste text ranges and heading blocks; each document has its own clipboard. Operations:
+cut_text: delete range into clipboard. Requires: range.
+copy_text: Requires: range.
+paste_text: Requires: position.
+cut_block: cut a heading section (to the next heading of same or higher level). Requires: headingText.
+copy_block: Requires: headingText. Optional: level.
+paste_block: Requires: line.
+Example: { "operation": "cut_text", "range": { "from": { "line": 15, "column": 1 }, "to": { "line": 15, "column": 25 } } }`,
 
----
-cut_text
-Delete text from a range and save it to the document's clipboard. The first step in a "move" workflow for arbitrary text.
+  inputSchema,
 
-USE CASES
- Move a sentence or phrase to a new location.
- Relocate a code snippet.
-WORKFLOW
-    1. \`cut_text\` to remove and copy.
-    2. \`paste_text\` to insert at the new position.
-EXAMPLE
-    { "operation": "cut_text", "range": { "from": { "line": 15, "column": 1 }, "to": { "line": 15, "column": 25 } } }
-
----
-copy_text
-Copy text from a range to the document's clipboard without deleting it. Ideal for duplicating content.
-
-USE CASES
- Duplicate a line of code or configuration.
- Copy an example for modification.
-WORKFLOW
-    1. \`copy_text\` to copy.
-    2. \`paste_text\` to insert the duplicate.
-EXAMPLE
-    { "operation": "copy_text", "range": { "from": { "line": 10, "column": 5 }, "to": { "line": 10, "column": 30 } } }
-
----
-paste_text
-Insert content from the document's clipboard at a precise line:column position. Completes a cut/copy workflow.
-
-EXAMPLE
-    { "operation": "paste_text", "position": { "line": 20, "column": 1 } }
-
----
-cut_block
-Cut an entire markdown block (from one heading to the next of the same or higher level) to the clipboard.
-
-EXAMPLE
-    { "operation": "cut_block", "headingText": "Introduction" }
-
----
-copy_block
-Copy an entire markdown block to the clipboard without deleting it.
-
-EXAMPLE
-    { "operation": "copy_block", "headingText": "Conclusion", "level": 2 }
-
----
-paste_block
-Paste a block from the clipboard, inserting its content at a specific line.
-
-EXAMPLE
-    { "operation": "paste_block", "line": 5 }`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operation: z
-      .enum(['cut_text', 'copy_text', 'paste_text', 'cut_block', 'copy_block', 'paste_block'])
-      .describe('Clipboard operation to perform'),
-
-    // Operation-specific parameters (all optional)
-    range: RangeSchema.optional().describe('Range for cut_text/copy_text'),
-    position: PositionSchema.optional().describe('Position for paste_text'),
-    headingText: z.string().optional().describe('Heading text for block operations'),
-    level: z.number().min(1).max(6).optional().describe('Heading level (1-6) for block operations'),
-    line: z.number().optional().describe('Line number for paste_block')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
+    requireParams('clipboard', args, REQUIRED);
     try {
       const { documentId, operation } = args;
 
       switch (operation) {
         case 'cut_text': {
           const { range } = args;
-          if (!range) throw new Error('range is required for cut_text');
 
           const text = tiptapClient.cutText(documentId, range);
 
@@ -112,7 +85,6 @@ EXAMPLE
 
         case 'copy_text': {
           const { range } = args;
-          if (!range) throw new Error('range is required for copy_text');
 
           const text = tiptapClient.copyText(documentId, range);
 
@@ -128,7 +100,6 @@ EXAMPLE
 
         case 'paste_text': {
           const { position } = args;
-          if (!position) throw new Error('position is required for paste_text');
 
           tiptapClient.pasteText(documentId, position);
 
@@ -176,7 +147,6 @@ EXAMPLE
 
         case 'paste_block': {
           const { line } = args;
-          if (line === undefined) throw new Error('line is required for paste_block');
 
           tiptapClient.pasteBlock(documentId, line);
 
@@ -193,15 +163,8 @@ EXAMPLE
         default:
           throw new Error(`Unknown operation: ${operation}`);
       }
-    } catch (error: any) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error in clipboard.${args.operation}: ${error.message}`
-          }
-        ]
-      };
+    } catch (error) {
+      throw new UserError(`Error in clipboard.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

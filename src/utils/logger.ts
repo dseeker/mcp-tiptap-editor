@@ -3,13 +3,21 @@
 // Check if we're in a Cloudflare Worker environment
 const isCloudflareWorker = typeof globalThis !== 'undefined' && 'caches' in globalThis;
 
+type LogMeta = Record<string, unknown>;
+interface Logger {
+  info?: (message: string, meta?: LogMeta) => void;
+  error?: (message: string, error?: unknown, meta?: LogMeta) => void;
+  warn?: (message: string, meta?: LogMeta) => void;
+  debug?: (message: string, meta?: LogMeta) => void;
+}
+
 // Simple console-based logger for environments that don't support winston
 const simpleLogger = {
-  info: (message: string, meta?: any) => {
+  info: (message: string, meta?: LogMeta) => {
     const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.log(`[INFO] ${logMessage}`);
+    console.error(`[INFO] ${logMessage}`);
   },
-  error: (message: string, error?: Error | any, meta?: any) => {
+  error: (message: string, error?: unknown, meta?: LogMeta) => {
     const errorMeta =
       error instanceof Error
         ? { error: error.message, stack: error.stack, ...meta }
@@ -17,17 +25,17 @@ const simpleLogger = {
     const logMessage = `${message} ${JSON.stringify(errorMeta)}`;
     console.error(`[ERROR] ${logMessage}`);
   },
-  warn: (message: string, meta?: any) => {
+  warn: (message: string, meta?: LogMeta) => {
     const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.warn(`[WARN] ${logMessage}`);
+    console.error(`[WARN] ${logMessage}`);
   },
-  debug: (message: string, meta?: any) => {
+  debug: (message: string, meta?: LogMeta) => {
     const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.debug(`[DEBUG] ${logMessage}`);
+    console.error(`[DEBUG] ${logMessage}`);
   }
 };
 
-let logger: any = simpleLogger; // Default to simple logger, upgrade if possible
+let logger: Logger = simpleLogger; // Default to simple logger, upgrade if possible
 
 // Asynchronously initialize the full-featured Node.js logger
 async function initializeNodeLogger() {
@@ -80,7 +88,8 @@ async function initializeNodeLogger() {
     if (process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true') {
       winstonLogger.add(
         new winston.transports.Console({
-          format: winston.format.combine(winston.format.colorize(), winston.format.simple())
+          format: winston.format.combine(winston.format.colorize(), winston.format.simple()),
+          stderrLevels: ['error', 'warn', 'info', 'debug']
         })
       );
     }
@@ -111,14 +120,14 @@ if (!isCloudflareWorker) {
 
 // Helper functions for common logging patterns
 export const log = {
-  info: (message: string, meta?: any) => {
+  info: (message: string, meta?: LogMeta) => {
     if (logger.info) {
       logger.info(message, meta);
     } else {
       simpleLogger.info(message, meta);
     }
   },
-  error: (message: string, error?: Error | any, meta?: any) => {
+  error: (message: string, error?: unknown, meta?: LogMeta) => {
     const errorMeta =
       error instanceof Error
         ? { error: error.message, stack: error.stack, ...meta }
@@ -129,14 +138,14 @@ export const log = {
       simpleLogger.error(message, error, meta);
     }
   },
-  warn: (message: string, meta?: any) => {
+  warn: (message: string, meta?: LogMeta) => {
     if (logger.warn) {
       logger.warn(message, meta);
     } else {
       simpleLogger.warn(message, meta);
     }
   },
-  debug: (message: string, meta?: any) => {
+  debug: (message: string, meta?: LogMeta) => {
     if (logger.debug) {
       logger.debug(message, meta);
     } else {
@@ -145,7 +154,7 @@ export const log = {
   },
 
   // Specialized logging for MCP operations
-  mcpCall: (toolName: string, params: any, executionTime?: number) => {
+  mcpCall: (toolName: string, params: unknown, executionTime?: number) => {
     const logData = {
       toolName,
       params,
@@ -159,7 +168,7 @@ export const log = {
     }
   },
 
-  workflowyRequest: (operation: string, params: any, responseSize?: number) => {
+  workflowyRequest: (operation: string, params: unknown, responseSize?: number) => {
     const logData = {
       operation,
       params,
@@ -173,7 +182,7 @@ export const log = {
     }
   },
 
-  workflowyResponse: (operation: string, response: any, size?: number) => {
+  workflowyResponse: (operation: string, response: unknown, size?: number) => {
     const responseStr = typeof response === 'string' ? response : JSON.stringify(response, null, 2);
     const responseSize = size || responseStr.length;
 
@@ -190,7 +199,7 @@ export const log = {
     }
   },
 
-  performance: (operation: string, duration: number, additionalMetrics?: any) => {
+  performance: (operation: string, duration: number, additionalMetrics?: LogMeta) => {
     const logData = {
       operation,
       duration: `${duration}ms`,

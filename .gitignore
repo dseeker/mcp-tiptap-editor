@@ -154,3 +154,10 @@ CLAUDE-reordered.md
 
 # ESLint cache
 .eslintcache
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# test artifacts
+src/test/temp-test.md
+src/test/tmp-*/

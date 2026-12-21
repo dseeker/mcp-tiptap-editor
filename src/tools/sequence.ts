@@ -4,6 +4,8 @@
  */
 
 import { z } from 'zod';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
 
 // Import all grouped tools for execution
@@ -15,9 +17,14 @@ import { searchTool } from './search.js';
 import { navigateTool } from './navigate.js';
 import { structureTool } from './structure.js';
 import { formatTool } from './format.js';
+import { sectionTool } from './section.js';
 
 // Map of tool groups
-const toolGroups: Record<string, any> = {
+interface ToolGroup {
+  handler: (args: never) => Promise<{ content: Array<{ text: string }> }>;
+}
+
+const toolGroups: Record<string, ToolGroup> = {
   document: documentTool,
   clipboard: clipboardTool,
   history: historyTool,
@@ -25,120 +32,226 @@ const toolGroups: Record<string, any> = {
   search: searchTool,
   navigate: navigateTool,
   structure: structureTool,
-  format: formatTool
+  format: formatTool,
+  section: sectionTool
 };
+
+const inputSchema = z.object({
+  documentId: z.string(),
+  operations: z
+    .array(
+      z.object({
+        tool: z.string().describe('Tool group name (document, edit, clipboard, etc.)'),
+        operation: z.string().describe('Operation name within the tool group'),
+        params: z.record(z.any()).optional().describe('Parameters for the operation'),
+        expect: z
+          .object({
+            rev: z.number().int().optional(),
+            text: z.string().optional().describe('whole-document includes check, not range-scoped')
+          })
+          .optional()
+      })
+    )
+    .describe('Array of operations to execute in sequence'),
+  mode: z
+    .enum(['sequential', 'mapped'])
+    .optional()
+    .describe('mapped: every line/column in ALL steps refers to the document as of this call'),
+  atomic: z.boolean().optional().describe('Roll back everything if a step fails (default: mapped)')
+});
+type Args = Omit<z.infer<typeof inputSchema>, 'mode' | 'atomic'> & {
+  operations: Array<z.infer<typeof inputSchema>['operations'][number]>;
+  mode?: 'sequential' | 'mapped';
+  atomic?: boolean;
+}; // required params are checked at runtime
+
+type Params = Record<string, unknown>;
+type Pos = { line: number; column: number };
+type Expect = { rev?: number; text?: string };
+
+/**
+ * Coordinate params per operation, original-document based in mapped mode.
+ * Bias (prosemirror assoc): insert points and range starts use 1 and range ends use -1, so text another
+ * step inserts at a range boundary stays outside the range, and inserts at the same point keep step order.
+ * (A start with assoc -1 would pull a neighbour's insertion into the range.)
+ * pos: line:column insert point; range: {from,to}; start/end/insert: line numbers.
+ */
+type Kind = 'pos' | 'range' | 'start' | 'end' | 'insert';
+const LINES = { startLine: 'start', endLine: 'end' } as const;
+const COORDS: Record<string, Record<string, Kind>> = {
+  'edit.insert_text': { position: 'pos' },
+  'edit.delete_range': { range: 'range' },
+  'edit.replace_range': { range: 'range' },
+  'edit.get_text_range': { range: 'range' },
+  'edit.get_lines': LINES,
+  'edit.insert_lines': { line: 'insert' },
+  'edit.delete_lines': LINES,
+  'edit.move_lines': { ...LINES, targetLine: 'insert' },
+  'clipboard.cut_text': { range: 'range' },
+  'clipboard.copy_text': { range: 'range' },
+  'clipboard.paste_text': { position: 'pos' },
+  'clipboard.paste_block': { line: 'insert' },
+  'format.apply_style': { range: 'range' },
+  'format.apply_heading': { line: 'start' },
+  'format.indent': LINES,
+  'format.dedent': LINES,
+  'format.to_list': LINES,
+  'format.toggle_list_type': LINES,
+  'format.wrap_quote': LINES,
+  'format.extract_quote': LINES,
+  'format.sort_lines': LINES,
+  'format.deduplicate_lines': LINES,
+  'format.toggle_comment': LINES
+};
+
+class DeletedTarget extends Error {}
+
+function mapPos(documentId: string, p: Pos, assoc: 1 | -1): Pos {
+  if (tiptapClient.isPositionDeleted(documentId, p, assoc)) throw new DeletedTarget();
+  return tiptapClient.mapPosition(documentId, p, assoc);
+}
+
+function mapRange(documentId: string, r: { from: Pos; to: Pos }) {
+  const from = mapPos(documentId, r.from, 1);
+  const to = mapPos(documentId, r.to, -1);
+  const inverted = to.line < from.line || (to.line === from.line && to.column < from.column);
+  return { from, to: inverted ? from : to };
+}
+
+function mapCoord(documentId: string, kind: Kind, value: unknown): unknown {
+  switch (kind) {
+    case 'pos':
+      return mapPos(documentId, value as Pos, 1);
+    case 'range':
+      return mapRange(documentId, value as { from: Pos; to: Pos });
+    case 'start':
+      return tiptapClient.mapLine(documentId, value as number, 'start', 1);
+    case 'end':
+      return tiptapClient.mapLine(documentId, value as number, 'end', -1);
+    case 'insert':
+      return tiptapClient.mapLine(documentId, value as number, 'start', 1);
+  }
+}
+
+/** Rewrites original-document coordinates to the current document; returns null when op is unmapped */
+function mapParams(documentId: string, key: string, params: Params, step: number): Params | null {
+  const table = COORDS[key];
+  if (!table) return null;
+  const mapped: Params = { ...params };
+  for (const [name, kind] of Object.entries(table)) {
+    if (params[name] === undefined) continue;
+    try {
+      mapped[name] = mapCoord(documentId, kind, params[name]);
+    } catch (error) {
+      if (error instanceof DeletedTarget)
+        throw new UserError(`step ${step} targets text deleted by an earlier step`);
+      throw error;
+    }
+  }
+  if (typeof mapped.startLine === 'number' && typeof mapped.endLine === 'number') {
+    mapped.endLine = Math.max(mapped.startLine, mapped.endLine);
+  }
+  return mapped;
+}
+
+function checkStepExpect(documentId: string, expect: Expect | undefined, step: number): void {
+  if (!expect) return;
+  const rev = tiptapClient.getRevision(documentId);
+  if (expect.rev !== undefined && expect.rev !== rev) {
+    throw new Error(`expect failed: document is at rev ${rev}, expected ${expect.rev}`);
+  }
+  if (
+    expect.text !== undefined &&
+    !(tiptapClient.getContent(documentId, 'text') as string).includes(expect.text)
+  ) {
+    throw new Error(`expect failed: text not found (step ${step})`);
+  }
+}
+
+const READ_OPS = /^(get_|extract_)/;
 
 export const sequenceTool = {
   name: 'execute_sequence',
-  description: `Execute a sequence of operations in order. Aborts on first error.
+  description: `Run several operations in order in one call. Requires: operations: [{tool, operation, params, expect?}].
+Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so plan from one read with no offset arithmetic; atomic by default (any failure rolls everything back, undo history resets). Example: [{"tool":"edit","operation":"delete_range","params":{"range":{}}}]`,
 
-TOKEN EFFICIENCY:
-- Execute multiple operations atomically
-- Major savings: 3-5 operations → 1 tool call
-- Typical savings: ~50-100 tokens per workflow
-- Reduces round-trip latency
+  inputSchema,
 
-USAGE PATTERN:
-Each operation specifies: {tool: "group_name", operation: "op_name", params: {...}}
-
-EXAMPLES:
-1. Move paragraph:
-   [{tool: "clipboard", operation: "cut_text", params: {range: ...}},
-    {tool: "clipboard", operation: "paste_text", params: {position: ...}}]
-
-2. Format cleanup:
-   [{tool: "format", operation: "normalize_whitespace", params: {}},
-    {tool: "format", operation: "trim_trailing", params: {}},
-    {tool: "format", operation: "ensure_newline", params: {}}]
-
-3. Extract and analyze:
-   [{tool: "navigate", operation: "get_block", params: {headingText: "Summary"}},
-    {tool: "structure", operation: "get_statistics", params: {}}]
-
-ABORT BEHAVIOR:
-- Stops immediately on first error
-- Returns all completed steps before failure
-- Document may be partially modified on abort
-- Use history.undo to revert if needed`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operations: z
-      .array(
-        z.object({
-          tool: z.string().describe('Tool group name (document, edit, clipboard, etc.)'),
-          operation: z.string().describe('Operation name within the tool group'),
-          params: z.record(z.any()).optional().describe('Parameters for the operation')
-        })
-      )
-      .describe('Array of operations to execute in sequence')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
     const { documentId, operations } = args;
-    const results: any[] = [];
+    if (!Array.isArray(operations)) {
+      throw new UserError('execute_sequence requires: operations (array)');
+    }
+    const mapped = args.mode === 'mapped';
+    const atomic = args.atomic ?? mapped;
+    const snapshot = atomic ? tiptapClient.getContent(documentId, 'json') : null;
+    const startRev = tiptapClient.getRevision(documentId);
+    const results: Array<{ step: number; tool: string; operation: string; result: string }> = [];
+    const unmapped = new Set<string>();
 
-    try {
-      for (let i = 0; i < operations.length; i++) {
-        const op = operations[i];
-        const toolGroup = toolGroups[op.tool];
-
-        if (!toolGroup) {
-          throw new Error(`Unknown tool group: ${op.tool}`);
-        }
-
-        // Execute the operation within the tool group
-        const params = {
-          documentId,
-          operation: op.operation,
-          ...(op.params || {})
-        };
-
-        const result = await toolGroup.handler(params);
-        const resultText = result.content[0].text;
-
-        // Check if the result contains an error
-        if (resultText.startsWith('Error') || resultText.includes('Error:')) {
-          throw new Error(resultText);
-        }
-
-        results.push({
-          step: i + 1,
-          tool: op.tool,
-          operation: op.operation,
-          result: resultText
-        });
+    const runStep = async (i: number) => {
+      const op = operations[i];
+      const toolGroup = toolGroups[op.tool];
+      if (!toolGroup) throw new Error(`Unknown tool group: ${op.tool}`);
+      checkStepExpect(documentId, op.expect, i + 1);
+      let stepParams: Params = op.params || {};
+      if (mapped) {
+        const m = mapParams(documentId, `${op.tool}.${op.operation}`, stepParams, i + 1);
+        if (m) stepParams = m;
+        else unmapped.add(`${op.tool}.${op.operation}`);
       }
+      const result = await toolGroup.handler({
+        ...stepParams,
+        documentId,
+        operation: op.operation
+      } as never);
+      results.push({
+        step: i + 1,
+        tool: op.tool,
+        operation: op.operation,
+        result: result.content[0].text
+      });
+    };
 
-      // All operations succeeded
-      const summary = results
-        .map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`)
-        .join('\n');
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Executed ${operations.length} operation(s) successfully:\n\n${summary}`
-          }
-        ]
-      };
-    } catch (error: any) {
-      // Return partial results + error
+    if (mapped) tiptapClient.beginMapping(documentId);
+    try {
+      for (let i = 0; i < operations.length; i++) await runStep(i);
+    } catch (error) {
+      if (snapshot && tiptapClient.getRevision(documentId) !== startRev) {
+        tiptapClient.setContent(documentId, JSON.stringify(snapshot), 'json');
+      }
+      const failed = results.length + 1;
+      if (atomic) {
+        throw new UserError(
+          `Sequence rolled back at step ${failed}: ${errorMessage(error)} (clipboard not restored; rev advanced)`
+        );
+      }
       const completedSteps =
         results.length > 0
           ? '\n\nCompleted steps:\n' +
             results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`).join('\n')
           : '';
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Sequence aborted at step ${results.length + 1}: ${error.message}${completedSteps}`
-          }
-        ]
-      };
+      throw new UserError(
+        `Sequence aborted at step ${failed}: ${errorMessage(error)}${completedSteps}`
+      );
+    } finally {
+      if (mapped) tiptapClient.endMapping(documentId);
     }
+
+    const lines = mapped
+      ? results.map((r) =>
+          READ_OPS.test(r.operation) ? `${r.step} ok: ${r.result}` : `${r.step} ok`
+        )
+      : results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`);
+    const note = unmapped.size ? `\nunmapped: ${[...unmapped].join(', ')}` : '';
+    const sep = mapped ? '\n' : '\n\n';
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Executed ${operations.length} operation(s) successfully:${sep}${lines.join('\n')}${note}`
+        }
+      ]
+    };
   }
 };

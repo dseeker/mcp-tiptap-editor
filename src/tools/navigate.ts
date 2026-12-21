@@ -4,125 +4,126 @@
  *             get_block, move_block, select_paragraph, select_word, expand_selection
  */
 
+import { createHash } from 'crypto';
 import { z } from 'zod';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
-  line: z.number().describe('Line number (1-indexed)'),
-  column: z.number().describe('Column number (1-indexed)')
+  line: z.number(),
+  column: z.number()
 });
 
 const RangeSchema = z.object({
-  from: PositionSchema.describe('Start position'),
-  to: PositionSchema.describe('End position')
+  from: PositionSchema,
+  to: PositionSchema
 });
+
+const REQUIRED: RequiredParams = {
+  get_next: ['fromLine'],
+  get_previous: ['fromLine'],
+  get_parent: ['fromLine'],
+  get_siblings: ['fromLine'],
+  get_boundaries: ['startLine'],
+  get_block: ['headingText'],
+  move_block: ['headingText', 'targetLine'],
+  select_paragraph: ['line'],
+  select_word: ['position'],
+  expand_selection: ['range'],
+  outline: []
+};
+
+const inputSchema = z.object({
+  documentId: z.string(),
+  operation: z.enum([
+    'get_next',
+    'get_previous',
+    'get_parent',
+    'get_siblings',
+    'get_boundaries',
+    'get_block',
+    'move_block',
+    'select_paragraph',
+    'select_word',
+    'expand_selection',
+    'outline'
+  ]),
+
+  // Operation-specific parameters (all optional)
+  fromLine: z.number().optional(),
+  level: z.number().min(1).max(6).optional(),
+  startLine: z.number().optional(),
+  headingText: z.string().optional(),
+  targetLine: z.number().optional(),
+  line: z.number().optional(),
+  position: PositionSchema.optional(),
+  range: RangeSchema.optional(),
+  maxDepth: z.number().min(1).max(6).optional().describe('Deepest heading level for outline'),
+  rangeLevel: z
+    .enum(['word', 'sentence', 'paragraph'])
+    .optional()
+    .describe('Expansion level for expand_selection')
+});
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+
+function sectionEnd(
+  toc: Array<{ line: number; level: number }>,
+  index: number,
+  totalLines: number
+): number {
+  const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
+  return next ? next.line - 1 : totalLines;
+}
+
+function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function buildOutline(documentId: string, maxDepth = 6): string {
+  const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
+  const toc = tiptapClient.getTableOfContents(documentId);
+  const totalWords = countWords(lines.join(' '));
+  const out = [`Outline "${documentId}": ${lines.length} lines, ${totalWords} words`];
+  toc.forEach((h, i) => {
+    if (h.level > maxDepth) return;
+    const body = lines.slice(h.line, sectionEnd(toc, i, lines.length)).join('\n');
+    const hash = createHash('sha1').update(body).digest('hex').slice(0, 6);
+    const indent = '  '.repeat(h.level - 1);
+    out.push(
+      `L${h.line} ${indent}${'#'.repeat(h.level)} ${h.text}  (words ${countWords(body)}, sec-hash ${hash})`
+    );
+  });
+  return out.join('\n');
+}
 
 export const navigateTool = {
   name: 'navigate',
-  description: `A suite for structure-aware navigation and selection. These tools understand the document's hierarchy (headings, paragraphs) to enable intelligent movement and content selection.
+  description: `Structure-aware navigation over headings/paragraphs. Operations:
+get_next / get_previous: Requires: fromLine. Optional: level.
+get_parent / get_siblings: Requires: fromLine.
+get_boundaries: line range of the block (heading to next heading of same/higher level). Requires: startLine.
+get_block: block text. Requires: headingText.
+move_block: Requires: headingText, targetLine.
+select_paragraph: range of paragraph. Requires: line.
+select_word: Requires: position.
+expand_selection: grow range to word|sentence|paragraph. Requires: range. Optional: level.
+outline: cheap heading map (line, level, section words, hash; compare hashes to spot changed sections). Optional: maxDepth (1-6).
+Example: { "operation": "get_next", "fromLine": 25, "level": 2 }`,
 
----
-get_next / get_previous
-Navigate to the next or previous heading from a given line, optionally filtering by level.
+  inputSchema,
 
-USE CASES
- Iterate through sections of a document.
- Find the start of the next chapter.
-EXAMPLE
-    { "operation": "get_next", "fromLine": 25, "level": 2 }
-
----
-get_parent / get_siblings
-Navigate the document's hierarchy. Find the parent heading of the current section or list all sibling headings at the same level.
-
-USE CASES
- Build a breadcrumb trail for the current location.
- List all subsections within a chapter.
-EXAMPLE
-    { "operation": "get_parent", "fromLine": 45 }
-
----
-get_boundaries
-Get the start and end line numbers for a markdown block, defined as the content from one heading to the next of the same or higher level.
-
-USE CASES
- Determine the line range for a \`edit.move_lines\` operation.
- Get the scope for applying a bulk format change.
-EXAMPLE
-    { "operation": "get_boundaries", "startLine": 15 }
-
----
-get_block
-Extract the full text content of a markdown block by its heading text.
-
-EXAMPLE
-    { "operation": "get_block", "headingText": "API Reference" }
-
----
-move_block
-Atomically move an entire markdown block to a new line. Far more token-efficient than cutting and pasting.
-
-USE CASES
- Reorder chapters in a document.
- Move a section to an appendix.
-EXAMPLE
-    { "operation": "move_block", "headingText": "Conclusion", "targetLine": 50 }
-
----
-select_paragraph / select_word
-Get the precise character-level range for a paragraph or a word at a given position.
-
-USE CASES
- Get the range of a paragraph to cut it to the clipboard.
- Select a variable name to replace it.
-EXAMPLE
-    { "operation": "select_word", "position": { "line": 10, "column": 15 } }
-
----
-expand_selection
-Intelligently expand a given text range to the next semantic boundary (word, sentence, or paragraph).
-
-EXAMPLE
-    { "operation": "expand_selection", "range": { "from": { "line": 20, "column": 5 }, "to": { "line": 20, "column": 6 } }, "level": "sentence" }`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operation: z
-      .enum([
-        'get_next',
-        'get_previous',
-        'get_parent',
-        'get_siblings',
-        'get_boundaries',
-        'get_block',
-        'move_block',
-        'select_paragraph',
-        'select_word',
-        'expand_selection'
-      ])
-      .describe('Navigation operation to perform'),
-
-    // Operation-specific parameters (all optional)
-    fromLine: z.number().optional().describe('Starting line for navigation'),
-    level: z.number().min(1).max(6).optional().describe('Heading level filter'),
-    startLine: z.number().optional().describe('Start line for get_boundaries'),
-    headingText: z.string().optional().describe('Heading text for get_block/move_block'),
-    targetLine: z.number().optional().describe('Target line for move_block'),
-    line: z.number().optional().describe('Line for select_paragraph'),
-    position: PositionSchema.optional().describe('Position for select_word'),
-    range: RangeSchema.optional().describe('Range for expand_selection'),
-    rangeLevel: z
-      .enum(['word', 'sentence', 'paragraph'])
-      .optional()
-      .describe('Expansion level for expand_selection')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
+    requireParams('navigate', args, REQUIRED);
     try {
       const { documentId, operation } = args;
 
       switch (operation) {
+        case 'outline':
+          return { content: [{ type: 'text', text: buildOutline(documentId, args.maxDepth) }] };
+
         case 'get_next': {
           const { fromLine, level } = args;
           if (fromLine === undefined) throw new Error('fromLine is required for get_next');
@@ -346,15 +347,8 @@ EXAMPLE
         default:
           throw new Error(`Unknown operation: ${operation}`);
       }
-    } catch (error: any) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error in navigate.${args.operation}: ${error.message}`
-          }
-        ]
-      };
+    } catch (error) {
+      throw new UserError(`Error in navigate.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

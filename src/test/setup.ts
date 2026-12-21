@@ -9,20 +9,22 @@ beforeAll(() => {
   });
 
   // Make DOM globals available
-  (global as any).window = dom.window;
-  (global as any).document = dom.window.document;
-  (global as any).navigator = dom.window.navigator;
-  (global as any).Node = dom.window.Node;
-  (global as any).HTMLElement = dom.window.HTMLElement;
+  (globalThis as Record<string, unknown>).window = dom.window;
+  (globalThis as Record<string, unknown>).document = dom.window.document;
+  (globalThis as Record<string, unknown>).navigator = dom.window.navigator;
+  (globalThis as Record<string, unknown>).Node = dom.window.Node;
+  (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
 
   // Mock requestAnimationFrame
-  (global as any).requestAnimationFrame = (callback: (timestamp: number) => void) => {
+  (globalThis as Record<string, unknown>).requestAnimationFrame = (
+    callback: (timestamp: number) => void
+  ) => {
     setTimeout(callback, 0);
     return 0;
   };
 
   // Mock cancelAnimationFrame
-  (global as any).cancelAnimationFrame = () => {};
+  (globalThis as Record<string, unknown>).cancelAnimationFrame = () => {};
 });
 
 afterEach(() => {

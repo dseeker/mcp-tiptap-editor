@@ -11,7 +11,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "bun build ./src/index.ts --outdir dist --target node && shx chmod +x dist/index.js",
+    "build": "bun build ./src/index.ts --outdir dist --target node --external sury && shx chmod +x dist/index.js",
     "test": "bun test",
     "test:watch": "bun test --watch",
     "test:coverage": "bun test --coverage",
@@ -55,6 +55,7 @@
     "@semantic-release/github": "^11.0.6",
     "@semantic-release/npm": "^12.0.2",
     "@types/bun": "1.2.16",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.15.3",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
@@ -69,7 +70,7 @@
     "typescript-eslint": "^8.46.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.11.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tiptap/core": "^2.10.3",
     "@tiptap/extension-placeholder": "^2.10.3",
     "@tiptap/extension-text-align": "^2.10.3",
@@ -79,9 +80,9 @@
     "arktype": "^2.1.16",
     "dotenv": "^16.5.0",
     "effect": "^3.14.5",
-    "valibot": "^1.0.0",
-    "fastmcp": "^1.23.2",
+    "fastmcp": "^3.35.0",
     "jsdom": "^25.0.1",
+    "valibot": "^1.0.0",
     "winston": "^3.17.0",
     "zod": "^3.24.1",
     "zod-to-json-schema": "^3.24.5"

@@ -3,117 +3,257 @@
  * Operations: find_text, find_heading, format_matches, delete_matches, get_changes
  */
 
+import vm from 'node:vm';
 import { z } from 'zod';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { requireParams, type RequiredParams } from './validate.js';
+
+const MAX_PATTERN_LENGTH = 200;
+const MAX_MATCHES_SCANNED = 1000;
+const MAX_CHARS_SCANNED = 2_000_000;
+const DEFAULT_MAX_RESULTS = 20;
+const SNIPPET_RADIUS = 40;
+
+const REQUIRED: RequiredParams = {
+  find_text: ['searchText'],
+  find_heading: ['text'],
+  format_matches: ['searchText', 'format'],
+  delete_matches: ['searchText']
+};
+
+const inputSchema = z.object({
+  documentId: z
+    .string()
+    .optional()
+    .describe('Document identifier (optional only for find_text with allDocuments: true)'),
+  operation: z.enum([
+    'find_text',
+    'find_heading',
+    'format_matches',
+    'delete_matches',
+    'get_changes'
+  ]),
+
+  // Operation-specific parameters (all optional)
+  searchText: z
+    .string()
+    .optional()
+    .describe('Text to search for (find_text/format_matches/delete_matches)'),
+  caseSensitive: z.boolean().optional(),
+  regex: z
+    .boolean()
+    .optional()
+    .describe(`find_text: treat searchText as a regex (max ${MAX_PATTERN_LENGTH} chars)`),
+  allDocuments: z.boolean().optional().describe('find_text: search every open document'),
+  maxResults: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(`find_text: max matches listed (default ${DEFAULT_MAX_RESULTS})`),
+  text: z.string().optional(),
+  level: z.number().min(1).max(6).optional(),
+  format: z
+    .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+    .optional()
+    .describe('Format to apply for format_matches')
+});
+type Args = Required<z.infer<typeof inputSchema>>;
+
+interface Match {
+  documentId: string;
+  line: number;
+  column: number;
+  length: number;
+  lineText: string;
+}
+
+/** Heuristic: a quantified group that itself contains a quantifier, e.g. (a+)+ or (a*)*. */
+const NESTED_QUANTIFIER = /\([^)]*[+*][^)]*\)\s*[+*{]/;
+
+export function buildRegex(pattern: string, caseSensitive: boolean): RegExp {
+  if (pattern.length > MAX_PATTERN_LENGTH) {
+    throw new UserError(`regex pattern too long (max ${MAX_PATTERN_LENGTH} chars)`);
+  }
+  if (NESTED_QUANTIFIER.test(pattern)) {
+    throw new UserError(
+      'regex rejected: nested quantifiers like (a+)+ risk catastrophic backtracking'
+    );
+  }
+  try {
+    return new RegExp(pattern, caseSensitive ? 'g' : 'gi');
+  } catch (error) {
+    throw new UserError(`invalid regex: ${errorMessage(error)}`);
+  }
+}
+
+export function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const REGEX_TIMEOUT_MS = 300;
+const SCAN_SCRIPT = `(function(){
+  var re = new RegExp(pattern, flags), out = [];
+  for (var i = 0; i < lines.length; i++) {
+    re.lastIndex = 0;
+    var m;
+    while ((m = re.exec(lines[i])) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue; }
+      out.push(i, m.index, m[0].length);
+      if (out.length >= limit * 3) return out;
+    }
+  }
+  return out;
+})()`;
+
+/** Runs the regex scan in a vm context with a wall-clock timeout (ReDoS safety net). */
+export function runScan(lines: string[], matcher: RegExp, limit: number): number[] {
+  const sandbox = { lines, pattern: matcher.source, flags: matcher.flags, limit };
+  try {
+    return Array.from(
+      vm.runInNewContext(SCAN_SCRIPT, sandbox, { timeout: REGEX_TIMEOUT_MS }) as number[]
+    );
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+      throw new UserError('regex timed out; simplify the pattern');
+    }
+    throw error;
+  }
+}
+
+function withinBudget(lines: string[], budget: { chars: number }): string[] {
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (line.length > budget.chars) {
+      budget.chars = -1;
+      break;
+    }
+    budget.chars -= line.length;
+    kept.push(line);
+  }
+  return kept;
+}
+
+function scanDocument(documentId: string, matcher: RegExp, budget: { chars: number }): Match[] {
+  const all = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
+  const lines = withinBudget(all, budget);
+  const raw = runScan(lines, matcher, MAX_MATCHES_SCANNED);
+  const matches: Match[] = [];
+  for (let k = 0; k < raw.length; k += 3) {
+    const i = raw[k];
+    matches.push({
+      documentId,
+      line: i + 1,
+      column: raw[k + 1] + 1,
+      length: raw[k + 2],
+      lineText: lines[i]
+    });
+  }
+  return matches;
+}
+
+function sectionResolver(documentId: string): (line: number) => string {
+  const toc = tiptapClient.getTableOfContents(documentId);
+  return (line) => {
+    const stack: Array<{ level: number; text: string }> = [];
+    for (const heading of toc) {
+      if (heading.line > line) break;
+      while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) stack.pop();
+      stack.push(heading);
+    }
+    return stack.map((h) => h.text).join(' > ');
+  };
+}
+
+function snippetOf(match: Match): string {
+  const start = Math.max(0, match.column - 1 - SNIPPET_RADIUS);
+  const matchEnd = match.column - 1 + match.length;
+  const end = Math.min(match.lineText.length, matchEnd + SNIPPET_RADIUS);
+  const before = match.lineText.slice(start, match.column - 1);
+  const hit = match.lineText.slice(match.column - 1, matchEnd);
+  const after = match.lineText.slice(matchEnd, end);
+  return `…${before}«${hit}»${after}…`;
+}
+
+function formatMatch(
+  match: Match,
+  showDocument: boolean,
+  sections: Map<string, (line: number) => string>
+): string {
+  let resolve = sections.get(match.documentId);
+  if (!resolve) {
+    resolve = sectionResolver(match.documentId);
+    sections.set(match.documentId, resolve);
+  }
+  const section = resolve(match.line);
+  const parts = [
+    showDocument ? match.documentId : '',
+    `L${match.line}:C${match.column}`,
+    section ? `[${section}]` : '',
+    snippetOf(match)
+  ];
+  return parts.filter(Boolean).join(' ');
+}
+
+function runFindText(args: Args): string {
+  const { documentId, searchText, caseSensitive = false, regex = false, allDocuments } = args;
+  const maxResults = args.maxResults ?? DEFAULT_MAX_RESULTS;
+  const matcher = regex
+    ? buildRegex(searchText, caseSensitive)
+    : new RegExp(escapeRegex(searchText), caseSensitive ? 'g' : 'gi');
+  const documentIds = allDocuments ? tiptapClient.listDocuments() : [documentId];
+  const budget = { chars: MAX_CHARS_SCANNED };
+  const matches: Match[] = [];
+  for (const id of documentIds) {
+    matches.push(
+      ...scanDocument(id, matcher, budget).slice(0, MAX_MATCHES_SCANNED - matches.length)
+    );
+    if (matches.length >= MAX_MATCHES_SCANNED || budget.chars < 0) break;
+  }
+  const limited = matches.length >= MAX_MATCHES_SCANNED || budget.chars < 0;
+  const flag = limited ? ' [scan limit reached]' : '';
+  if (matches.length === 0) return `No occurrences of "${searchText}" found${flag}`;
+
+  const sections = new Map<string, (line: number) => string>();
+  const lines = matches
+    .slice(0, maxResults)
+    .map((m) => formatMatch(m, Boolean(allDocuments), sections));
+  const total = matches.length;
+  const header = `${total} match${total !== 1 ? 'es' : ''}${limited ? ' (scan limit reached)' : ''}`;
+  const more = total > maxResults ? `\n[+${total - maxResults} more]` : '';
+  return `${header}\n${lines.join('\n')}${more}`;
+}
+
+function requireDocumentId(args: Args): string {
+  if (!args.documentId) throw new UserError(`search.${args.operation} requires: documentId`);
+  return args.documentId;
+}
+// required params are checked by requireParams at runtime
 
 export const searchTool = {
   name: 'search',
-  description: `A suite of tools for finding text, locating structural elements, and performing bulk actions on search results.
+  description: `Find text/headings and bulk-act on matches. Operations:
+find_text: matches with snippets ("<docId> L<line>:C<col> [Section] ctx «match» ctx"). Requires: searchText (documentId optional with allDocuments:true). Options: caseSensitive, regex (max 200 chars, 300ms), allDocuments, maxResults (20); scan capped at 1000 matches.
+find_heading: Requires: text. Optional: level.
+format_matches: format every match. Requires: searchText, format.
+delete_matches: Requires: searchText.
+get_changes: line numbers modified since create/load.
+Example: { "operation": "find_text", "documentId": "d1", "searchText": "API_KEY" }`,
 
----
-find_text
-Find all occurrences of a text string and return their line and column positions. The first step for any workflow that needs to locate specific content.
+  inputSchema,
 
-USE CASES
- Audit all uses of a specific term.
- Get positions for a series of targeted \`edit.replace_range\` calls.
-EXAMPLE
-    { "operation": "find_text", "searchText": "API_KEY", "caseSensitive": true }
-
----
-find_heading
-Locate a markdown heading by its text and optional level.
-
-USE CASES
- Find the line number of a section to navigate to it.
- Get the starting point for a \`navigate.move_block\` operation.
-EXAMPLE
-    { "operation": "find_heading", "text": "Conclusion", "level": 2 }
-
----
-format_matches
-Find all occurrences of a text string and apply a specific formatting style (e.g., bold, code) to them in a single, atomic operation.
-
-USE CASES
- Highlight all instances of a keyword.
- Mark all function names as inline code.
-EXAMPLE
-    { "operation": "format_matches", "searchText": "IMPORTANT", "format": "bold" }
-
----
-delete_matches
-Find and delete all occurrences of a text string in a single, atomic operation.
-
-USE CASES
- Remove all debug logging statements.
- Clean up placeholder text from a template.
-EXAMPLE
-    { "operation": "delete_matches", "searchText": "[TODO]" }
-
----
-get_changes
-Get a list of line numbers that have been modified since the document was created or loaded.
-
-USE CASES
- Review only the lines that have been edited.
- Create a summary of changes.
-EXAMPLE
-    { "operation": "get_changes" }`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operation: z
-      .enum(['find_text', 'find_heading', 'format_matches', 'delete_matches', 'get_changes'])
-      .describe('Search operation to perform'),
-
-    // Operation-specific parameters (all optional)
-    searchText: z
-      .string()
-      .optional()
-      .describe('Text to search for (find_text/format_matches/delete_matches)'),
-    caseSensitive: z.boolean().optional().describe('Case sensitive search (default: false)'),
-    text: z.string().optional().describe('Heading text for find_heading'),
-    level: z.number().min(1).max(6).optional().describe('Heading level (1-6)'),
-    format: z
-      .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
-      .optional()
-      .describe('Format to apply for format_matches')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
+    requireParams('search', args, REQUIRED);
     try {
-      const { documentId, operation } = args;
+      const { operation } = args;
+      const documentId = operation === 'find_text' ? '' : requireDocumentId(args);
 
       switch (operation) {
         case 'find_text': {
-          const { searchText, caseSensitive = false } = args;
-          if (!searchText) throw new Error('searchText is required for find_text');
-
-          const positions = tiptapClient.findText(documentId, searchText, caseSensitive);
-
-          if (positions.length === 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: `No occurrences of "${searchText}" found`
-                }
-              ]
-            };
-          }
-
-          const positionList = positions
-            .map((pos) => `  Line ${pos.line}, column ${pos.column}`)
-            .join('\n');
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `Found ${positions.length} occurrence${positions.length !== 1 ? 's' : ''} of "${searchText}":\n${positionList}`
-              }
-            ]
-          };
+          if (!args.allDocuments) requireDocumentId(args);
+          return { content: [{ type: 'text', text: runFindText(args) }] };
         }
 
         case 'find_heading': {
@@ -208,15 +348,8 @@ EXAMPLE
         default:
           throw new Error(`Unknown operation: ${operation}`);
       }
-    } catch (error: any) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error in search.${args.operation}: ${error.message}`
-          }
-        ]
-      };
+    } catch (error) {
+      throw new UserError(`Error in search.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

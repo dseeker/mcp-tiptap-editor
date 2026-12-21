@@ -82,7 +82,7 @@ describe('TipTap Simple Integration', () => {
   });
 
   test('should handle HTML content', () => {
-    tiptapClient.createDocument(testDocId, '<p>Hello</p><p>World</p>');
+    tiptapClient.createDocument(testDocId, '<p>Hello</p><p>World</p>', 'html');
     const html = tiptapClient.getContent(testDocId, 'html');
 
     expect(typeof html).toBe('string');

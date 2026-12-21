@@ -5,161 +5,226 @@
  */
 
 import { z } from 'zod';
+import { errorMessage } from '../utils/error-message.js';
+import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { bulkCommit, bulkPreview } from './bulk-edit.js';
+import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
-  line: z.number().describe('Line number (1-indexed)'),
-  column: z.number().describe('Column number (1-indexed)')
+  line: z.number(),
+  column: z.number()
 });
 
 const RangeSchema = z.object({
-  from: PositionSchema.describe('Start position'),
-  to: PositionSchema.describe('End position')
+  from: PositionSchema,
+  to: PositionSchema
 });
+
+const REQUIRED: RequiredParams = {
+  insert_text: ['position', 'text'],
+  delete_range: ['range'],
+  replace_range: ['range', 'text'],
+  replace_all: ['searchText', 'replaceText'],
+  get_text_range: ['range'],
+  get_lines: ['startLine', 'endLine'],
+  insert_lines: ['line', 'lines'],
+  delete_lines: ['startLine', 'endLine'],
+  move_lines: ['startLine', 'endLine', 'targetLine'],
+  replace_unique: ['find', 'with'],
+  insert_before: ['find', 'text'],
+  insert_after: ['find', 'text'],
+  bulk: ['pattern', 'replacement'],
+  bulk_commit: ['token']
+};
+
+type Position1 = { line: number; column: number };
+type Anchor = { find: string; occurrence?: number; within?: string };
+
+function offsetToPosition(text: string, offset: number): Position1 {
+  const before = text.slice(0, offset).split('\n');
+  return { line: before.length, column: before[before.length - 1].length + 1 };
+}
+
+type Heading = { text: string; level: number; line: number };
+
+const norm = (s: string) => s.trim().toLowerCase();
+
+function hasAncestors(toc: Heading[], index: number, parents: string[]): boolean {
+  let level = toc[index].level;
+  for (let i = parents.length - 1, j = index - 1; i >= 0; i--) {
+    while (j >= 0 && toc[j].level >= level) j--;
+    if (j < 0 || norm(toc[j].text) !== parents[i]) return false;
+    level = toc[j].level;
+  }
+  return true;
+}
+
+function matchHeadings(toc: Heading[], within: string): number[] {
+  const path = within.split('>').map(norm);
+  const last = path.pop();
+  return toc.flatMap((h, i) => (norm(h.text) === last && hasAncestors(toc, i, path) ? [i] : []));
+}
+
+/** Body range of a section: lines after the heading up to the next heading of same or higher level. */
+function sectionBounds(documentId: string, text: string, within: string): [number, number] {
+  const toc = tiptapClient.getTableOfContents(documentId);
+  const matches = matchHeadings(toc, within);
+  if (matches.length === 0) throw new UserError(`heading not found: "${within}"`);
+  if (matches.length > 1) {
+    const list = matches.map((i) => `  L${toc[i].line} ${toc[i].text}`).join('\n');
+    throw new UserError(
+      `${matches.length} headings match "${within}"; use 'Parent > Child' to disambiguate:\n${list}`
+    );
+  }
+  const index = matches[0];
+  const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
+  const lineStarts = [0];
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
+  const start = lineStarts[toc[index].line] ?? text.length;
+  const end = next ? lineStarts[next.line - 1] : text.length;
+  return [start, end];
+}
+
+function findAll(text: string, find: string, from: number, to: number): number[] {
+  const hits: number[] = [];
+  let at = text.indexOf(find, from);
+  while (at !== -1 && at + find.length <= to) {
+    hits.push(at);
+    at = text.indexOf(find, at + 1);
+  }
+  return hits;
+}
+
+const snippet = (s: string) => (s.length > 80 ? s.slice(0, 77) + '...' : s);
+
+function nearestLines(text: string, find: string): string[] {
+  const words = new Set(find.toLowerCase().split(/\s+/).filter(Boolean));
+  return text
+    .split('\n')
+    .map((line) => ({
+      line,
+      score: line
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => words.has(w)).length
+    }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((c) => `  ${snippet(c.line.trim())}`);
+}
+
+function describeMatches(text: string, hits: number[], length: number): string {
+  return hits
+    .slice(0, 5)
+    .map((h) => {
+      const p = offsetToPosition(text, h);
+      const around = text.slice(Math.max(0, h - 30), h + length + 30).replace(/\n/g, ' ');
+      return `  ${p.line}:${p.column}  ...${around}...`;
+    })
+    .join('\n');
+}
+
+/** Resolve a unique anchor match to its start/end line:column positions. */
+function resolveAnchor(documentId: string, anchor: Anchor): { from: Position1; to: Position1 } {
+  const { find, occurrence, within } = anchor;
+  if (!find) throw new Error('find must not be empty');
+  const text = tiptapClient.getContent(documentId, 'text');
+  const [lo, hi] = within ? sectionBounds(documentId, text, within) : [0, text.length];
+  const hits = findAll(text, find, lo, hi);
+  if (hits.length === 0) {
+    const near = nearestLines(text, find);
+    const hint = near.length ? `\nNearest candidates:\n${near.join('\n')}` : '';
+    throw new Error(`no match for "${snippet(find)}"${within ? ` within "${within}"` : ''}${hint}`);
+  }
+  if (occurrence === undefined && hits.length > 1) {
+    throw new Error(
+      `${hits.length} matches; pass occurrence (1-based) or add more context:\n${describeMatches(text, hits, find.length)}`
+    );
+  }
+  const n = occurrence ?? 1;
+  if (n < 1 || n > hits.length) throw new Error(`occurrence ${n} out of range (1-${hits.length})`);
+  const at = hits[n - 1];
+  return { from: offsetToPosition(text, at), to: offsetToPosition(text, at + find.length) };
+}
+
+const at = (p: Position1) => `${p.line}:${p.column}`;
+
+const inputSchema = z.object({
+  documentId: z.string(),
+  operation: z.enum([
+    'insert_text',
+    'delete_range',
+    'replace_range',
+    'replace_all',
+    'get_text_range',
+    'get_lines',
+    'insert_lines',
+    'delete_lines',
+    'move_lines',
+    'replace_unique',
+    'insert_before',
+    'insert_after',
+    'bulk',
+    'bulk_commit'
+  ]),
+
+  // Operation-specific parameters (all optional)
+  position: PositionSchema.optional(),
+  range: RangeSchema.optional(),
+  text: z.string().optional().describe('insert_text/replace_range text'),
+  searchText: z.string().optional(),
+  replaceText: z.string().optional(),
+  caseSensitive: z.boolean().optional(),
+  startLine: z.number().optional(),
+  endLine: z.number().optional(),
+  lines: z.array(z.string()).optional(),
+  line: z.number().optional(),
+  find: z.string().optional().describe('literal anchor text'),
+  with: z.string().optional(),
+  occurrence: z.number().optional().describe('1-based match when several'),
+  within: z.string().optional().describe("heading or 'Parent > Child' path to restrict to"),
+  targetLine: z.number().optional(),
+  pattern: z.string().optional().describe('bulk: text/regex (single-line)'),
+  replacement: z.string().optional().describe('bulk: replacement; regex allows $1'),
+  regex: z.boolean().optional(),
+  dryRun: z.boolean().optional().describe('bulk: default true'),
+  token: z.string().optional(),
+  maxPreview: z.number().optional()
+});
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
 
 export const editTool = {
   name: 'edit',
-  description: `A comprehensive suite for direct text manipulation, offering both character-level and line-level editing capabilities. These tools are designed for token-efficient, surgical edits that avoid regenerating large blocks of content.
+  description: `Token-efficient surgical edits by line:column (1-indexed; columns are UTF-16 units). Operations:
+insert_text: Requires: position, text.
+delete_range: Requires: range.
+replace_range: Requires: range, text.
+replace_all: replace every occurrence. Requires: searchText, replaceText. Optional: caseSensitive.
+get_text_range: read a range. Requires: range.
+get_lines: Requires: startLine, endLine.
+insert_lines: Requires: line, lines (array).
+delete_lines: Requires: startLine, endLine.
+move_lines: Requires: startLine, endLine, targetLine.
+replace_unique: replace literal text by content; errors with candidates on 0 or several matches unless occurrence given. Requires: find, with. Optional: within (heading), occurrence.
+insert_before / insert_after: insert next to a literal anchor, same rules. Requires: find, text.
+bulk: find/replace; dryRun default returns token. Requires: pattern, replacement. Optional: regex, caseSensitive, within, maxPreview.
+bulk_commit: apply previewed bulk; refused if doc changed. Requires: token.
+Range = { "from": {line,column}, "to": {line,column} }.
+Example: { "operation": "replace_range", "range": { "from": { "line": 10, "column": 15 }, "to": { "line": 10, "column": 22 } }, "text": "receive" }`,
 
----
-insert_text
-Insert text at a precise line:column position. Ideal for surgical edits like adding a missing word, punctuation, or injecting a code snippet.
+  inputSchema,
 
-USE CASES
- Add a missing word or punctuation.
- Insert a line break to split a paragraph (\`\\n\\n\`).
- Inject a code snippet or a JSON key-value pair.
-EXAMPLE
-    { "operation": "insert_text", "position": { "line": 8, "column": 15 }, "text": ",\\"newKey\\":\\"value\\"" }
-
----
-delete_range
-Delete text from a precise character-level range. Perfect for removing a specific word, phrase, or sentence without regenerating content.
-
-USE CASES
- Remove a single word or phrase.
- Strip quotes or punctuation around a string.
- Join paragraphs by deleting the blank lines between them.
-EXAMPLE
-    { "operation": "delete_range", "range": { "from": { "line": 5, "column": 10 }, "to": { "line": 5, "column": 20 } } }
-    \`-]\`\`
-
----
-replace_range
-Replace text in a specific range. The go-to tool for single-occurrence edits like fixing a typo, renaming a single variable, or updating a value.
-
-USE CASES
- Fix a typo or change wording.
- Update a JSON value or a function name.
- Change a Markdown heading level.
-EXAMPLE
-    { "operation": "replace_range", "range": { "from": { "line": 10, "column": 15 }, "to": { "line": 10, "column": 22 } }, "text": "receive" }
-
----
-replace_all
-Atomically replace all occurrences of a search text. Massively token-efficient for global find-and-replace operations.
-
-USE CASES
- Rename a variable or function across an entire file.
- Fix a recurring typo or update terminology globally.
- Standardize formatting, like changing list bullets from '-' to '*'.
-EXAMPLE
-    { "operation": "replace_all", "searchText": "oldName", "replaceText": "newName", "caseSensitive": true }
-
----
-get_text_range
-Extract and retrieve the text content from a specific character-level range.
-
-USE CASES
- Read a specific word, sentence, or value before deciding to edit it.
- Verify the content of a range before performing a deletion or replacement.
-EXAMPLE
-    { "operation": "get_text_range", "range": { "from": { "line": 1, "column": 1 }, "to": { "line": 1, "column": 6 } } }
-
----
-get_lines
-Retrieve a specific range of lines for inspection or processing. More efficient than reading the entire document.
-
-USE CASES
- Preview a section or paragraph before editing.
- Extract a function's implementation for analysis.
- Review content before moving or deleting it.
-EXAMPLE
-    { "operation": "get_lines", "startLine": 50, "endLine": 60 }
-
----
-insert_lines
-Insert an array of new lines at a specific line number.
-
-USE CASES
- Add a new function or block of code.
- Insert a paragraph of text.
- Add a list of items.
-EXAMPLE
-    { "operation": "insert_lines", "line": 10, "lines": ["First new line", "Second new line"] }
-
----
-delete_lines
-Delete a range of lines by their line numbers.
-
-USE CASES
- Remove an entire function, paragraph, or configuration block.
- Delete a section of a document.
-EXAMPLE
-    { "operation": "delete_lines", "startLine": 10, "endLine": 15 }
-
----
-move_lines
-Move a range of lines to a new position without rewriting content. Extremely token-efficient for reorganizing document structure.
-
-USE CASES
- Reorder functions or import statements in a code file.
- Move a paragraph or section to a different part of a document.
- Restructure a document's flow.
-EXAMPLE
-    { "operation": "move_lines", "startLine": 50, "endLine": 65, "targetLine": 10 }
-`,
-
-  inputSchema: z.object({
-    documentId: z.string().describe('Document identifier'),
-    operation: z
-      .enum([
-        'insert_text',
-        'delete_range',
-        'replace_range',
-        'replace_all',
-        'get_text_range',
-        'get_lines',
-        'insert_lines',
-        'delete_lines',
-        'move_lines'
-      ])
-      .describe('Edit operation to perform'),
-
-    // Operation-specific parameters (all optional)
-    position: PositionSchema.optional().describe('Position for insert_text'),
-    range: RangeSchema.optional().describe('Range for delete_range/replace_range/get_text_range'),
-    text: z.string().optional().describe('Text for insert_text/replace_range'),
-    searchText: z.string().optional().describe('Search text for replace_all'),
-    replaceText: z.string().optional().describe('Replacement text for replace_all'),
-    caseSensitive: z.boolean().optional().describe('Case sensitive for replace_all'),
-    startLine: z.number().optional().describe('Start line for line operations'),
-    endLine: z.number().optional().describe('End line for line operations'),
-    lines: z.array(z.string()).optional().describe('Array of lines for insert_lines'),
-    line: z.number().optional().describe('Line number for insert_lines'),
-    targetLine: z.number().optional().describe('Target line for move_lines')
-  }),
-
-  handler: async (args: any) => {
+  handler: async (args: Args) => {
+    requireParams('edit', args, REQUIRED);
     try {
       const { documentId, operation } = args;
 
       switch (operation) {
         case 'insert_text': {
           const { position, text } = args;
-          if (!position) throw new Error('position is required for insert_text');
-          if (text === undefined) throw new Error('text is required for insert_text');
 
           tiptapClient.insertText(documentId, position, text);
 
@@ -175,7 +240,6 @@ EXAMPLE
 
         case 'delete_range': {
           const { range } = args;
-          if (!range) throw new Error('range is required for delete_range');
 
           tiptapClient.deleteRange(documentId, range);
 
@@ -191,8 +255,6 @@ EXAMPLE
 
         case 'replace_range': {
           const { range, text } = args;
-          if (!range) throw new Error('range is required for replace_range');
-          if (text === undefined) throw new Error('text is required for replace_range');
 
           tiptapClient.replaceRange(documentId, range, text);
 
@@ -209,7 +271,6 @@ EXAMPLE
         case 'replace_all': {
           const { searchText, replaceText, caseSensitive = false } = args;
           if (!searchText) throw new Error('searchText is required for replace_all');
-          if (replaceText === undefined) throw new Error('replaceText is required for replace_all');
 
           const count = tiptapClient.replaceAll(documentId, searchText, replaceText, caseSensitive);
 
@@ -225,7 +286,6 @@ EXAMPLE
 
         case 'get_text_range': {
           const { range } = args;
-          if (!range) throw new Error('range is required for get_text_range');
 
           const text = tiptapClient.getTextInRange(documentId, range);
 
@@ -258,8 +318,6 @@ EXAMPLE
 
         case 'insert_lines': {
           const { line, lines } = args;
-          if (line === undefined) throw new Error('line is required for insert_lines');
-          if (!lines) throw new Error('lines is required for insert_lines');
 
           tiptapClient.insertLines(documentId, line, lines);
 
@@ -308,18 +366,46 @@ EXAMPLE
           };
         }
 
+        case 'replace_unique': {
+          const { from, to } = resolveAnchor(documentId, args);
+          tiptapClient.replaceRange(documentId, { from, to }, args.with);
+          return { content: [{ type: 'text', text: `replaced at ${at(from)}` }] };
+        }
+
+        case 'insert_before':
+        case 'insert_after': {
+          const { from, to } = resolveAnchor(documentId, args);
+          const pos = operation === 'insert_before' ? from : to;
+          tiptapClient.insertText(documentId, pos, args.text);
+          return { content: [{ type: 'text', text: `inserted at ${at(pos)}` }] };
+        }
+
+        case 'bulk': {
+          const spec = {
+            pattern: args.pattern,
+            replacement: args.replacement,
+            regex: args.regex ?? false,
+            caseSensitive: args.caseSensitive ?? false,
+            within: args.within
+          };
+          const text = bulkPreview(documentId, spec, args.maxPreview ?? 3, sectionBounds);
+          if (args.dryRun === false && !text.startsWith('0 matches')) {
+            const applied = bulkCommit(documentId, text.split('token: ')[1], sectionBounds);
+            return { content: [{ type: 'text', text: applied }] };
+          }
+          return { content: [{ type: 'text', text }] };
+        }
+
+        case 'bulk_commit': {
+          const text = bulkCommit(documentId, args.token, sectionBounds);
+          return { content: [{ type: 'text', text }] };
+        }
+
         default:
           throw new Error(`Unknown operation: ${operation}`);
       }
-    } catch (error: any) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error in edit.${args.operation}: ${error.message}`
-          }
-        ]
-      };
+    } catch (error) {
+      throw new UserError(`Error in edit.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

@@ -10,10 +10,7 @@ import { clipboardTool } from '../tools/clipboard';
 import { searchTool } from '../tools/search';
 import { formatTool } from '../tools/format';
 import { tiptapClient } from '../tiptap/client';
-import { writeFileSync, readFileSync } from 'fs';
-
-// Helper to get test document path
-const getTestDocPath = () => join(__dirname, 'TEST-DOCUMENT.md');
+import { writeFileSync } from 'fs';
 
 describe('TipTap MCP Grouped Tools', () => {
   const testDocId = 'test-doc';
@@ -90,7 +87,8 @@ describe('TipTap MCP Grouped Tools', () => {
         documentId: testDocId,
         operation: 'save_to_file',
         filePath: testFile,
-        format: 'text'
+        format: 'text',
+        overwrite: true
       });
 
       expect(saveResult.content[0].text).toContain('Saved');
@@ -279,10 +277,10 @@ describe('TipTap MCP Grouped Tools', () => {
         searchText: 'The'
       });
 
-      expect(result.content[0].text).toContain('Found 3');
-      expect(result.content[0].text).toContain('Line 1');
-      expect(result.content[0].text).toContain('Line 2');
-      expect(result.content[0].text).toContain('Line 3');
+      expect(result.content[0].text).toContain('3 matches');
+      expect(result.content[0].text).toContain('L1:');
+      expect(result.content[0].text).toContain('L2:');
+      expect(result.content[0].text).toContain('L3:');
     });
 
     test('find_text should respect case sensitivity', async () => {
@@ -295,7 +293,7 @@ describe('TipTap MCP Grouped Tools', () => {
         caseSensitive: true
       });
 
-      expect(result.content[0].text).toContain('Found 1');
+      expect(result.content[0].text).toContain('1 match');
     });
 
     test('find_heading operation should find heading', async () => {
