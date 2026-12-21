@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
-import { tiptapClient } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -16,6 +16,7 @@ const REQUIRED: RequiredParams = {
   move: ['path'],
   duplicate: ['path'],
   swap: ['path', 'with'],
+  rename: ['path', 'newTitle'],
   concat: ['fromDocumentIds'],
   split_by_heading: []
 };
@@ -35,6 +36,7 @@ const inputSchema = z.object({
     'move',
     'duplicate',
     'swap',
+    'rename',
     'concat',
     'split_by_heading'
   ]),
@@ -49,7 +51,8 @@ const inputSchema = z.object({
   with: z.string().optional(),
   fromDocumentIds: z.array(z.string()).optional(),
   level: z.number().optional(),
-  idPrefix: z.string().optional()
+  idPrefix: z.string().optional(),
+  fixLinks: z.boolean().optional()
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
 
@@ -267,6 +270,88 @@ function swap(args: Args) {
   return reply(`swapped ${describe(a)} and ${describe(b)}`);
 }
 
+const slugBase = (text: string) =>
+  text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .trim()
+    .replace(/\s/g, '-');
+
+/** GitHub-style anchors for every heading; duplicates get -1, -2 skipping other headings' own slugs. */
+function slugs(texts: string[]): string[] {
+  const bases = texts.map(slugBase);
+  const own = new Set(bases);
+  const used = new Set<string>();
+  return bases.map((base) => {
+    let candidate = base;
+    for (let n = 1; used.has(candidate) || (candidate !== base && own.has(candidate)); n++) {
+      candidate = `${base}-${n}`;
+    }
+    used.add(candidate);
+    return candidate;
+  });
+}
+
+const ANCHOR_LINK = /\]\(#([^)\s]*)\)/g;
+const REF_DEFINITION = /^(\s{0,3}\[[^\]]+\]:\s*)#(\S+)/;
+
+function rewriteLine(line: string, renames: Map<string, string>, hit: () => void): string {
+  const swap = (m: string, slug: string, make: (s: string) => string): string => {
+    const next = renames.get(slug);
+    if (next === undefined) return m;
+    hit();
+    return make(next);
+  };
+  const def = REF_DEFINITION.exec(line);
+  if (def) return swap(line, def[2], (n) => line.replace(REF_DEFINITION, `$1#${n}`));
+  const parts = line.split(/((`+)[\s\S]*?\2)/);
+  return parts
+    .map((part, i) =>
+      i % 3 === 0
+        ? part.replace(ANCHOR_LINK, (m, slug: string) => swap(m, slug, (n) => `](#${n})`))
+        : i % 3 === 1
+          ? part
+          : ''
+    )
+    .join('');
+}
+
+function rewriteLinks(lines: string[], renames: Map<string, string>): [string[], number] {
+  let count = 0;
+  const fence = createFenceTracker();
+  const out = lines.map((line) =>
+    fence.isCode(line) ? line : rewriteLine(line, renames, () => count++)
+  );
+  return [out, count];
+}
+
+function rename(args: Args) {
+  const { documentId, newTitle } = args;
+  if (/[\r\n]/.test(newTitle)) throw new UserError('newTitle must be a single line');
+  const s = resolve(documentId, args.path);
+  const lines = linesOf(documentId);
+  const headings = parseHeadings(lines);
+  const target = headings.findIndex((h) => h.index === s.start - 1);
+  const before = slugs(headings.map((h) => h.text));
+  const renamed = lines.map((l, i) =>
+    i === s.start - 1 ? `${'#'.repeat(s.level)} ${newTitle}` : l
+  );
+  const after = slugs(headings.map((h, i) => (i === target ? newTitle : h.text)));
+  let links = 0;
+  let result = renamed;
+  if (args.fixLinks !== false) {
+    const map = new Map<string, string>();
+    before.forEach((slug, i) => slug !== after[i] && map.set(slug, after[i]));
+    [result, links] = rewriteLinks(renamed, map);
+  }
+  save(documentId, result);
+  return reply(`renamed '${s.heading}' -> '${newTitle}' (${links} links updated)`);
+}
+
 function concat(args: Args) {
   const trimEnd = (lines: string[]) => lines.join('\n').replace(/\n+$/, '');
   const parts = [trimEnd(linesOf(args.documentId))];
@@ -319,6 +404,7 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
   move,
   duplicate,
   swap,
+  rename,
   concat,
   split_by_heading: splitByHeading
 };
@@ -332,6 +418,7 @@ delete: Requires: path.
 move: Requires: path + one of before/after (heading path) or atEnd. Optional: toDocumentId (then before/after/atEnd refer to that doc).
 duplicate: like move, default after the original. Optional: newTitle.
 swap: Requires: path, with.
+rename: Requires: path, newTitle. Optional: fixLinks (default true, rewrites #anchors).
 concat: append documents. Requires: fromDocumentIds.
 split_by_heading: one new doc per heading. Optional: level (default 1), idPrefix. Ids: <prefix>-<n>.`,
 

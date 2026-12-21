@@ -62,7 +62,28 @@ export interface ParsedHeading {
   text: string;
 }
 
-const FENCE_PATTERN = /^\s*(```|~~~)/;
+const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
+
+/**
+ * CommonMark-style fence state: a fence closes only on the same character, at least as long as
+ * the opener, with nothing but whitespace after. Feed lines in order; `isCode` is true for fence
+ * lines themselves and everything inside.
+ */
+export function createFenceTracker(): { isCode(line: string): boolean } {
+  let open: string | null = null;
+  return {
+    isCode(line: string): boolean {
+      const m = FENCE_OPEN.exec(line);
+      if (open === null) {
+        if (!m || (m[1][0] === '`' && m[2].includes('`'))) return false;
+        open = m[1];
+        return true;
+      }
+      if (m && m[1][0] === open[0] && m[1].length >= open.length && m[2].trim() === '') open = null;
+      return true;
+    }
+  };
+}
 const HEADING_PATTERN = /^(#{1,6})\s+(.+)$/;
 
 /**
@@ -71,15 +92,9 @@ const HEADING_PATTERN = /^(#{1,6})\s+(.+)$/;
  */
 export function parseHeadings(lines: string[]): ParsedHeading[] {
   const headings: ParsedHeading[] = [];
-  let fence: string | null = null;
+  const fence = createFenceTracker();
   lines.forEach((line, index) => {
-    const marker = FENCE_PATTERN.exec(line)?.[1];
-    if (marker) {
-      if (fence === null) fence = marker;
-      else if (fence === marker) fence = null;
-      return;
-    }
-    if (fence !== null) return;
+    if (fence.isCode(line)) return;
     const match = HEADING_PATTERN.exec(line);
     if (!match) return;
     const text = match[2].replace(/\s+#+\s*$/, '').trim();

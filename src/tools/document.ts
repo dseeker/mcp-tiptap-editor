@@ -223,30 +223,194 @@ const inputSchema = z.object({
   sourceDocId: z.string().optional().describe('Source document for compute_diff'),
   targetDocId: z.string().optional().describe('Target document for compute_diff'),
   patch: z
-    .object({
-      operations: z.array(
-        z.union([
-          z.object({
-            type: z.literal('insert'),
-            line: z.number(),
-            content: z.string()
-          }),
-          z.object({
-            type: z.literal('delete'),
-            line: z.number()
-          }),
-          z.object({
-            type: z.literal('replace'),
-            line: z.number(),
-            content: z.string()
-          })
-        ])
-      )
-    })
+    .union([
+      z.string(),
+      z.object({
+        operations: z.array(
+          z.union([
+            z.object({
+              type: z.literal('insert'),
+              line: z.number(),
+              content: z.string()
+            }),
+            z.object({
+              type: z.literal('delete'),
+              line: z.number()
+            }),
+            z.object({
+              type: z.literal('replace'),
+              line: z.number(),
+              content: z.string()
+            })
+          ])
+        )
+      })
+    ])
     .optional()
-    .describe('Patch for apply_patch operation')
+    .describe('apply_patch: unified diff string (applied by context) or {operations}'),
+  dryRun: z.boolean().optional().describe('apply_patch: validate only')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+
+type HunkLine = { op: ' ' | '-' | '+'; text: string };
+type Hunk = {
+  hint: number;
+  lines: HunkLine[];
+  oldLines: string[];
+  added: number;
+  removed: number;
+};
+type Edit = { range: { from: Position; to: Position }; text: string };
+type Position = { line: number; column: number };
+
+function looksLikeUnifiedDiff(patch: string): boolean {
+  return /^(@@|--- |diff )/.test(patch.trimStart());
+}
+
+const FILE_HEADER =
+  /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/;
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+type ParsedHunk = Hunk & { oldLeft: number; newLeft: number };
+
+function startHunk(header: RegExpExecArray): ParsedHunk {
+  const count = (n: string | undefined) => (n === undefined ? 1 : Number(n));
+  return {
+    hint: Number(header[1]),
+    lines: [],
+    oldLines: [],
+    added: 0,
+    removed: 0,
+    oldLeft: count(header[2]),
+    newLeft: count(header[3])
+  };
+}
+
+/** A line belongs to the hunk body unless it is a file header or the hunk's counts are used up */
+function isBodyLine(line: string, hunk: ParsedHunk): boolean {
+  if (line.startsWith('\\')) return false;
+  const exhausted = hunk.oldLeft <= 0 && hunk.newLeft <= 0;
+  if (exhausted) return /^[ +-]/.test(line) && !FILE_HEADER.test(line);
+  return !line.startsWith('diff ');
+}
+
+function addBodyLine(hunk: ParsedHunk, line: string): void {
+  const op = line[0] === '+' || line[0] === '-' ? line[0] : ' ';
+  const text = line.slice(1);
+  hunk.lines.push({ op, text });
+  if (op !== '+') {
+    hunk.oldLines.push(text);
+    hunk.oldLeft--;
+  }
+  if (op !== '-') hunk.newLeft--;
+  if (op === '+') hunk.added++;
+  if (op === '-') hunk.removed++;
+}
+
+function parseUnifiedDiff(patch: string): Hunk[] {
+  const lines = patch.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const hunks: ParsedHunk[] = [];
+  let current: ParsedHunk | undefined;
+  for (const line of lines) {
+    const header = HUNK_HEADER.exec(line);
+    if (header) {
+      current = startHunk(header);
+      hunks.push(current);
+    } else if (current && isBodyLine(line, current)) {
+      addBodyLine(current, line);
+    }
+  }
+  if (hunks.length === 0) throw new Error('no @@ hunks found in patch');
+  return hunks;
+}
+
+function findMatches(doc: string[], old: string[], norm: (s: string) => string): number[] {
+  const hits: number[] = [];
+  for (let i = 0; i + old.length <= doc.length; i++) {
+    if (old.every((l, k) => norm(doc[i + k]) === norm(l))) hits.push(i);
+  }
+  return hits;
+}
+
+/** 0-based start line of the hunk in doc, preferring exact then whitespace-trimmed, nearest to hint */
+function locateHunk(doc: string[], hunk: Hunk, index: number): number {
+  const hits = [(s: string) => s, (s: string) => s.trimEnd()]
+    .map((norm) => findMatches(doc, hunk.oldLines, norm))
+    .find((h) => h.length > 0);
+  if (!hits) throw new Error(`hunk ${index + 1}: context not found in document`);
+  const byDistance = hits
+    .map((line) => ({ line, d: Math.abs(line + 1 - hunk.hint) }))
+    .sort((a, b) => a.d - b.d);
+  if (byDistance.length > 1 && byDistance[0].d === byDistance[1].d) {
+    const where = byDistance.map((h) => h.line + 1).join(', ');
+    throw new Error(`hunk ${index + 1}: context is ambiguous (matches at lines ${where})`);
+  }
+  return byDistance[0].line;
+}
+
+/** Number of real content lines: a trailing '' is the final newline, not a line */
+function realLineCount(doc: string[]): number {
+  return doc.length > 1 && doc[doc.length - 1] === '' ? doc.length - 1 : doc.length;
+}
+
+/** Doc line index a hunk starts at: matched by context, or by hint alone for context-less insertions */
+function hunkStart(doc: string[], hunk: Hunk, index: number): number {
+  if (hunk.oldLines.length > 0) return locateHunk(doc, hunk, index);
+  return Math.min(Math.max(hunk.hint, 0), realLineCount(doc));
+}
+
+/** Exact edit for one run of removed/added lines starting at doc line `at` (0-based) */
+function groupEdit(doc: string[], at: number, removeCount: number, added: string[]): Edit {
+  const startOf = (n: number): Position => ({ line: n + 1, column: 1 });
+  const endOf = (n: number): Position => ({ line: n + 1, column: doc[n].length + 1 });
+  const last = at + removeCount - 1;
+  if (removeCount > 0 && added.length > 0) {
+    return { range: { from: startOf(at), to: endOf(last) }, text: added.join('\n') };
+  }
+  if (removeCount > 0) {
+    if (at > 0) return { range: { from: endOf(at - 1), to: endOf(last) }, text: '' };
+    const to = last + 1 < doc.length ? startOf(last + 1) : endOf(last);
+    return { range: { from: startOf(0), to }, text: '' };
+  }
+  if (at > 0) {
+    return { range: { from: endOf(at - 1), to: endOf(at - 1) }, text: '\n' + added.join('\n') };
+  }
+  return { range: { from: startOf(0), to: startOf(0) }, text: added.join('\n') + '\n' };
+}
+
+/** Edits touching only the changed lines; context lines stay as the document has them */
+function hunkEdits(doc: string[], start: number, hunk: Hunk): Edit[] {
+  const edits: Edit[] = [];
+  let docIdx = start;
+  let i = 0;
+  while (i < hunk.lines.length) {
+    if (hunk.lines[i].op === ' ') {
+      docIdx++;
+      i++;
+      continue;
+    }
+    const removed: string[] = [];
+    const added: string[] = [];
+    for (; i < hunk.lines.length && hunk.lines[i].op !== ' '; i++) {
+      (hunk.lines[i].op === '-' ? removed : added).push(hunk.lines[i].text);
+    }
+    edits.push(groupEdit(doc, docIdx, removed.length, added));
+    docIdx += removed.length;
+  }
+  return edits;
+}
+
+function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): string {
+  const doc = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
+  const hunks = parseUnifiedDiff(patch);
+  const edits = hunks.flatMap((hunk, i) => hunkEdits(doc, hunkStart(doc, hunk, i), hunk));
+  const sum = (f: (h: Hunk) => number) => hunks.reduce((n, h) => n + f(h), 0);
+  const added = sum((h) => h.added);
+  const removed = sum((h) => h.removed);
+  if (!dryRun) tiptapClient.replaceRanges(documentId, edits);
+  const summary = `${hunks.length} hunks (+${added} -${removed} lines)`;
+  return dryRun ? `dry run ok: ${summary}` : `applied ${summary}`;
+}
 
 export const documentTool = {
   name: 'document',
@@ -262,8 +426,7 @@ list: active document ids.
 delete: close document. Requires: documentId.
 changes: diff since a revision (sinceRev, from a [rev N] footer). Requires: documentId, sinceRev.
 compute_diff: line diff. Requires: sourceDocId, targetDocId.
-apply_patch: atomic line insert/delete/replace. Requires: documentId, patch.
-Example: { "operation": "apply_patch", "documentId": "d", "patch": { "operations": [{ "type": "insert", "line": 5, "content": "new" }] } }`,
+apply_patch: unified diff (@@ hunks, matched by context, atomic; dryRun) or {operations}. Requires: documentId, patch.`,
 
   inputSchema,
 
@@ -445,6 +608,11 @@ Characters: ${info.characterCount}`
           const { patch } = args;
           if (!patch) throw new Error('patch is required for apply_patch');
 
+          if (typeof patch === 'string' && looksLikeUnifiedDiff(patch)) {
+            return textResult(applyUnifiedDiff(documentId, patch, args.dryRun === true));
+          }
+          if (typeof patch === 'string') throw new Error('patch string must be a unified diff');
+          if (args.dryRun) throw new UserError('dryRun is only supported for unified diffs');
           tiptapClient.applyPatch(documentId, patch);
 
           return {

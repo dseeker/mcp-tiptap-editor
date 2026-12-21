@@ -44,20 +44,21 @@ The primary advantage of this MCP server is **token efficiency**. By performing 
 - **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
 - **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.## MCP Tools
 
-The server provides **9 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
+The server provides **10 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
 
 ### Tool Groups Overview
 
 | Tool Group | Operations Count | Purpose |
 |:-----------|:-----------------|:--------|
-| **document** | 8 | Document lifecycle (load, save, get_content, get_info, list, delete, compute_diff, apply_patch) |
-| **edit** | 9 | Direct text manipulation (insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines) |
+| **document** | 12 | Document lifecycle (create, set_content, load, save, read, get_content, get_info, list, delete, changes, compute_diff, apply_patch) |
+| **edit** | 14 | Direct text manipulation (insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before, insert_after, bulk, bulk_commit, get_text_range, get_lines, insert_lines, delete_lines, move_lines) |
 | **clipboard** | 6 | Cut/copy/paste operations (cut_text, copy_text, paste_text, cut_block, copy_block, paste_block) |
 | **search** | 5 | Find and locate content (find_text, find_heading, format_matches, delete_matches, get_changes) |
-| **navigate** | 10 | Navigate document structure (get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection) |
-| **structure** | 9 | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate, auto_format_code, update_toc, get_statistics) |
+| **navigate** | 12 | Navigate document structure (outline, select, get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection) |
+| **structure** | 9 | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate [autofix], auto_format_code, update_toc, get_statistics) |
 | **format** | 24 | Text styling and transformation (apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment) |
-| **history** | 3 | Undo/redo operations (undo, redo, get_history) |
+| **section** | 9 | Heading-path sections (get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading); cross-document via toDocumentId |
+| **history** | 7 | Undo/redo and checkpoints (undo, redo, get_history, checkpoint, revert, list_checkpoints, diff) |
 | **sequence** | 1 | Batch operations (execute a sequence of operations atomically) |
 
 ### Usage Pattern
@@ -97,7 +98,7 @@ All grouped tools follow this pattern:
 ### Detailed Tool Operations
 
 <details>
-<summary><b>document</b> - Document Management (8 operations)</summary>
+<summary><b>document</b> - Document Management (12 operations)</summary>
 
 - **load_from_file**: Load document from filesystem
 - **save_to_file**: Save document to filesystem
@@ -106,7 +107,8 @@ All grouped tools follow this pattern:
 - **list**: List all active document IDs
 - **delete**: Close and remove document
 - **compute_diff**: Calculate line-level diff between two documents
-- **apply_patch**: Apply insert/delete/replace operations
+- **apply_patch**: Apply a unified diff by context (offset-tolerant, atomic, one undo step, `dryRun`) or the legacy `{operations}` list
+- **create / set_content / read / changes**: create or replace a document, windowed read (`maxTokens`, `cursor`, `heading`), diff since a revision
 </details>
 
 <details>
@@ -145,7 +147,10 @@ All grouped tools follow this pattern:
 </details>
 
 <details>
-<summary><b>navigate</b> - Navigation (10 operations)</summary>
+<summary><b>navigate</b> - Navigation (12 operations)</summary>
+
+- **outline**: headings with line numbers
+- **select**: selector grammar (`codeblock[lang=ts]:nth(2)`, `list:last`, `paragraph:containing('TODO')`) returning line ranges
 
 - **get_next**: Get next heading from position
 - **get_previous**: Get previous heading from position
@@ -167,7 +172,7 @@ All grouped tools follow this pattern:
 - **extract_code**: Get all code blocks with language
 - **extract_links**: Get all links with URLs
 - **extract_images**: Get all image references
-- **validate**: Check markdown syntax
+- **validate**: Check markdown syntax; `autofix: true` applies safe mechanical fixes (trailing whitespace, blank-line runs, list markers, heading spacing) in one undo step and returns a summary
 - **auto_format_code**: Auto-detect code block languages
 - **update_toc**: Generate/update table of contents
 - **get_statistics**: Get detailed document statistics
@@ -502,13 +507,22 @@ Note: the ideas below come from an Opus brainstorm that did not check the MCP sp
 - [ ] `outputSchema` / `structuredContent` for read operations (check fastmcp 3 support)
 - Notes: fastmcp 3 supports `outputSchema`/`structuredContent` (verified via Context7) so the remaining item is unblocked but not built; `tools/list` is ~22.8k chars of a 24k guarded cap, so new operations need description trimming; mapped sequences use a coordinate table (ops not listed run unmapped); `bulk` is single-line only; setext headings are not detected
 
-### Phase C - Document model upgrade
-- [ ] TipTap v3 + markdown import/export into real nodes (headings, lists, quotes); line:col stays as a compatibility view
-- [ ] Stable block IDs / position-mapped anchors that survive edits
-- [ ] Semantic selectors (`codeblock[lang=ts]:nth(2)`, `list:last > item:last`, `paragraph:containing('TODO')`), usable by any operation (keep the grammar tiny)
-- [ ] Rename with reference fix-up (heading rename updates TOC and `#slug` links)
-- [ ] Structured patch input (unified diff / ed-script applied by context)
-- [ ] Server-side lint and autofix returning only a summary
+### Phase C - Reference features on the line model
+Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this phase. The line model keeps markdown files byte-exact; converting to ProseMirror nodes and back would normalise (reformat) user files, which defeats surgical editing. Revisit only if a feature needs real nodes (tables, task lists).
+- [x] `section.rename`: rename a heading and fix `#slug` links (duplicate-heading suffixes included)
+- [x] `document.apply_patch` accepting a unified diff, applied by context (offset-tolerant, atomic, one undo step, `dryRun`)
+- [x] `structure.validate {autofix}`: server-side lint and mechanical fixes, summary-only result
+- [x] `navigate.select`: tiny selector grammar (`codeblock[lang=ts]:nth(2)`, `list:last`, `paragraph:containing('TODO')`) returning line ranges
+- [ ] `outputSchema` / `structuredContent` for read operations (fastmcp 3 supports it; needs description trimming first)
+- [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
+
+### Current state and next steps
+Phases 0, A, B and C are done: 10 tools, 606 tests, `tools/list` about 23.2k of a 24k guarded cap (headroom is the main constraint on new operations).
+Known limits: setext headings undetected; `bulk` single-line only; revert resets undo baseline; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check.
+Next, in order:
+1. Trim `tools/list` descriptions to regain headroom, then `outputSchema`/`structuredContent` for read operations.
+2. Token benchmark: scripted before/after cost of the common edit workflows (design under "Measuring token savings").
+3. Phase D: tables and lists as data ops, templates, resources, elicitation, bundle diet and a Node CI matrix.
 
 ### Phase D - Data operations and surface
 - [ ] Tables and lists as data ops (`set_cell`, `add_row {values}`, `sort_by_col`, `add_item`, `toggle_task`); needs Phase C

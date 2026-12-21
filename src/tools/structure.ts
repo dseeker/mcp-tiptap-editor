@@ -8,12 +8,159 @@ import { z } from 'zod';
 import type { HeadingNode } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
   update_toc: ['insertLine']
 };
+
+const LIST_ITEM = /^(\s*)([-*+])(\s+\S)/;
+const RULE = /^\s*([-*_]\s*){3,}$/;
+const HARD_BREAK = /\S {2,}$/;
+
+type FixCounts = Record<string, number>;
+
+const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
+
+function codeFlags(lines: string[]): boolean[] {
+  const fence = createFenceTracker();
+  return lines.map((line) => fence.isCode(line));
+}
+
+/** Apply fn to each line outside fenced code; fenced lines pass through untouched. */
+function mapOutsideFences(lines: string[], fn: (line: string, index: number) => string): string[] {
+  const inCode = codeFlags(lines);
+  return lines.map((line, i) => (inCode[i] ? line : fn(line, i)));
+}
+
+const isBlank = (line: string | undefined) => line !== undefined && line.trim() === '';
+
+function continuesParagraph(lines: string[], index: number): boolean {
+  const next = lines[index + 1];
+  return next !== undefined && !isBlank(next);
+}
+
+function trimTrailing(lines: string[], counts: FixCounts): string[] {
+  return mapOutsideFences(lines, (line, i) => {
+    if (HARD_BREAK.test(line) && continuesParagraph(lines, i)) return line;
+    const trimmed = line.replace(/\s+$/, '');
+    if (trimmed !== line) counts['trailing-ws']++;
+    return trimmed;
+  });
+}
+
+function nextNonBlank(lines: string[], from: number): string | undefined {
+  return lines.slice(from + 1).find((line) => !isBlank(line));
+}
+
+function normalizeListMarkers(lines: string[], counts: FixCounts): string[] {
+  const markers = new Map<number, string>();
+  return mapOutsideFences(lines, (line, i) => {
+    if (isBlank(line)) {
+      const next = nextNonBlank(lines, i);
+      if (next === undefined || !/^\s/.test(next)) markers.clear();
+      return line;
+    }
+    const item = LIST_ITEM.exec(line);
+    if (!item || RULE.test(line)) {
+      if (!/^\s/.test(line)) markers.clear();
+      return line;
+    }
+    const [, indent, marker, rest] = item;
+    const first = markers.get(indent.length) ?? marker;
+    markers.set(indent.length, first);
+    if (first === marker) return line;
+    counts['list-markers']++;
+    return indent + first + rest + line.slice(item[0].length);
+  });
+}
+
+function collapseBlankLines(lines: string[], counts: FixCounts): string[] {
+  const inText = codeFlags(lines).map((code) => !code);
+  return lines.filter((line, i) => {
+    const redundant = inText[i] && line === '' && i > 0 && lines[i - 1] === '' && inText[i - 1];
+    if (redundant) counts['blank-lines']++;
+    return !redundant;
+  });
+}
+
+function padHeadings(lines: string[], counts: FixCounts): string[] {
+  const headingAt = new Set(parseHeadings(lines).map((h) => h.index));
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    if (headingAt.has(i) && out.length > 0 && out[out.length - 1] !== '') {
+      out.push('');
+      counts['heading-spacing']++;
+    }
+    out.push(line);
+    if (headingAt.has(i) && i + 1 < lines.length && lines[i + 1] !== '') {
+      out.push('');
+      counts['heading-spacing']++;
+    }
+  });
+  return out;
+}
+
+function ensureTrailingNewline(lines: string[], counts: FixCounts): string[] {
+  if (lines.length === 0 || lines[lines.length - 1] === '') return lines;
+  counts['final-newline']++;
+  return [...lines, ''];
+}
+
+function findHeadingJumps(lines: string[]): number[] {
+  const jumps: number[] = [];
+  let previous = 0;
+  for (const heading of parseHeadings(lines)) {
+    if (previous > 0 && heading.level > previous + 1) jumps.push(heading.index + 1);
+    previous = heading.level;
+  }
+  return jumps;
+}
+
+export function autofixMarkdown(text: string): { text: string; summary: string } {
+  const counts: FixCounts = {
+    'trailing-ws': 0,
+    'blank-lines': 0,
+    'list-markers': 0,
+    'heading-spacing': 0,
+    'final-newline': 0
+  };
+  let lines = text.split('\n');
+  lines = trimTrailing(lines, counts);
+  lines = normalizeListMarkers(lines, counts);
+  lines = collapseBlankLines(lines, counts);
+  lines = padHeadings(lines, counts);
+  lines = ensureTrailingNewline(lines, counts);
+  const fixed =
+    Object.entries(counts)
+      .filter(([, n]) => n > 0)
+      .map(([name, n]) => `${name} ${n}`)
+      .join(', ') || 'none';
+  const jumps = findHeadingJumps(lines);
+  const remaining = jumps.length
+    ? `${jumps.length} heading jump${jumps.length > 1 ? 's' : ''} at ${jumps.map((l) => `L${l}`).join(', ')}`
+    : 'none';
+  return { text: lines.join('\n'), summary: `fixed: ${fixed}; remaining: ${remaining}` };
+}
+
+function autofixDocument(documentId: string): string {
+  const before = tiptapClient.getContent(documentId, 'text') as string;
+  const { text, summary } = autofixMarkdown(before);
+  if (text !== before) {
+    const lines = before.split('\n');
+    tiptapClient.replaceRanges(documentId, [
+      {
+        range: {
+          from: { line: 1, column: 1 },
+          to: { line: lines.length, column: lines[lines.length - 1].length + 1 }
+        },
+        text
+      }
+    ]);
+  }
+  return summary;
+}
 
 const inputSchema = z.object({
   documentId: z.string(),
@@ -31,6 +178,7 @@ const inputSchema = z.object({
 
   // Operation-specific parameters (all optional)
   insertLine: z.number().optional(),
+  autofix: z.boolean().optional().describe('validate: apply safe mechanical fixes'),
   title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
@@ -44,6 +192,7 @@ extract_code: code blocks with language and line.
 extract_links: all hyperlinks.
 update_toc: generate/insert a table of contents. Requires: insertLine. Optional: title.
 get_statistics: detailed counts (lines, words, chars, headings...).
+validate: check markdown; autofix:true applies safe fixes.
 Example: { "operation": "update_toc", "insertLine": 2, "title": "# Table of Contents" }`,
 
   inputSchema,
@@ -212,6 +361,7 @@ Example: { "operation": "update_toc", "insertLine": 2, "title": "# Table of Cont
         }
 
         case 'validate': {
+          if (args.autofix) return textResult(autofixDocument(documentId));
           const validation = tiptapClient.validateMarkdown(documentId);
 
           if (validation.valid) {

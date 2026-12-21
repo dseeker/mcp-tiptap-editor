@@ -103,17 +103,18 @@ Tests should cover:
 
 ## Tool Categories
 
-9 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
+10 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
 
-- `document` - load, save, get_content, get_info, list, delete, compute_diff, apply_patch
-- `edit` - insert_text, delete_range, replace_range, replace_all, get_text_range, get_lines, insert_lines, delete_lines, move_lines
+- `document` - create, set_content, load, save, read (windowed/heading), get_content, get_info, list, delete, changes (since rev), compute_diff, apply_patch (unified diff by context, `dryRun`)
+- `edit` - insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before/after (`within` heading path), bulk + bulk_commit (preview token), get_text_range, get_lines, insert_lines, delete_lines, move_lines
 - `clipboard` - cut/copy/paste for text and blocks (per-document clipboard)
-- `search` - find_text, find_heading, format_matches, delete_matches, get_changes
-- `navigate` - get_next/previous/parent/siblings, get_boundaries, get_block, move_block, select_*, expand_selection
-- `structure` - get_toc, get_hierarchy, extract_code/links/images, validate, auto_format_code, update_toc, get_statistics
+- `search` - find_text (compact snippets, safe regex), find_heading, format_matches, delete_matches, get_changes
+- `navigate` - outline, select (selector grammar), get_next/previous/parent/siblings, get_boundaries, get_block, move_block, select_*, expand_selection
+- `structure` - get_toc, get_hierarchy, extract_code/links/images, validate (`autofix`), auto_format_code, update_toc, get_statistics
+- `section` - get, replace_body, delete, move, duplicate, swap, rename (fixes `#slug` links), concat, split_by_heading; heading-path addressing, cross-document via `toDocumentId`
 - `format` - styles, headings, lists, quotes, case conversions, sort/dedupe lines, whitespace, comments
 - `history` - undo, redo, get_history
-- `execute_sequence` - batch operations atomically
+- `execute_sequence` - batch operations atomically; `mode:'mapped'` makes all coordinates refer to the original document
 
 ## Position Coordinate System
 
