@@ -9,6 +9,7 @@ This is an MCP (Model Context Protocol) server for TipTap text editor integratio
 ## Core Concept
 
 Instead of asking AI to rewrite an entire paragraph to change one word, this MCP server enables operations like:
+
 - "Cut from line 15, column 10 to line 15, column 25, paste at line 8, column 0"
 - "Find all occurrences of 'algorithm' and replace the first one with 'method'"
 - "Move paragraph from line 20-24 above line 10"
@@ -18,11 +19,13 @@ This saves tokens and preserves existing content precisely.
 ## Architecture
 
 ### Local STDIO Only
+
 This project uses **local MCP STDIO transport only**. All Cloudflare Workers and remote deployment code has been archived to `.archive/`.
 
 ### Core Components
 
 **TipTap Client** (`src/tiptap/client.ts`):
+
 - Headless ProseMirror documents (`src/tiptap/headless.ts`, no DOM, no browser)
 - Manages virtual editor instances
 - Provides line:column ↔ ProseMirror position conversion
@@ -30,6 +33,7 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 - Thread-safe document management
 
 **MCP Tools** (`src/tools/tiptap.ts`):
+
 - Document management (create, load, save, info)
 - Text editing (insert, delete, replace, cut, copy, paste)
 - Search & navigation (find_text)
@@ -37,6 +41,7 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 - All operations use line:column positioning
 
 **Main Server** (`src/index.ts`):
+
 - FastMCP server with STDIO transport
 - Registers TipTap tools, prompts (`src/prompts.ts`) and read-only resources (`src/resources.ts`)
 - Large `edit.bulk_commit` calls ask the user through MCP elicitation (`src/elicitation.ts`)
@@ -52,6 +57,7 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 ## Common Development Commands
 
 ### Building
+
 ```bash
 npm run build
 # or
@@ -59,6 +65,7 @@ bun run build
 ```
 
 ### Testing
+
 ```bash
 npm test
 # or
@@ -68,6 +75,7 @@ npm run test:watch
 ```
 
 ### Development Server
+
 ```bash
 npm run dev    # Auto-reload
 # or
@@ -81,6 +89,7 @@ No environment variables required for local operation. The server runs entirely 
 ## Testing Strategy
 
 Tests should cover:
+
 - **Position Conversion**: line:column ↔ offset mapping
 - **Edge Cases**: Empty documents, single line, multiline
 - **Clipboard Operations**: Per-document clipboard isolation
@@ -90,6 +99,7 @@ Tests should cover:
 ## Key Dependencies
 
 **Runtime**:
+
 - `@tiptap/pm` - ProseMirror libraries (model, state, transform, history)
 - `fastmcp` - MCP server framework
 - `zod` - Schema validation
@@ -98,7 +108,7 @@ Tests should cover:
 
 11 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
 
-- `document` - create, set_content, load, save, read (windowed/heading), get_content, get_info, list, delete, changes (since rev), compute_diff, apply_patch (unified diff by context, `dryRun`)
+- `document` - create, set_content, load_from_file (id defaults to file name), list_files, save_to_file, read (windowed/heading), get_content, get_info, list, delete, changes (since rev), compute_diff, apply_patch (unified diff by context, `dryRun`)
 - `edit` - insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before/after (`within` heading path), bulk + bulk_commit (preview token), get_text_range, get_lines, insert_lines, delete_lines, move_lines
 - `clipboard` - cut/copy/paste for text and blocks (per-document clipboard)
 - `search` - find_text (compact snippets, safe regex), find_heading, format_matches, delete_matches, get_changes
@@ -113,14 +123,16 @@ Tests should cover:
 ## Position Coordinate System
 
 All positions use **1-indexed line:column**:
+
 ```typescript
 interface Position {
-  line: number;    // 1-indexed (line 1 is first line)
-  column: number;  // 1-indexed (column 1 is first char)
+  line: number; // 1-indexed (line 1 is first line)
+  column: number; // 1-indexed (column 1 is first char)
 }
 ```
 
 Example document:
+
 ```
 Line 1: Hello world
 Line 2: This is a test
@@ -133,6 +145,7 @@ Line 2: This is a test
 ## Error Handling
 
 Custom errors:
+
 - `TipTapError` - Base error
 - `PositionError` - Invalid line/column
 

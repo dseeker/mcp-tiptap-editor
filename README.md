@@ -16,11 +16,13 @@ This MCP server enables AI language models to perform precise text manipulation 
 ## Why TipTap for MCP?
 
 Traditional LLM text editing involves regenerating entire sections, which:
+
 - Wastes tokens and API costs
 - Risks introducing unintended changes
 - Lacks precision for surgical edits
 
 TipTap provides:
+
 - **ProseMirror foundation**: Robust document model with position tracking
 - **Headless architecture**: No DOM required - perfect for server-side operations
 - **Virtual document**: Instantiate editors in Node.js without a browser
@@ -31,14 +33,15 @@ The primary advantage of this MCP server is **token efficiency**. By performing 
 
 ### Token Savings Examples
 
-| Operation | Traditional Regeneration | TipTap MCP Tool | Token Savings |
-| :--- | :--- | :--- | :--- |
-| **Move Paragraph** | Rewrite section (~500 tokens) | `move_lines` (~20 tokens) | **~96%** |
-| **Rename Variable** | Rewrite code block (~300 tokens) | `replace_all` (~50 tokens) | **~83%** |
-| **Indent 10 Lines** | Rewrite indented code (~150 tokens) | `indent_lines` (~20 tokens) | **~87%** |
-| **Format 5 Matches**| Find & rewrite 5 times (~200 tokens) | `apply_formatting_to_matches` (~25 tokens) | **~88%** |
+| Operation            | Traditional Regeneration             | TipTap MCP Tool                            | Token Savings |
+| :------------------- | :----------------------------------- | :----------------------------------------- | :------------ |
+| **Move Paragraph**   | Rewrite section (~500 tokens)        | `move_lines` (~20 tokens)                  | **~96%**      |
+| **Rename Variable**  | Rewrite code block (~300 tokens)     | `replace_all` (~50 tokens)                 | **~83%**      |
+| **Indent 10 Lines**  | Rewrite indented code (~150 tokens)  | `indent_lines` (~20 tokens)                | **~87%**      |
+| **Format 5 Matches** | Find & rewrite 5 times (~200 tokens) | `apply_formatting_to_matches` (~25 tokens) | **~88%**      |
 
 ### Common Workflows
+
 - **Precise Editing**: Change a single word at `line: 42, column: 15` without touching the rest of the sentence.
 - **Structural Reorganization**: Move the "Conclusion" section before the "Discussion" section using a single `move_block` command.
 - **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
@@ -48,19 +51,19 @@ The server provides **11 grouped tools** for AI assistants, organized by operati
 
 ### Tool Groups Overview
 
-| Tool Group | Operations Count | Purpose |
-|:-----------|:-----------------|:--------|
-| **document** | 12 | Document lifecycle (create, set_content, load, save, read, get_content, get_info, list, delete, changes, compute_diff, apply_patch) |
-| **edit** | 14 | Direct text manipulation (insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before, insert_after, bulk, bulk_commit, get_text_range, get_lines, insert_lines, delete_lines, move_lines) |
-| **clipboard** | 6 | Cut/copy/paste operations (cut_text, copy_text, paste_text, cut_block, copy_block, paste_block) |
-| **search** | 5 | Find and locate content (find_text, find_heading, format_matches, delete_matches, get_changes) |
-| **navigate** | 12 | Navigate document structure (outline, select, get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection) |
-| **structure** | 9 | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate [autofix], auto_format_code, update_toc, get_statistics) |
-| **format** | 24 | Text styling and transformation (apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment) |
-| **section** | 9 | Heading-path sections (get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading); cross-document via toDocumentId |
-| **data** | 8 | Markdown tables/lists as data (table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort); address by nth/within/line |
-| **history** | 7 | Undo/redo and checkpoints (undo, redo, get_history, checkpoint, revert, list_checkpoints, diff) |
-| **sequence** | 1 | Batch operations (execute a sequence of operations atomically) |
+| Tool Group    | Operations Count | Purpose                                                                                                                                                                                                                                                                                                                                    |
+| :------------ | :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **document**  | 12               | Document lifecycle (create, set_content, load, save, read, get_content, get_info, list, delete, changes, compute_diff, apply_patch)                                                                                                                                                                                                        |
+| **edit**      | 14               | Direct text manipulation (insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before, insert_after, bulk, bulk_commit, get_text_range, get_lines, insert_lines, delete_lines, move_lines)                                                                                                                        |
+| **clipboard** | 6                | Cut/copy/paste operations (cut_text, copy_text, paste_text, cut_block, copy_block, paste_block)                                                                                                                                                                                                                                            |
+| **search**    | 5                | Find and locate content (find_text, find_heading, format_matches, delete_matches, get_changes)                                                                                                                                                                                                                                             |
+| **navigate**  | 12               | Navigate document structure (outline, select, get_next, get_previous, get_parent, get_siblings, get_boundaries, get_block, move_block, select_paragraph, select_word, expand_selection)                                                                                                                                                    |
+| **structure** | 9                | Analyze document structure (get_toc, get_hierarchy, extract_code, extract_links, extract_images, validate [autofix], auto_format_code, update_toc, get_statistics)                                                                                                                                                                         |
+| **format**    | 24               | Text styling and transformation (apply_style, apply_heading, convert_levels, indent, dedent, to_list, toggle_list_type, wrap_quote, extract_quote, uppercase, lowercase, titlecase, camelcase, snakecase, kebabcase, slugify, reverse, sort_lines, deduplicate_lines, normalize_whitespace, trim_trailing, ensure_newline, toggle_comment) |
+| **section**   | 9                | Heading-path sections (get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading); cross-document via toDocumentId                                                                                                                                                                                                |
+| **data**      | 8                | Markdown tables/lists as data (table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort); address by nth/within/line                                                                                                                                                                                  |
+| **history**   | 7                | Undo/redo and checkpoints (undo, redo, get_history, checkpoint, revert, list_checkpoints, diff)                                                                                                                                                                                                                                            |
+| **sequence**  | 1                | Batch operations (execute a sequence of operations atomically)                                                                                                                                                                                                                                                                             |
 
 ### Usage Pattern
 
@@ -101,7 +104,8 @@ All grouped tools follow this pattern:
 <details>
 <summary><b>document</b> - Document Management (12 operations)</summary>
 
-- **load_from_file**: Load document from filesystem
+- **load_from_file**: Load document from filesystem (`documentId` defaults to the file name)
+- **list_files**: List loadable `.md`/`.markdown`/`.txt` files under the allowed roots
 - **save_to_file**: Save document to filesystem. Text round-trips byte-exact: indentation, space runs, tabs and trailing spaces are kept (one paragraph per line, no HTML parsing). A UTF-8 BOM is stripped on load and a CRLF file (every break `\r\n`) is normalized to `\n` in memory; both are restored on text save. Mixed line endings are kept as-is (stray `\r` stays in the line). A final newline is kept as a trailing empty line, so its presence or absence round-trips.
 - **get_content**: Retrieve content (text/html/json format)
 - **get_info**: Get statistics (lines, words, characters)
@@ -110,6 +114,7 @@ All grouped tools follow this pattern:
 - **compute_diff**: Calculate line-level diff between two documents
 - **apply_patch**: Apply a unified diff by context (offset-tolerant, atomic, one undo step, `dryRun`) or the legacy `{operations}` list
 - **create / set_content / read / changes**: create or replace a document, windowed read (`maxTokens`, `cursor`, `heading`), diff since a revision
+
 </details>
 
 <details>
@@ -124,6 +129,7 @@ All grouped tools follow this pattern:
 - **insert_lines**: Insert array of lines
 - **delete_lines**: Delete line range
 - **move_lines**: Move lines to new position
+
 </details>
 
 <details>
@@ -135,6 +141,7 @@ All grouped tools follow this pattern:
 - **cut_block**: Cut markdown block by heading
 - **copy_block**: Copy markdown block
 - **paste_block**: Paste block at line
+
 </details>
 
 <details>
@@ -145,6 +152,7 @@ All grouped tools follow this pattern:
 - **format_matches**: Apply formatting to all matches
 - **delete_matches**: Delete all text matches
 - **get_changes**: Get line numbers that changed
+
 </details>
 
 <details>
@@ -163,6 +171,7 @@ All grouped tools follow this pattern:
 - **select_paragraph**: Get paragraph range at line
 - **select_word**: Get word range at position
 - **expand_selection**: Expand to word/sentence/paragraph
+
 </details>
 
 <details>
@@ -177,17 +186,20 @@ All grouped tools follow this pattern:
 - **auto_format_code**: Auto-detect code block languages
 - **update_toc**: Generate/update table of contents
 - **get_statistics**: Get detailed document statistics
+
 </details>
 
 <details>
 <summary><b>format</b> - Formatting & Transformation (24 operations)</summary>
 
 **Styling:**
+
 - **apply_style**: Apply bold/italic/strike/code to range
 - **apply_heading**: Convert line to heading (h1-h6)
 - **convert_levels**: Change heading levels (h2→h3, etc.)
 
 **Layout:**
+
 - **indent**: Indent line range
 - **dedent**: Dedent line range
 - **to_list**: Convert lines to bullet/numbered list
@@ -197,6 +209,7 @@ All grouped tools follow this pattern:
 - **toggle_comment**: Add/remove comment syntax
 
 **Text Transformation:**
+
 - **uppercase**: Transform to UPPERCASE
 - **lowercase**: Transform to lowercase
 - **titlecase**: Transform To Title Case
@@ -207,11 +220,13 @@ All grouped tools follow this pattern:
 - **reverse**: Reverse text
 
 **Utilities:**
+
 - **sort_lines**: Sort lines alphabetically
 - **deduplicate_lines**: Remove duplicate lines
 - **normalize_whitespace**: Collapse blank lines
 - **trim_trailing**: Remove trailing whitespace
 - **ensure_newline**: Ensure final newline
+
 </details>
 
 <details>
@@ -221,6 +236,7 @@ All grouped tools follow this pattern:
 - **redo**: Redo last undone operation
 - **get_history**: Get undo/redo availability status
 - **checkpoint / revert / list_checkpoints / diff**: named checkpoints; `revert` is one undoable step
+
 </details>
 
 <details>
@@ -245,6 +261,7 @@ Execute multiple operations atomically in sequence. Aborts on first error.
 This MCP server is designed for local-only use via standard input/output (STDIO), ensuring fast, low-latency communication with clients like Claude Desktop without the need for an HTTP server.
 
 **Core Components**:
+
 - `src/index.ts`: The main FastMCP server that manages tool definitions and communication.
 - `src/tiptap/client.ts`: document manager and all core manipulations on headless ProseMirror state (`src/tiptap/headless.ts`: schema, history, DOM-free html converter); no JSDOM.
 - `src/tools/`: Grouped tool definitions organized by operation type:
@@ -261,6 +278,7 @@ This MCP server is designed for local-only use via standard input/output (STDIO)
   - `index.ts` - Tool registry and MCP server registration
 
 **Design Philosophy**:
+
 - **Grouped Tools**: 9 tool groups instead of 65 flat tools for better AI discoverability (8x reduction in top-level tools)
 - **Operation Parameter**: Each tool group uses an `operation` enum to specify the specific action
 - **Token Efficiency**: Atomic operations save 83-96% tokens vs regenerating content
@@ -331,6 +349,7 @@ the quickest way to add the server is with the `claude mcp add` command:
 ```bash
 claude mcp add mcp-tiptap-editor --scope user -- npx -y mcp-tiptap-editor
 ```
+
 You can verify the installation by running `claude mcp list`.
 
 ### AI Assistant Integration
@@ -350,10 +369,7 @@ Copy this JSON snippet. This is the only configuration you need.
   "mcpServers": {
     "mcp-tiptap-editor": {
       "command": "npx",
-      "args": [
-        "-y",
-        "mcp-tiptap-editor"
-      ]
+      "args": ["-y", "mcp-tiptap-editor"]
     }
   }
 }
@@ -363,45 +379,52 @@ Copy this JSON snippet. This is the only configuration you need.
 
 Find the appropriate configuration file for your tool and paste the `mcpServers` object into it.
 
-*   **Claude (Manual):**
-    *   **Linux:** `~/.config/Claude/claude_desktop_config.json`
-    *   **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-    *   **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-*   **Google Gemini CLI:** `~/.gemini/settings.json`
-*   **Windsurf (Codium):** `~/.codeium/windsurf/mcp_config.json`
-*   **Roo Code:** `cline_mcp_settings.json` (location may vary)
+- **Claude (Manual):**
+  - **Linux:** `~/.config/Claude/claude_desktop_config.json`
+  - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+  - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **Google Gemini CLI:** `~/.gemini/settings.json`
+- **Windsurf (Codium):** `~/.codeium/windsurf/mcp_config.json`
+- **Roo Code:** `cline_mcp_settings.json` (location may vary)
 
 #### **GUI-Based Setup**
 
 Some tools allow you to add MCP servers through their settings interface.
 
-*   **Cursor:**
-    1.  Go to `File > Settings > MCP Tools`.
-    2.  Click "Add Custom MCP".
-    3.  Enter the **Name** (`mcp-tiptap-editor`), **Command** (`npx`), and **Args** (`-y`, `mcp-tiptap-editor`).
+- **Cursor:**
+  1.  Go to `File > Settings > MCP Tools`.
+  2.  Click "Add Custom MCP".
+  3.  Enter the **Name** (`mcp-tiptap-editor`), **Command** (`npx`), and **Args** (`-y`, `mcp-tiptap-editor`).
 
-*   **JetBrains AI Assistant (IntelliJ, PyCharm, etc.):**
-    1.  Go to `Settings > Tools > AI Assistant > Model Context Protocol (MCP)`.
-    2.  Add a new server with the same command and arguments.
+- **JetBrains AI Assistant (IntelliJ, PyCharm, etc.):**
+  1.  Go to `Settings > Tools > AI Assistant > Model Context Protocol (MCP)`.
+  2.  Add a new server with the same command and arguments.
 
 After adding the configuration, you may need to restart the tool or use a built-in "refresh" command to load the `mcp-tiptap-editor`.
 
 ### Example Workflows
 
 **Move a paragraph without rewriting:**
+
 ```typescript
 // 1. Load document
-document.load_from_file({ documentId: "article", filePath: "article.md" })
+document.load_from_file({ documentId: 'article', filePath: 'article.md' });
 
 // 2. Find section locations
-search.find_heading({ documentId: "article", operation: "find_heading", text: "Introduction" }) // → line 5
-search.find_heading({ documentId: "article", operation: "find_heading", text: "Conclusion" }) // → line 50
+search.find_heading({ documentId: 'article', operation: 'find_heading', text: 'Introduction' }); // → line 5
+search.find_heading({ documentId: 'article', operation: 'find_heading', text: 'Conclusion' }); // → line 50
 
 // 3. Move the Introduction section
-navigate.move_block({ documentId: "article", operation: "move_block", headingText: "Introduction", targetLine: 50 })
+navigate.move_block({
+  documentId: 'article',
+  operation: 'move_block',
+  headingText: 'Introduction',
+  targetLine: 50
+});
 ```
 
 **Surgical word replacement:**
+
 ```typescript
 // 1. Load document
 document.load_from_file({ documentId: "article", filePath: "article.md" })
@@ -417,16 +440,17 @@ edit.replace_range({ documentId: "article", operation: "replace_range", range: {
 ```
 
 **Batch formatting cleanup:**
+
 ```typescript
 // Execute multiple operations atomically
 execute_sequence({
-  documentId: "article",
+  documentId: 'article',
   operations: [
-    { tool: "format", operation: "normalize_whitespace", params: {} },
-    { tool: "format", operation: "trim_trailing", params: {} },
-    { tool: "format", operation: "ensure_newline", params: {} }
+    { tool: 'format', operation: 'normalize_whitespace', params: {} },
+    { tool: 'format', operation: 'trim_trailing', params: {} },
+    { tool: 'format', operation: 'ensure_newline', params: {} }
   ]
-})
+});
 ```
 
 ## Development
@@ -445,17 +469,22 @@ npm run test:watch
 ## Technical Details
 
 ### Dependencies
+
 - **@tiptap/pm** - ProseMirror libraries (model, state, transform, history)
 - **fastmcp** - MCP server framework
 - **zod** - Schema validation
 
 ### Bundle Size
+
 `dist/index.js` was 13.1 MB unminified (jsdom 3.4 MB, effect 2.1 MB, undici 1.0 MB). `--minify` took it to 7 MB; dropping jsdom and the TipTap `Editor` (documents are plain headless ProseMirror state) took it to 3.6 MB with initialize + tools/list at ~0.35 s (was ~0.6 s).
+
 - Externalizing big packages was rejected: smaller file but startup ~2x slower.
 - CI (`.github/workflows/ci.yml`) smoke-tests the built bundle with `scripts/eval/smoke.mjs` on Node 18/20/22.
 
 ### Editor Extensions
+
 The server uses the following TipTap extensions:
+
 - Document, Paragraph, Text (basic structure)
 - Bold, Italic, Strike (formatting)
 - Heading (h1-h6)
@@ -466,9 +495,11 @@ The server uses the following TipTap extensions:
 Additional extensions can be enabled as needed.
 
 ### Resources and elicitation
+
 Both are optional protocol features; `tools/list` is unaffected.
 
 Read-only resources (reads never change the revision; URL-encode ids and paths; `documentId` supports completion):
+
 - `tiptap://documents` - open document ids with line counts
 - `tiptap://doc/{documentId}` - full text
 - `tiptap://doc/{documentId}/outline` - same output as `navigate.outline`
@@ -479,6 +510,7 @@ The full text and section resources stop at 20,000 characters and end with a `[t
 Subscriptions are not offered: fastmcp 3 cannot advertise `resources.subscribe`.
 
 Elicitation: `edit.bulk_commit` and `edit.bulk` with `dryRun:false` ask the user to confirm when they change 50 or more matches, or 10 or more matches that amount to at least 25% of the document's line count. Matches whose replacement equals the matched text do not count.
+
 - **Fail closed**: if the client declared the `elicitation` capability, only an explicit yes applies the edit. Decline, cancel, a client error, a disconnect, a malformed answer or no answer in time fails with `commit not confirmed` and changes nothing. The token is spent, so run the preview again to retry.
 - **Timeout**: 45 s; set `TIPTAP_ELICIT_TIMEOUT_MS` to change it. Keep it below the client's tool-call timeout.
 - **No capability**: if the client did not declare `elicitation`, the edit proceeds without a prompt. The same applies if the session is still unknown 5 s after the call (fastmcp announces it only once the client has answered `roots/list`).
@@ -493,6 +525,7 @@ Based on a review against the MCP spec (revision 2025-11-25, checked from memory
 **Done (2.0.0):** 9 grouped tools, line:column editing, file load/save, undo/redo, block/markdown helpers, batch sequences.
 
 ### P0 - Correctness and safety
+
 - [x] Stop writing to stdout (`console.log` in `src/tools/index.ts` and the logger's `info` break STDIO framing); log to stderr
 - [x] HTML-escape text when building paragraphs (`<`, `>`, `&` currently corrupt content)
 - [x] Confine `load`/`save` file paths (allowed roots / MCP roots, size cap, `overwrite` flag)
@@ -500,6 +533,7 @@ Based on a review against the MCP spec (revision 2025-11-25, checked from memory
 - File I/O opens with `O_NOFOLLOW` and reads/writes through the same file descriptor with a byte cap. Set `TIPTAP_ALLOWED_ROOTS` to a project dir (filesystem root and home are refused).
 
 ### P1 - MCP spec compliance and DX
+
 - [x] Per-operation required-param validation (`requireParams`, `Requires:` lines in descriptions); full `oneOf` schemas not done (flat schema kept for client compatibility and token cost)
 - [x] Tool `title` and conservative annotations (every group has a mutating operation, so `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: false`); splitting read-only operations into separate tools would rename tools (breaking), so not done
 - [ ] `outputSchema` / `structuredContent` for read operations (check fastmcp 3.x support)
@@ -515,6 +549,7 @@ Goal: the model never re-emits text it only wants to move, rename or tweak. It s
 Note: the ideas below come from an Opus brainstorm that did not check the MCP spec live (spec notes are from memory, revision 2025-11-25); verify before building resources, prompts or structured output.
 
 ### Phase A - Reliable, cheap edits (works on the current line model)
+
 - [x] `edit.replace_unique` / `insert_before` / `insert_after`: edit by quoted context, error with candidate snippets if 0 or more than 1 match; optional `within` section
 - [x] Minimal mutation results: `{changed ranges, lines_delta, rev, hash}` instead of echoed content; revision counter per document
 - [x] `expect` preconditions on mutations (`rev` or `text`), refuse on mismatch
@@ -525,6 +560,7 @@ Note: the ideas below come from an Opus brainstorm that did not check the MCP sp
 - Notes: regex search runs in a `node:vm` sandbox with a 300 ms timeout (accurate on node, late/absent for polynomial patterns under bun); `revert` is one undoable step; the `find_text` output format is now compact snippets (breaking for parsers of the old text)
 
 ### Phase B - Reference operations
+
 - [x] Section ops by heading path (`get`, `replace_body`, `move`, `duplicate`, `delete`, `swap`), including across documents, plus `concat` and `split_by_heading` (named clipboard slots not built)
 - [x] `execute_sequence` v2: all positions refer to the original document and are mapped through each step (one transaction + mapping), all-or-nothing, per-step `expect`
 - [x] Bulk edit with preview and commit (`edit.bulk` dry run + `edit.bulk_commit {token}`; regex runs in a timed sandbox)
@@ -534,7 +570,9 @@ Note: the ideas below come from an Opus brainstorm that did not check the MCP sp
 - Notes: fastmcp 3 supports `outputSchema`/`structuredContent` (verified via Context7) so the remaining item is unblocked but not built; `tools/list` is ~22.8k chars of a 24k guarded cap, so new operations need description trimming; mapped sequences use a coordinate table (ops not listed run unmapped); `bulk` is single-line only
 
 ### Phase C - Reference features on the line model
+
 Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this phase. The line model keeps markdown files byte-exact; converting to ProseMirror nodes and back would normalise (reformat) user files, which defeats surgical editing. Revisit only if a feature needs real nodes (tables, task lists).
+
 - [x] Setext headings in every heading-based operation; `history.revert` as one undoable step
 - [x] `section.rename`: rename a heading and fix `#slug` links (duplicate-heading suffixes included)
 - [x] `document.apply_patch` accepting a unified diff, applied by context (offset-tolerant, atomic, one undo step, `dryRun`)
@@ -544,14 +582,19 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0-C done; Phase D done except skipped templates. 11 tools, 768 tests, `tools/list` about 20.6k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), bundle 3.6 MB, headless ProseMirror engine (no JSDOM). Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Resources and fail-closed elicitation for large bulk commits are in (see "Resources and elicitation"). Setext headings, one-step `history.revert` and cross-document revision snapshots are in. Benchmark with naive, cached-client and server arms: `bun scripts/eval/bench.ts` (the server wins on large docs and structural edits; a plain Edit is cheaper for one-line fixes in small files).
+
+Phases 0-C done; Phase D done except skipped templates. 11 tools, 773 tests, `tools/list` about 20.9k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), bundle 3.6 MB, headless ProseMirror engine (no JSDOM). Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Resources and fail-closed elicitation for large bulk commits are in (see "Resources and elicitation"). Setext headings, one-step `history.revert` and cross-document revision snapshots are in. Benchmark with naive, cached-client and server arms: `bun scripts/eval/bench.ts` (the server wins on large docs and structural edits; a plain Edit is cheaper for one-line fixes in small files).
 Known limits: `bulk` single-line only; loading into an existing doc can be undone to the previous content; named clipboard slots not built; `step.expect.text` is a whole-document check; resource subscriptions unavailable in fastmcp 3; cancelling a tool call while an elicitation prompt is open cannot be detected; a `bulk dryRun:false` step inside a sequence is sized against the pre-sequence document; Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
 Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, no `tools/list` headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
-Next, in order:
-1. Real-client validation (Claude Desktop / Claude Code transcripts) to tune descriptions and find missing operations; use the benchmark's per-task results to see which operations models should prefer.
-2. Named clipboard slots, multi-line `bulk` patterns, and loading into an existing document as one undoable step, if real use shows demand.
+Real-client validation (headless Claude Code, haiku and sonnet, 10 scenarios): 18/18 runs succeeded and both models picked correct operations unaided. It found and fixed: section move/duplicate dropped the file's final newline; `load_from_file` needed an explicit `documentId` (now defaults to the file name); no way to list loadable files (`document.list_files`); directory and missing-file errors now list candidates. A plain Edit is cheaper for every one-line fix on a 143-line file, which matches the benchmark crossover (about 5k tokens).
+Next, in order (see HANDOFF.md for the full checklist):
+
+1. Re-run the 10 real-client scenarios on the current build and confirm the fixed failures are gone; add scenarios on a large (40k+ token) document, where the server should win.
+2. Open description/operation ideas from the transcripts, only if `tools/list` headroom allows: `section.duplicate` `titleReplace` for child headings, `saveTo` for cross-document copies, `update_toc` links and level filter, a block insert that pads blank lines.
+3. Named clipboard slots, multi-line `bulk` patterns, and loading into an existing document as one undoable step, if real use shows demand.
 
 ### Phase D - Data operations and surface
+
 - [x] Tables and lists as data ops: `data` tool (`table_get`, `set_cell`, `add_row`, `delete_row`, `sort_by`, `list_add_item`, `list_toggle_task`, `list_sort`)
 - [-] Templates and placeholder fill: skipped (`section.duplicate` + `edit.bulk` cover it; no `tools/list` headroom)
 - [x] MCP resources (`tiptap://documents`, `tiptap://doc/{id}`, `/outline`, `/section/{path}`); no subscriptions (fastmcp 3 cannot advertise them)
@@ -559,40 +602,44 @@ Next, in order:
 - [x] Bundle diet (13.1 -> 3.6 MB: minify + headless engine without jsdom) and Node 18/20/22 CI matrix
 
 ### Cut (no token win or out of scope)
+
 Server-side sampling rewrites, multi-cursor (covered by mapped batches), raw mark toggles such as sub/superscript, syntax highlighting, collaboration/Yjs, custom extension loading, file watching beyond the hash check.
 
 ### Measuring token savings
+
 Deterministic replay benchmark, no API cost: `bun scripts/eval/bench.ts [small|medium|large|xlarge]` (default: first three; `xlarge` is about 80k tokens; also run on the small fixture by `src/test/bench.test.ts`).
+
 - 11 tasks on generated fixtures (about 2k, 10k, 40k, 80k tokens; token proxy = chars/4). Each task runs through the real tool handlers and the final document must equal a golden computed with plain string operations (the baseline arm is checked the same way).
 - Three arms. **Naive baseline**: built-in Read/Edit/Write only, re-reads the whole file for every task (input = file size) and emits Edit calls (output = tool name + JSON arguments; old_string grows until unique). **Cached baseline**: the client already holds the file, so no per-task Read; it pays one full read per session plus its Edit output and results. **Server**: output = tool name + JSON arguments of every call, input = result text it must read; per session it also pays `tools/list` (about 4.2k tokens) and one `navigate.outline`. Input counts tool results only (not re-sent context).
 - Results, 10k-token document (out / in tokens):
 
-| task | naive out/in | cached out/in | server out/in | saved vs naive (total) | saved vs cached (total) | saved vs cached (out) | trips naive/server |
-|---|---|---|---|---|---|---|---|
-| fix a typo | 28 / 9553 | 28 / 10 | 22 / 17 | 100% | -3% | 21% | 2 / 1 |
-| rename term in one section | 32 / 9553 | 32 / 10 | 45 / 103 | 98% | -252% | -41% | 2 / 2 |
-| move a section | 174 / 9562 | 174 / 19 | 19 / 23 | 100% | 78% | 89% | 3 / 1 |
-| copy a section across docs | 76 / 9558 | 76 / 10 | 27 / 12 | 100% | 55% | 64% | 3 / 1 |
-| rewrite one paragraph | 70 / 9553 | 70 / 10 | 55 / 56 | 99% | -39% | 21% | 2 / 2 |
-| reorder a list item | 71 / 9562 | 71 / 19 | 63 / 56 | 99% | -32% | 11% | 3 / 3 |
-| update a table cell | 32 / 9553 | 32 / 10 | 27 / 18 | 100% | -7% | 16% | 2 / 1 |
-| 5 scattered edits | 107 / 9592 | 107 / 49 | 130 / 37 | 98% | -7% | -21% | 6 / 1 |
-| rename heading + fix links | 56 / 9562 | 56 / 19 | 22 / 26 | 100% | 36% | 61% | 3 / 1 |
-| apply a unified diff | 60 / 9562 | 60 / 19 | 74 / 21 | 99% | -20% | -23% | 3 / 1 |
-| revert an experiment | 61 / 9562 | 61 / 19 | 62 / 82 | 99% | -80% | -2% | 3 / 3 |
-| **total** | 767 / 105172 | 767 / 194 | 546 / 451 | 99% | -4% | 29% | 32 / 17 |
-| **median** | | | | 99% | -7% | 16% | |
+| task                       | naive out/in | cached out/in | server out/in | saved vs naive (total) | saved vs cached (total) | saved vs cached (out) | trips naive/server |
+| -------------------------- | ------------ | ------------- | ------------- | ---------------------- | ----------------------- | --------------------- | ------------------ |
+| fix a typo                 | 28 / 9553    | 28 / 10       | 22 / 17       | 100%                   | -3%                     | 21%                   | 2 / 1              |
+| rename term in one section | 32 / 9553    | 32 / 10       | 45 / 103      | 98%                    | -252%                   | -41%                  | 2 / 2              |
+| move a section             | 174 / 9562   | 174 / 19      | 19 / 23       | 100%                   | 78%                     | 89%                   | 3 / 1              |
+| copy a section across docs | 76 / 9558    | 76 / 10       | 27 / 12       | 100%                   | 55%                     | 64%                   | 3 / 1              |
+| rewrite one paragraph      | 70 / 9553    | 70 / 10       | 55 / 56       | 99%                    | -39%                    | 21%                   | 2 / 2              |
+| reorder a list item        | 71 / 9562    | 71 / 19       | 63 / 56       | 99%                    | -32%                    | 11%                   | 3 / 3              |
+| update a table cell        | 32 / 9553    | 32 / 10       | 27 / 18       | 100%                   | -7%                     | 16%                   | 2 / 1              |
+| 5 scattered edits          | 107 / 9592   | 107 / 49      | 130 / 37      | 98%                    | -7%                     | -21%                  | 6 / 1              |
+| rename heading + fix links | 56 / 9562    | 56 / 19       | 22 / 26       | 100%                   | 36%                     | 61%                   | 3 / 1              |
+| apply a unified diff       | 60 / 9562    | 60 / 19       | 74 / 21       | 99%                    | -20%                    | -23%                  | 3 / 1              |
+| revert an experiment       | 61 / 9562    | 61 / 19       | 62 / 82       | 99%                    | -80%                    | -2%                   | 3 / 3              |
+| **total**                  | 767 / 105172 | 767 / 194     | 546 / 451     | 99%                    | -4%                     | 29%                   | 32 / 17            |
+| **median**                 |              |               |               | 99%                    | -7%                     | 16%                   |                    |
 
 Session view (the 11 tasks in sequence on the same doc, cumulative in+out tokens, 10k doc):
 
-| arm | tokens | server saves |
-|---|---|---|
-| naive baseline (re-read each task) | 105939 | 95% |
-| cached baseline (one read) | 10512 | 45% |
-| cached baseline, context evicted after 5 tasks (one re-read) | 20063 | 71% |
-| server (tools/list 4181 + one outline 614 + tasks) | 5792 | |
+| arm                                                          | tokens | server saves |
+| ------------------------------------------------------------ | ------ | ------------ |
+| naive baseline (re-read each task)                           | 105939 | 95%          |
+| cached baseline (one read)                                   | 10512  | 45%          |
+| cached baseline, context evicted after 5 tasks (one re-read) | 20063  | 71%          |
+| server (tools/list 4181 + one outline 614 + tasks)           | 5792   |              |
 
 Session totals by doc size (naive / cached / cached+evicted / server): 2k 24814 / 3137 / 5313 / 5400; 10k 105939 / 10512 / 20063 / 5792; 40k 411554 / 38297 / 75631 / 7299; 80k 820141 / 75434 / 149913 / 9339.
+
 - Honest caveats:
   - The old single headline (about 99% total) is the naive arm only; it is dominated by re-reading the file for every task. Against a client that already caches the file it is 45% fewer tokens at 10k, 81% at 40k, 88% at 80k.
   - Cached baseline wins on 8 of 11 tasks on total tokens at 10k (typo, bulk rename with dry run, paragraph rewrite, list reorder, table cell, 5 scattered edits, unified diff, revert): its Edit call is tiny and the server pays extra result text or longer arguments. Output-only the server also loses on bulk rename, 5 scattered edits, unified diff and ties on revert. Server wins on move a section (78%), copy across docs (55%) and rename heading + fix links (36%).
@@ -602,6 +649,7 @@ Session totals by doc size (naive / cached / cached+evicted / server): 2k 24814 
 - Still open: the real-model arms (temperature 0, 5 runs per task, success = golden match, usage from the API), re-sent context cost per turn, and a server-with-new-features arm.
 
 ### Phase 0 - Housekeeping (done or in progress)
+
 - [x] P0/P1 items above, 424 tests, about 93% line coverage, CI runs format, `tsc`, lint, tests
 - [ ] Clear the 60 `no-explicit-any` lint warnings
 - [ ] Decide on committing `bun.lock`
