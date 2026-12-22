@@ -66,9 +66,14 @@ function bodyOf(id: string): { lines: string[]; eol: boolean } {
   const eol = raw.endsWith('\n');
   return { lines: raw === '' ? [] : (eol ? raw.slice(0, -1) : raw).split('\n'), eol };
 }
+/** A CRLF document stays one: blank separators and moved lines get the same ending */
 function save(id: string, lines: string[], eol: boolean): void {
-  const end = eol && lines.length > 0 ? '\n' : '';
-  tiptapClient.setContent(id, lines.join('\n') + end, 'text');
+  const old = linesOf(id);
+  const crlf = old.length > 1 && old.slice(0, -1).every((l) => l.endsWith('\r'));
+  const newline = crlf ? '\r\n' : '\n';
+  const body = crlf ? lines.map((l) => l.replace(/\r$/, '')) : lines;
+  const end = eol && lines.length > 0 ? newline : '';
+  tiptapClient.setLines(id, body.join(newline) + end);
 }
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
@@ -584,7 +589,7 @@ function concat(args: Args) {
   const target = textOf(args.documentId);
   let result = args.fromDocumentIds.map(textOf).reduce(appendText, target);
   if (target.endsWith('\n') && !result.endsWith('\n')) result += '\n';
-  tiptapClient.setContent(args.documentId, result, 'text');
+  tiptapClient.setLines(args.documentId, result);
   return reply(`appended ${args.fromDocumentIds.length} document(s) to '${args.documentId}'`);
 }
 

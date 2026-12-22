@@ -522,6 +522,53 @@ function lineAt(doc: Transaction['doc'], pos: number): number {
   return Math.max(1, line);
 }
 
+/** Runs of `before` lines (index, count) and what replaces each, keeping a longest common subsequence */
+function lineGaps(before: string[], after: string[]) {
+  let start = 0;
+  let endA = before.length;
+  let endB = after.length;
+  while (start < endA && start < endB && before[start] === after[start]) start++;
+  while (endA > start && endB > start && before[endA - 1] === after[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const n = endA - start;
+  const m = endB - start;
+  const width = m + 1;
+  // ponytail: same LCS cap as changedLines; a larger middle is replaced as one run
+  const capped = n * m > 4_000_000;
+  const lcs = new Uint32Array(capped ? 0 : (n + 1) * width);
+  for (let i = n - 1; i >= 0 && !capped; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * width + j] =
+        before[start + i] === after[start + j]
+          ? lcs[(i + 1) * width + j + 1] + 1
+          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+    }
+  }
+  const gaps: Array<{ at: number; removed: number; added: string[] }> = [];
+  let gap: (typeof gaps)[number] | null = null;
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (!capped && i < n && j < m && before[start + i] === after[start + j]) {
+      gap = null;
+      i++;
+      j++;
+      continue;
+    }
+    if (!gap) gaps.push((gap = { at: start + i, removed: 0, added: [] }));
+    const skipAfter =
+      i >= n || (j < m && !capped && lcs[i * width + j + 1] > lcs[(i + 1) * width + j]);
+    if (skipAfter) gap.added.push(after[start + j++]);
+    else {
+      gap.removed++;
+      i++;
+    }
+  }
+  return gaps;
+}
+
 /** 1-based lines of `after` that differ from `before`; a deletion marks the line now in its place */
 function changedLines(before: string[], after: string[]): number[] {
   let start = 0;
@@ -621,7 +668,7 @@ function applyBatch(
 }
 
 /** Changed line span in the new document plus line-count delta */
-function computeLastChange(tr: Transaction): LastChange {
+function computeLastChange(tr: Pick<Transaction, 'before' | 'doc'>): LastChange {
   // Diff old vs new content: O(doc size), independent of step count (mapping each step through
   // the rest was O(steps²) and took seconds for bulk replaces)
   const from = tr.before.content.findDiffStart(tr.doc.content) ?? 0;
@@ -700,6 +747,17 @@ export class PositionError extends TipTapError {
     super(message);
     this.name = 'PositionError';
   }
+}
+
+/** Range columns kept in front of the '\r' of a CRLF ending */
+function beforeCR(line: string, { from, to }: Range): [number, number] {
+  const max = line.endsWith('\r') && to.column === line.length + 1 ? line.length : Infinity;
+  return [Math.min(from.column, max), Math.min(to.column, max)];
+}
+
+/** `lines` reordered, with each position keeping the line ending it had in `old` */
+function keepEndings(old: string[], lines: string[]): string[] {
+  return lines.map((line, i) => stripCR(line) + (old[i].endsWith('\r') ? '\r' : ''));
 }
 
 /**
@@ -815,6 +873,7 @@ class TipTapClient {
     if (!state) return;
     const { rev, lastChange, editor } = state;
     state.tracking = {
+      // Only used when the call ends on the starting doc (a rollback)
       fromLine: Infinity,
       toLine: 0,
       start: { state: editor.state, rev, lastChange }
@@ -843,7 +902,12 @@ class TipTapClient {
       state.lastChange = t.start.lastChange;
       return null;
     }
-    return t && t.fromLine !== Infinity ? { fromLine: t.fromLine, toLine: t.toLine } : null;
+    if (!state || !t || t.fromLine === Infinity) return null;
+    // Per-transaction spans go stale when a later step shifts lines: diff the call's two ends
+    const before = t.start.state.doc;
+    const doc = state.editor.state.doc;
+    const span = doc.eq(before) ? t : computeLastChange({ before, doc });
+    return { fromLine: span.fromLine, toLine: span.toLine };
   }
 
   /** Freeze the current doc as the coordinate base for mapPosition/mapLine */
@@ -1053,6 +1117,43 @@ class TipTapClient {
       editor.setDoc(format === 'text' ? textToDoc(content) : htmlToDoc(content));
     }
     log.info(`Updated content for document: ${documentId}`);
+  }
+
+  /**
+   * Make the text of the document `text` for an edit derived from getContent('text'). Unlike
+   * setContent, lines that stay keep their node, and blocks that are not lines (lists, code,
+   * rules in html documents) are never dropped.
+   */
+  setLines(documentId: string, text: string): void {
+    const editor = this.getEditor(documentId);
+    const { doc } = editor.state;
+    const current = this.getContent(documentId, 'text');
+    if (text === current) return;
+    if (doc.eq(textToDoc(current))) return this.setContent(documentId, text, 'text');
+    this.assertWithinLimits(text, false);
+    const nodes = lineNodes(doc);
+    const before = nodes.map((l) => l.node.textContent);
+    const tr = editor.state.tr;
+    // bottom-up, so earlier offsets stay valid
+    for (const gap of lineGaps(before, text.split('\n')).reverse()) {
+      const paired = Math.min(gap.removed, gap.added.length);
+      const extra = gap.added.slice(paired);
+      const last = gap.at + gap.removed - 1;
+      if (extra.length) {
+        const prev = nodes[gap.removed ? last : gap.at - 1];
+        tr.insert(prev ? prev.offset + prev.node.nodeSize : 0, paragraphsFor(extra));
+      }
+      for (let i = last; i >= gap.at; i--) {
+        const { node, offset } = nodes[i];
+        const next = gap.added[i - gap.at];
+        if (next === undefined) tr.delete(offset, offset + node.nodeSize);
+        // an emptied heading would stop being a line
+        else if (!next && node.type.name === 'heading') {
+          tr.replaceWith(offset, offset + node.nodeSize, paragraphsFor(['']));
+        } else rewriteLine(tr, offset, node, next);
+      }
+    }
+    editor.dispatch(tr);
   }
 
   /** Make the current text the one get_changes compares against */
@@ -1800,7 +1901,7 @@ class TipTapClient {
     const level = headingLevel(format);
     const edits = level
       ? headingEdits(lines, [range.from.line], level)
-      : [styleEdit(lineText, range.from.line, range.from.column, range.to.column, format)];
+      : [styleEdit(lineText, range.from.line, ...beforeCR(lineText, range), format)];
     this.replaceRanges(documentId, edits);
     log.info(`Applied ${format} formatting in document ${documentId}`);
   }
@@ -1931,6 +2032,18 @@ class TipTapClient {
     const target = lines[targetLine - 1]?.offset ?? doc.content.size;
     const tr = editor.state.tr.delete(from, to);
     tr.insert(tr.mapping.map(target), doc.slice(from, to).content);
+    // CRLF: an unterminated last line that moves must not leave a bare '\n' behind
+    const old = lines.map((l) => l.node.textContent);
+    if (old.some((t) => t.endsWith('\r')) && !old[old.length - 1].endsWith('\r')) {
+      const moved = lineNodes(tr.doc);
+      const fixed = keepEndings(
+        old,
+        moved.map((l) => l.node.textContent)
+      );
+      for (let i = moved.length - 1; i >= 0; i--) {
+        rewriteLine(tr, moved[i].offset, moved[i].node, fixed[i]);
+      }
+    }
     editor.dispatch(tr);
     log.info(`Moved lines ${startLine}-${endLine} to line ${targetLine} in document ${documentId}`);
     return true;
@@ -2012,11 +2125,18 @@ class TipTapClient {
       const docState = this.documents.get(documentId)!;
       const { rev, lastChange } = docState;
       const before = docState.editor.state;
-      this.moveLines(documentId, start, end, target);
-      if (lines[count - 1].trim() !== '') {
-        // Where the formerly last line ended up
-        const oldLast = end === count ? target + end - start : count - (end - start + 1);
-        this.restoreSeparator(documentId, count, oldLast);
+      try {
+        this.moveLines(documentId, start, end, target);
+        if (lines[count - 1].trim() !== '') {
+          // Where the formerly last line ended up
+          const oldLast = end === count ? target + end - start : count - (end - start + 1);
+          this.restoreSeparator(documentId, count, oldLast);
+        }
+      } catch (error) {
+        // the separator cannot cross a list or code block: take the whole move back
+        docState.editor.state = before;
+        Object.assign(docState, { rev, lastChange });
+        throw error;
       }
       const after = this.getContent(documentId, 'text').split('\n');
       if (headingSignature(after) !== headingSignature(lines)) {
@@ -2217,7 +2337,8 @@ class TipTapClient {
     const content = this.getContent(documentId, 'text') as string;
 
     if (!content.endsWith('\n')) {
-      this.setContent(documentId, content + '\n', 'text');
+      const cr = content.includes('\r\n') && !content.endsWith('\r') ? '\r' : '';
+      this.setLines(documentId, `${content}${cr}\n`);
       log.info(`Added final newline to document ${documentId}`);
     }
   }
@@ -2331,7 +2452,7 @@ class TipTapClient {
       converted.splice(h.index, h.endIndex - h.index + 1, ...heading);
     }
 
-    this.setContent(documentId, converted.join('\n'), 'text');
+    this.setLines(documentId, converted.join('\n'));
     log.info(`Converted h${fromLevel} to h${toLevel} in document ${documentId}`);
   }
 
@@ -2624,8 +2745,9 @@ class TipTapClient {
     const lines = this.getLines(documentId, from.line, to.line);
     const edits = lines.map((lineText, i) => {
       const line = from.line + i;
-      const start = line === from.line ? from.column : 1;
-      const end = line === to.line ? to.column : lineText.length + 1;
+      const max = stripCR(lineText).length + 1;
+      const start = Math.min(line === from.line ? from.column : 1, max);
+      const end = Math.min(line === to.line ? to.column : max, max);
       return {
         range: { from: { line, column: start }, to: { line, column: end } },
         text: TRANSFORMS[transformation](lineText.slice(start - 1, end - 1))
@@ -2641,9 +2763,10 @@ class TipTapClient {
   sortLines(documentId: string, startLine: number, endLine: number, descending = false): void {
     this.lineBlock(documentId, startLine, endLine);
     const lines = this.getLines(documentId, startLine, endLine);
-    const sorted = descending ? lines.sort().reverse() : lines.sort();
+    const sorted = lines.map(stripCR).sort();
+    if (descending) sorted.reverse();
 
-    this.replaceLines(documentId, startLine, endLine, sorted, true);
+    this.replaceLines(documentId, startLine, endLine, keepEndings(lines, sorted), true);
 
     log.info(
       `Sorted lines ${startLine}-${endLine} ${descending ? 'descending' : 'ascending'} in document ${documentId}`

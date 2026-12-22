@@ -331,6 +331,9 @@ export function htmlToDoc(html: string): PMNode {
     if (tag === 'pre') inPre = false;
   };
 
+  const openHeading = (fallback: string) =>
+    [...stack].reverse().find((s) => s.node.type === 'heading')?.tag ?? fallback;
+
   for (const m of html.matchAll(
     /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g
   )) {
@@ -344,11 +347,15 @@ export function htmlToDoc(html: string): PMNode {
     const attrs = parseAttrs(m[3]);
     const blockType = BLOCK_TAGS[tag] ?? (/^h[1-6]$/.test(tag) ? 'heading' : undefined);
     if (blockType) {
+      const heading = /^h[1-6]$/.test(tag);
       if (closing) {
-        closeBlock(tag);
+        // as in browsers, any </hN> ends the open heading
+        closeBlock(heading ? openHeading(tag) : tag);
         continue;
       }
-      if (tag === 'p' || /^h[1-6]$/.test(tag)) closeBlock('p');
+      // blocks cannot nest inside a paragraph or heading
+      closeBlock('p');
+      closeBlock(openHeading(tag));
       const node: JsonNode = { type: blockType, content: [] };
       const nodeAttrs = blockAttrs(tag, attrs);
       if (nodeAttrs) node.attrs = nodeAttrs;

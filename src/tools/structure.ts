@@ -108,7 +108,9 @@ function padHeadings(lines: string[], counts: FixCounts): string[] {
 function ensureTrailingNewline(lines: string[], counts: FixCounts): string[] {
   if (lines.length === 0 || lines[lines.length - 1] === '') return lines;
   counts['final-newline']++;
-  const last = lines[lines.length - 1].replace(/\r$/, '') + lineEnding(lines);
+  const tail = lines[lines.length - 1];
+  // a '\r' already there is half of the CRLF this completes
+  const last = tail.endsWith('\r') ? tail : tail + lineEnding(lines);
   return [...lines.slice(0, -1), last, ''];
 }
 
