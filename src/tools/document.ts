@@ -26,8 +26,14 @@ interface FileRecord {
   mtimeMs: number;
   sha1: string;
 }
-const loadedFiles = new Map<string, FileRecord>(); // keyed by resolved real path
-const pathsByDoc = new Map<string, Set<string>>();
+/** What each document last read from or wrote to disk: documentId -> real path -> record */
+const recordsByDoc = new Map<string, Map<string, FileRecord>>();
+/** The file each document was loaded from */
+const sourceByDoc = new Map<string, { path: string; name: string }>();
+onDocumentLifecycle((_event, documentId) => {
+  recordsByDoc.delete(documentId);
+  sourceByDoc.delete(documentId);
+});
 
 function fingerprint(safePath: string): FileRecord {
   const stat = statSync(safePath);
@@ -35,12 +41,65 @@ function fingerprint(safePath: string): FileRecord {
   return { path: safePath, mtimeMs: stat.mtimeMs, sha1 };
 }
 
-function recordFile(documentId: string, filePath: string): void {
+function recordFile(documentId: string, safePath: string): void {
+  const records = recordsByDoc.get(documentId) ?? new Map<string, FileRecord>();
+  records.set(safePath, fingerprint(safePath));
+  recordsByDoc.set(documentId, records);
+}
+
+function recordSource(documentId: string, filePath: string): void {
   const safePath = resolveSafePath(filePath);
-  loadedFiles.set(safePath, fingerprint(safePath));
-  const paths = pathsByDoc.get(documentId) ?? new Set<string>();
-  paths.add(safePath);
-  pathsByDoc.set(documentId, paths);
+  sourceByDoc.set(documentId, { path: safePath, name: path.basename(filePath) });
+  recordFile(documentId, safePath);
+}
+
+/** A defaulted id must not silently replace a document that came from somewhere else */
+function assertIdFree(documentId: string, filePath: string): void {
+  if (!tiptapClient.listDocuments().includes(documentId)) return;
+  if (sourceByDoc.get(documentId)?.path === resolveSafePath(filePath)) return;
+  throw new UserError(
+    `Document "${documentId}" is already open from another source; pass a different documentId`
+  );
+}
+
+/** The id itself if open, else the one document loaded from a file of that name */
+function resolveDocumentId(id: string): string {
+  if (tiptapClient.listDocuments().includes(id)) return id;
+  const loaded = [...sourceByDoc].filter(([, source]) => source.name === id);
+  return loaded.length === 1 ? loaded[0][0] : id;
+}
+
+type ToolArgs = Record<string, unknown>;
+const ID_PARAMS = ['documentId', 'toDocumentId', 'sourceDocId', 'targetDocId'];
+const NAMES_NEW_DOCUMENT = ['create', 'load_from_file'];
+
+function namesNewDocument(args: ToolArgs): boolean {
+  const steps = Array.isArray(args.operations) ? (args.operations as ToolArgs[]) : [];
+  return [args, ...steps].some((s) => NAMES_NEW_DOCUMENT.includes(s?.operation as string));
+}
+
+function mapStrings(value: unknown, map: (text: string, key: string) => string, key = ''): unknown {
+  if (typeof value === 'string') return map(value, key);
+  if (Array.isArray(value)) return value.map((item) => mapStrings(item, map, key));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, item]) => [k, mapStrings(item, map, k)])
+  );
+}
+
+/**
+ * Tool-boundary argument fixes: file names used as document ids become the id, and CRLF input for a
+ * CRLF file becomes LF (saving restores CRLF, so it would otherwise turn into \r\r\n).
+ */
+export function adaptArgs(args: ToolArgs): ToolArgs {
+  const keepIds = namesNewDocument(args);
+  const withIds = mapStrings(args, (text, key) => {
+    if (keepIds) return text;
+    const isId = ID_PARAMS.includes(key) || key === 'fromDocumentIds';
+    return isId ? resolveDocumentId(text) : text;
+  }) as ToolArgs;
+  if (!encodingByDoc.get(withIds.documentId as string)?.crlf) return withIds;
+  return mapStrings(withIds, (text) => text.replace(/\r\n/g, '\n')) as ToolArgs;
 }
 
 /** On-disk encoding details stripped at load and restored at save, so files round-trip byte-exact */
@@ -56,7 +115,7 @@ export function decodeFileText(raw: string): { text: string; encoding: FileEncod
   const bom = raw.startsWith('\uFEFF');
   const body = bom ? raw.slice(1) : raw;
   const lf = (body.match(/\n/g) ?? []).length;
-  const crlf = lf > 0 && (body.match(/\r\n/g) ?? []).length === lf;
+  const crlf = lf > 0 && !body.includes('\r\r\n') && (body.match(/\r\n/g) ?? []).length === lf;
   return { text: crlf ? body.replace(/\r\n/g, '\n') : body, encoding: { bom, crlf } };
 }
 
@@ -65,22 +124,19 @@ export function encodeFileText(text: string, encoding: FileEncoding): string {
   return encoding.bom ? '\uFEFF' + body : body;
 }
 
-function forgetDocument(documentId: string): void {
-  encodingByDoc.delete(documentId);
-  for (const p of pathsByDoc.get(documentId) ?? []) loadedFiles.delete(p);
-  pathsByDoc.delete(documentId);
-}
-
-function assertUnchangedOnDisk(safePath: string): void {
-  const recorded = loadedFiles.get(safePath);
-  if (!recorded) return;
+/** Compares with this document's own record; without one, with what any other document saw */
+function assertUnchangedOnDisk(documentId: string, safePath: string): void {
+  const own = recordsByDoc.get(documentId)?.get(safePath);
+  const others = [...recordsByDoc.values()].flatMap((records) => records.get(safePath) ?? []);
+  const known = own ? [own] : others;
+  if (known.length === 0) return;
   let current: FileRecord;
   try {
     current = fingerprint(safePath);
   } catch {
     return; // file vanished: nothing to clobber
   }
-  if (current.mtimeMs !== recorded.mtimeMs || current.sha1 !== recorded.sha1) {
+  if (!known.some((r) => r.mtimeMs === current.mtimeMs && r.sha1 === current.sha1)) {
     throw new UserError('File changed on disk since load; pass force: true or reload');
   }
 }
@@ -156,10 +212,11 @@ function loadFileContent(filePath: string): string {
 }
 
 /** load_from_file may omit documentId: the file name without extension is used. */
-function defaultDocumentId(args: Args): void {
-  if (args.operation === 'load_from_file' && args.documentId == null && args.filePath) {
-    args.documentId = path.parse(args.filePath).name;
-  }
+function defaultDocumentId(args: Args): boolean {
+  const defaulted =
+    args.operation === 'load_from_file' && args.documentId == null && Boolean(args.filePath);
+  if (defaulted) args.documentId = path.parse(args.filePath).name;
+  return defaulted;
 }
 
 function saveFileContent(filePath: string, content: string, overwrite: boolean): void {
@@ -359,6 +416,9 @@ function parseUnifiedDiff(patch: string): Hunk[] {
   let current: ParsedHunk | undefined;
   for (const line of lines) {
     const header = HUNK_HEADER.exec(line);
+    if (!header && line.startsWith('@@')) {
+      throw new Error(`bad hunk header "${line}"; use "@@ -a,b +c,d @@"`);
+    }
     if (header) {
       current = startHunk(header);
       hunks.push(current);
@@ -461,7 +521,7 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 export const documentTool = {
   name: 'document',
   description: `In-memory documents and file I/O.
-load_from_file: max 10 MiB; documentId defaults to the file name. list_files: loadable .md/.txt files under the allowed roots (list = open documents only).
+load_from_file: max 5 MiB; documentId defaults to the file name. list_files: loadable .md/.txt files under the allowed roots (list = open documents only).
 save_to_file: refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.
@@ -470,7 +530,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
   inputSchema,
 
   handler: async (args: Args) => {
-    defaultDocumentId(args);
+    const defaulted = defaultDocumentId(args);
     requireParams('document', args, REQUIRED);
     try {
       const { documentId, operation } = args;
@@ -485,6 +545,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
         case 'load_from_file': {
           const { filePath } = args;
 
+          if (defaulted) assertIdFree(documentId, filePath);
           const content = loadFileContent(filePath);
 
           const { text, encoding } = decodeFileText(content);
@@ -495,7 +556,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
             tiptapClient.createDocument(documentId, text);
           }
           encodingByDoc.set(documentId, encoding);
-          recordFile(documentId, filePath);
+          recordSource(documentId, filePath);
           const info = tiptapClient.getDocumentInfo(documentId);
 
           return {
@@ -525,9 +586,9 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
                 ? encodeFileText(content, encoding)
                 : content;
           const safePath = resolveSafePath(filePath);
-          if (force !== true) assertUnchangedOnDisk(safePath);
+          if (force !== true) assertUnchangedOnDisk(documentId, safePath);
           saveFileContent(filePath, contentStr, overwrite === true);
-          if (loadedFiles.has(safePath)) loadedFiles.set(safePath, fingerprint(safePath));
+          recordFile(documentId, safePath);
 
           return {
             content: [
@@ -587,6 +648,7 @@ Characters: ${info.characterCount}`
         }
 
         case 'changes': {
+          tiptapClient.getContent(documentId, 'text'); // throws for unknown ids
           const now = tiptapClient.getRevision(documentId);
           const since = args.sinceRev;
           const header = `rev ${since} -> ${now}`;
@@ -600,7 +662,6 @@ Characters: ${info.characterCount}`
           tiptapClient.deleteDocument(documentId);
           clearCheckpoints(documentId);
           clearRevHistory(documentId);
-          forgetDocument(documentId);
 
           return {
             content: [
@@ -617,42 +678,10 @@ Characters: ${info.characterCount}`
           if (!sourceDocId || !targetDocId)
             throw new Error('sourceDocId and targetDocId are required for compute_diff');
 
-          const diff = tiptapClient.computeDiff(sourceDocId, targetDocId);
-
-          const summary = [
-            `Diff between "${sourceDocId}" and "${targetDocId}":`,
-            ``,
-            `Added: ${diff.added.length} lines`,
-            `Removed: ${diff.removed.length} lines`,
-            `Modified: ${diff.modified.length} lines`,
-            ``
-          ];
-
-          if (diff.added.length > 0) {
-            summary.push('Added lines:');
-            diff.added.forEach((a) => summary.push(`  +${a.line}: ${a.content}`));
-            summary.push('');
-          }
-
-          if (diff.removed.length > 0) {
-            summary.push('Removed lines:');
-            diff.removed.forEach((r) => summary.push(`  -${r.line}: ${r.content}`));
-            summary.push('');
-          }
-
-          if (diff.modified.length > 0) {
-            summary.push('Modified lines:');
-            diff.modified.forEach((m) => summary.push(`  ~${m.line}: "${m.old}" → "${m.new}"`));
-          }
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: summary.join('\n')
-              }
-            ]
-          };
+          const source = tiptapClient.getContent(sourceDocId, 'text');
+          const target = tiptapClient.getContent(targetDocId, 'text');
+          const diff = source === target ? 'no differences' : compactDiff(source, target);
+          return textResult(`Diff between "${sourceDocId}" and "${targetDocId}":\n${diff}`);
         }
 
         case 'apply_patch': {
@@ -680,7 +709,7 @@ Characters: ${info.characterCount}`
           throw new Error(`Unknown operation: ${operation}`);
       }
     } catch (error) {
-      throw new UserError(`document.${args.operation} failed: ${errorMessage(error)}`);
+      throw new UserError(`Error in document.${args.operation}: ${errorMessage(error)}`);
     }
   }
 };

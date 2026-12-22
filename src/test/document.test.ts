@@ -143,8 +143,8 @@ describe('document tool', () => {
         await run({ operation: 'compute_diff', sourceDocId: DOC, targetDocId: 'target' })
       );
       expect(text).toContain(`Diff between "${DOC}" and "target"`);
-      expect(text).toMatch(/Added: \d+ lines/);
-      expect(text).toMatch(/Modified: \d+ lines/);
+      expect(text).toContain('-L2 Line two');
+      expect(text).toContain('+L3 Extra');
     });
 
     test('identical documents have no differences', async () => {
@@ -152,9 +152,7 @@ describe('document tool', () => {
       const text = textOf(
         await run({ operation: 'compute_diff', sourceDocId: DOC, targetDocId: 'same' })
       );
-      expect(text).toContain('Added: 0 lines');
-      expect(text).toContain('Removed: 0 lines');
-      expect(text).toContain('Modified: 0 lines');
+      expect(text).toContain('no differences');
     });
 
     test('requires both document ids', async () => {

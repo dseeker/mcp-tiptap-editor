@@ -125,6 +125,15 @@ function tooLargeError(size: number): Error {
   return new Error(`File is too large: ${size} bytes (limit ${MAX_FILE_BYTES} bytes)`);
 }
 
+/** Strict decoding: a lossy one would rewrite bytes on save. The BOM is kept for the caller. */
+function decodeUtf8(bytes: Buffer, filePath: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error(`File "${filePath}" is not valid UTF-8; convert it before loading`);
+  }
+}
+
 /** Reads a file through a single no-follow descriptor, rejecting anything over MAX_FILE_BYTES. */
 export function readFileCapped(safePath: string): string {
   if (isDirectory(safePath))
@@ -142,7 +151,7 @@ export function readFileCapped(safePath: string): string {
       total += read;
     }
     if (total > MAX_FILE_BYTES) throw tooLargeError(total);
-    return buffer.subarray(0, total).toString('utf-8');
+    return decodeUtf8(buffer.subarray(0, total), safePath);
   } finally {
     closeSync(fd);
   }

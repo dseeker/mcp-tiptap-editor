@@ -2354,48 +2354,6 @@ class TipTapClient {
   // ============================================================================
 
   /**
-   * Compute line-level diff between two documents
-   * Returns added, removed, and modified lines
-   */
-  computeDiff(
-    sourceDocId: string,
-    targetDocId: string
-  ): {
-    added: Array<{ line: number; content: string }>;
-    removed: Array<{ line: number; content: string }>;
-    modified: Array<{ line: number; old: string; new: string }>;
-  } {
-    const sourceLines = this.getContent(sourceDocId, 'text').split('\n');
-    const targetLines = this.getContent(targetDocId, 'text').split('\n');
-
-    const added: Array<{ line: number; content: string }> = [];
-    const removed: Array<{ line: number; content: string }> = [];
-    const modified: Array<{ line: number; old: string; new: string }> = [];
-
-    // Simple line-by-line comparison
-    const maxLines = Math.max(sourceLines.length, targetLines.length);
-
-    for (let i = 0; i < maxLines; i++) {
-      const sourceLine = sourceLines[i];
-      const targetLine = targetLines[i];
-
-      if (sourceLine === undefined && targetLine !== undefined) {
-        // Line added in target
-        added.push({ line: i + 1, content: targetLine });
-      } else if (sourceLine !== undefined && targetLine === undefined) {
-        // Line removed in target
-        removed.push({ line: i + 1, content: sourceLine });
-      } else if (sourceLine !== targetLine) {
-        // Line modified
-        modified.push({ line: i + 1, old: sourceLine, new: targetLine });
-      }
-    }
-
-    log.info(`Diff computed: +${added.length} -${removed.length} ~${modified.length}`);
-    return { added, removed, modified };
-  }
-
-  /**
    * Get lines that have changed since a checkpoint
    * Uses document history to detect changes
    */

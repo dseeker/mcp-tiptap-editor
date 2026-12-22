@@ -45,25 +45,10 @@ async function initializeNodeLogger() {
     const path = await import('path');
     const fs = await import('fs');
 
-    // Get the project root directory (cross-platform with env override)
-    const projectRoot = process.env.MCP_LOG_PATH || process.cwd();
-    const logsDir = path.join(projectRoot, 'logs');
-
-    // Ensure logs directory exists
-    if (!fs.existsSync(logsDir)) {
-      fs.mkdirSync(logsDir, { recursive: true });
-    }
-
-    // Clear log files on startup for development
-    const errorLogPath = path.join(logsDir, 'error.log');
-    const combinedLogPath = path.join(logsDir, 'combined.log');
-
-    if (fs.existsSync(errorLogPath)) {
-      fs.writeFileSync(errorLogPath, '');
-    }
-    if (fs.existsSync(combinedLogPath)) {
-      fs.writeFileSync(combinedLogPath, '');
-    }
+    // File logs only on request; winston appends, so existing logs are never truncated
+    const logRoot = process.env.MCP_LOG_PATH;
+    const logsDir = logRoot ? path.join(logRoot, 'logs') : null;
+    if (logsDir) fs.mkdirSync(logsDir, { recursive: true });
 
     const winstonLogger = winston.createLogger({
       level: process.env.MCP_LOG_LEVEL || 'info',
@@ -72,24 +57,28 @@ async function initializeNodeLogger() {
         winston.format.errors({ stack: true }),
         winston.format.json()
       ),
-      defaultMeta: { service: 'mcp-workflowy-remote' },
-      transports: [
-        new winston.transports.File({
-          filename: path.join(logsDir, 'error.log'),
-          level: 'error'
-        }),
-        new winston.transports.File({
-          filename: path.join(logsDir, 'combined.log')
-        })
-      ]
+      defaultMeta: { service: 'tiptap-editor' },
+      transports: logsDir
+        ? [
+            new winston.transports.File({
+              filename: path.join(logsDir, 'error.log'),
+              level: 'error'
+            }),
+            new winston.transports.File({
+              filename: path.join(logsDir, 'combined.log')
+            })
+          ]
+        : []
     });
 
-    // If in development, also log to console
-    if (process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true') {
+    // Without log files, or in development, log to stderr (never stdout: it carries JSON-RPC)
+    const wantsConsole =
+      process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true';
+    if (!logsDir || wantsConsole) {
       winstonLogger.add(
         new winston.transports.Console({
           format: winston.format.combine(winston.format.colorize(), winston.format.simple()),
-          stderrLevels: ['error', 'warn', 'info', 'debug']
+          stderrLevels: Object.keys(winston.config.npm.levels)
         })
       );
     }

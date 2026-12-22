@@ -4,6 +4,7 @@ import { FastMCP, UserError } from 'fastmcp';
 import { confirmWithUser, type Confirmation } from '../elicitation.js';
 import log from '../utils/logger.js';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
+import { adaptArgs } from './document.js';
 import { recordSnapshot, clearRevHistory, getCachedText, cacheText } from './rev-history.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
@@ -125,7 +126,7 @@ export function wrapHandler(
   confirmation?: ConfirmationFor
 ) {
   return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
-    const { expect, ...args } = rawArgs ?? {};
+    const { expect, ...args } = adaptArgs(rawArgs ?? {});
     const documentId = args.documentId as string;
     const tracked = checkPreconditions(documentId, expect as Expect);
     const pending = confirmation?.(args as never);
