@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { tiptapGroupedTools } from './tiptap-grouped.js';
 import { FastMCP, UserError } from 'fastmcp';
+import { confirmWithUser, type Confirmation } from '../elicitation.js';
 import log from '../utils/logger.js';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { recordSnapshot, clearRevHistory, getCachedText, cacheText } from './rev-history.js';
@@ -19,12 +20,16 @@ function textAtCurrentRev(documentId: string): string {
 
 type ExecuteHandler = Parameters<FastMCP['addTool']>[0]['execute'];
 
+type ConfirmationFor = (args: never) => Confirmation | null;
+
 export interface ToolDefinition {
   name: string;
   description: string;
   inputSchema: z.ZodTypeAny;
   annotations?: Record<string, unknown>;
   handler: (args: never) => Promise<unknown>;
+  /** What the user must accept before the handler runs, or null */
+  confirmation?: ConfirmationFor;
 }
 
 const expectSchema = z
@@ -79,14 +84,40 @@ function appendFooter(result: unknown, footer: string): unknown {
   return result;
 }
 
-/** Adds `expect` preconditions and a revision footer around a tool handler */
-export function wrapHandler(handler: (args: never) => Promise<unknown>) {
+/** Checks `expect`; returns whether the call targets an existing document */
+function checkPreconditions(documentId: unknown, expect: Expect | undefined): boolean {
+  const tracked = documentExists(documentId);
+  if (expect && !tracked) throw new UserError('expect requires an existing documentId');
+  if (tracked && expect) checkExpectations(documentId, expect);
+  return tracked;
+}
+
+/** Identifies the document state; the hash also catches a document deleted and recreated */
+const documentState = (documentId: string): string | null =>
+  documentExists(documentId)
+    ? `${tiptapClient.getRevision(documentId)}:${tiptapClient.getContentHash(documentId)}`
+    : null;
+
+/** Asks the user; other calls may run meanwhile, so an answer about an outdated document is void */
+async function confirmUnchanged(documentId: string, confirmation: Confirmation): Promise<void> {
+  const asked = documentState(documentId);
+  await confirmWithUser(confirmation);
+  if (documentState(documentId) === asked) return;
+  confirmation.onRefused();
+  throw new UserError('document changed while waiting for confirmation');
+}
+
+/** Adds `expect` preconditions, user confirmation and a revision footer around a tool handler */
+export function wrapHandler(
+  handler: (args: never) => Promise<unknown>,
+  confirmation?: ConfirmationFor
+) {
   return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
     const { expect, ...args } = rawArgs ?? {};
-    const documentId = args.documentId;
-    const tracked = documentExists(documentId);
-    if (expect && !tracked) throw new UserError('expect requires an existing documentId');
-    if (tracked && expect) checkExpectations(documentId, expect as Expect);
+    const documentId = args.documentId as string;
+    const tracked = checkPreconditions(documentId, expect as Expect);
+    const pending = confirmation?.(args as never);
+    if (pending) await confirmUnchanged(documentId, pending);
     const before = tracked ? tiptapClient.getRevision(documentId) : 0;
     const linesBefore = tracked ? tiptapClient.getLineCount(documentId) : 0;
     const textBefore = tracked ? textAtCurrentRev(documentId) : '';
@@ -137,7 +168,7 @@ export function registerTools(server: FastMCP): void {
         openWorldHint: false,
         ...tool.annotations
       },
-      execute: wrapHandler(tool.handler) as unknown as ExecuteHandler
+      execute: wrapHandler(tool.handler, tool.confirmation) as unknown as ExecuteHandler
     });
   });
 

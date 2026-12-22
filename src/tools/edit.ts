@@ -8,7 +8,14 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
-import { bulkCommit, bulkPreview } from './bulk-edit.js';
+import type { Confirmation } from '../elicitation.js';
+import {
+  bulkCommit,
+  bulkPreview,
+  bulkQuestion,
+  commitConfirmation,
+  type BulkSpec
+} from './bulk-edit.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -202,6 +209,25 @@ const inputSchema = z.object({
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
 
+const bulkSpec = (args: Args): BulkSpec => ({
+  pattern: args.pattern,
+  replacement: args.replacement,
+  regex: args.regex ?? false,
+  caseSensitive: args.caseSensitive ?? false,
+  within: args.within
+});
+
+function confirmationFor(args: Args): Confirmation | null {
+  const { operation, documentId, token } = args;
+  if (operation === 'bulk_commit') return commitConfirmation(documentId, token, sectionBounds);
+  if (operation !== 'bulk' || args.dryRun !== false) return null;
+  const question = bulkQuestion(documentId, bulkSpec(args), sectionBounds);
+  return question ? { question, onRefused: () => {} } : null;
+}
+
+const editError = (operation: string, error: unknown) =>
+  new UserError(`Error in edit.${operation}: ${errorMessage(error)}`);
+
 export const editTool = {
   name: 'edit',
   description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units).
@@ -213,6 +239,15 @@ e.g. {operation:"replace_unique",find:"teh cat",with:"the cat",within:"Intro",ex
 Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
 
   inputSchema,
+
+  confirmation: (args: Args): Confirmation | null => {
+    requireParams('edit', args, REQUIRED);
+    try {
+      return confirmationFor(args);
+    } catch (error) {
+      throw editError(args.operation, error);
+    }
+  },
 
   handler: async (args: Args) => {
     requireParams('edit', args, REQUIRED);
@@ -378,14 +413,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
         }
 
         case 'bulk': {
-          const spec = {
-            pattern: args.pattern,
-            replacement: args.replacement,
-            regex: args.regex ?? false,
-            caseSensitive: args.caseSensitive ?? false,
-            within: args.within
-          };
-          const text = bulkPreview(documentId, spec, args.maxPreview ?? 3, sectionBounds);
+          const text = bulkPreview(documentId, bulkSpec(args), args.maxPreview ?? 3, sectionBounds);
           if (args.dryRun === false && !text.startsWith('0 matches')) {
             const applied = bulkCommit(documentId, text.split('token: ')[1], sectionBounds);
             return { content: [{ type: 'text', text: applied }] };
@@ -402,7 +430,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
           throw new Error(`Unknown operation: ${operation}`);
       }
     } catch (error) {
-      throw new UserError(`Error in edit.${args.operation}: ${errorMessage(error)}`);
+      throw editError(args.operation, error);
     }
   }
 };

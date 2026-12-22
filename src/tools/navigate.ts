@@ -86,7 +86,7 @@ function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-function buildOutline(documentId: string, maxDepth = 6): string {
+export function buildOutline(documentId: string, maxDepth = 6): string {
   const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
   const toc = tiptapClient.getTableOfContents(documentId);
   const totalWords = countWords(lines.join(' '));

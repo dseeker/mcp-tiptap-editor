@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import vm from 'node:vm';
 import { UserError } from 'fastmcp';
+import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 import { buildRegex, escapeRegex } from './search.js';
 
@@ -9,6 +10,10 @@ const MAX_MATCHES = 10_000;
 const MAX_TOKENS = 20;
 const TOKEN_TTL_MS = 10 * 60 * 1000;
 const SAMPLE_RADIUS = 30;
+// Ask the user from 50 changed matches, or from 10 when they reach 25% of the line count.
+const CONFIRM_ALWAYS_MATCHES = 50;
+const CONFIRM_DENSE_MATCHES = 10;
+const CONFIRM_DENSE_SHARE = 0.25;
 
 export interface BulkSpec {
   pattern: string;
@@ -165,14 +170,52 @@ export function bulkPreview(
   return `${hits.length} matches in ${lineCount(hits)} lines (dry run)\n${samples}\ntoken: ${token}`;
 }
 
-export function bulkCommit(documentId: string, token: string, sectionBounds: Bounds): string {
+function findPreview(documentId: string, token: string): Stored | null {
   const entry = previews.get(token);
-  if (!entry || entry.documentId !== documentId || Date.now() - entry.createdAt > TOKEN_TTL_MS) {
+  if (!entry || entry.documentId !== documentId) return null;
+  return Date.now() - entry.createdAt > TOKEN_TTL_MS ? null : entry;
+}
+
+function isStale(entry: Stored): boolean {
+  const text = tiptapClient.getContent(entry.documentId, 'text') as string;
+  return tiptapClient.getRevision(entry.documentId) !== entry.rev || hashOf(text) !== entry.hash;
+}
+
+const isChange = (h: Hit) => h.lineText.slice(h.index, h.index + h.length) !== h.replacement;
+
+/** Question to ask before applying `spec`; null if it changes too little to bother the user. */
+export function bulkQuestion(
+  documentId: string,
+  spec: BulkSpec,
+  sectionBounds: Bounds
+): string | null {
+  const changes = scan(documentId, spec, sectionBounds).filter(isChange).length;
+  const share = changes / tiptapClient.getLineCount(documentId);
+  const isLarge =
+    changes >= CONFIRM_ALWAYS_MATCHES ||
+    (changes >= CONFIRM_DENSE_MATCHES && share >= CONFIRM_DENSE_SHARE);
+  return isLarge ? `Replace ${changes} matches in ${documentId}?` : null;
+}
+
+/** Confirmation for a commit; null if it is small or would be refused anyway. */
+export function commitConfirmation(
+  documentId: string,
+  token: string,
+  sectionBounds: Bounds
+): Confirmation | null {
+  const entry = findPreview(documentId, token);
+  if (!entry || !tiptapClient.listDocuments().includes(documentId) || isStale(entry)) return null;
+  const question = bulkQuestion(documentId, entry.spec, sectionBounds);
+  return question ? { question, onRefused: () => previews.delete(token) } : null;
+}
+
+export function bulkCommit(documentId: string, token: string, sectionBounds: Bounds): string {
+  const entry = findPreview(documentId, token);
+  if (!entry) {
     previews.delete(token);
     throw new UserError('unknown or expired token; run edit.bulk with dryRun first');
   }
-  const current = tiptapClient.getContent(documentId, 'text') as string;
-  if (tiptapClient.getRevision(documentId) !== entry.rev || hashOf(current) !== entry.hash) {
+  if (isStale(entry)) {
     previews.delete(token);
     throw new UserError('document changed since preview; run dryRun again');
   }

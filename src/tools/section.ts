@@ -155,10 +155,13 @@ function insertAt(lines: string[], line: number, chunk: string[]): string[] {
   return joinChunks(lines.slice(0, line - 1), chunk, lines.slice(line - 1));
 }
 
+export function sectionText(documentId: string, path: string, bodyOnly = false): string {
+  const all = sectionLines(documentId, resolve(documentId, path));
+  return (bodyOnly ? all.slice(1) : all).join('\n');
+}
+
 function get(args: Args) {
-  const section = resolve(args.documentId, args.path);
-  const all = sectionLines(args.documentId, section);
-  const text = (args.bodyOnly ? all.slice(1) : all).join('\n');
+  const text = sectionText(args.documentId, args.path, args.bodyOnly);
   const body = text.length > MAX_GET_CHARS ? `${text.slice(0, MAX_GET_CHARS)}\n[truncated]` : text;
   return reply(body);
 }

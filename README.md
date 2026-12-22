@@ -463,6 +463,27 @@ The server uses the following TipTap extensions:
 
 Additional extensions can be enabled as needed.
 
+### Resources and elicitation
+Both are optional protocol features; `tools/list` is unaffected.
+
+Read-only resources (reads never change the revision; URL-encode ids and paths; `documentId` supports completion):
+- `tiptap://documents` - open document ids with line counts
+- `tiptap://doc/{documentId}` - full text
+- `tiptap://doc/{documentId}/outline` - same output as `navigate.outline`
+- `tiptap://doc/{documentId}/section/{path}` - section body without its heading line, e.g. `/section/Parent%20%3E%20Child`
+
+The full text and section resources stop at 20,000 characters and end with a `[truncated at 20000 chars; ...]` line; use `document.read` for the rest. The outline is never cut. A literal `%` in an id or heading must be written `%25` (`/section/100%25%20done`): a raw `%` fails in fastmcp before the server sees the request.
+
+Subscriptions are not offered: fastmcp 3 cannot advertise `resources.subscribe`.
+
+Elicitation: `edit.bulk_commit` and `edit.bulk` with `dryRun:false` ask the user to confirm when they change 50 or more matches, or 10 or more matches that amount to at least 25% of the document's line count. Matches whose replacement equals the matched text do not count.
+- **Fail closed**: if the client declared the `elicitation` capability, only an explicit yes applies the edit. Decline, cancel, a client error, a disconnect, a malformed answer or no answer in time fails with `commit not confirmed` and changes nothing. The token is spent, so run the preview again to retry.
+- **Timeout**: 45 s; set `TIPTAP_ELICIT_TIMEOUT_MS` to change it. Keep it below the client's tool-call timeout.
+- **No capability**: if the client did not declare `elicitation`, the edit proceeds without a prompt. The same applies if the session is still unknown 5 s after the call (fastmcp announces it only once the client has answered `roots/list`).
+- **Edits while waiting**: if the document changes before the user answers, the call fails with `document changed while waiting for confirmation`.
+- **`execute_sequence`** asks once, before any step runs, counting matches in the document as it is at that moment; matches that earlier steps would add or remove are not foreseen. A `bulk_commit` after a step that edits the document is rejected up front, because its token would be stale.
+- **Known limit**: cancelling the tool call while the prompt is open is not detected (fastmcp 3.35 does not pass on the abort signal). The edit still needs an explicit yes, and the prompt ends at the timeout.
+
 ## Roadmap
 
 Based on a review against the MCP spec (revision 2025-11-25, checked from memory, re-verify against current docs before implementing) and a TipTap coverage analysis (installed: TipTap 2.27.3, fastmcp 1.27.7).
@@ -520,19 +541,19 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0, A, B and C are done; Phase D is partly done (`data` tool for tables and lists, CI matrix, bundle diet). 11 tools, 664 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), minified bundle 3.6 MB, no JSDOM. Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Benchmark: `bun scripts/eval/bench.ts` (see "Measuring token savings").
-Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; autofix that changes thousands of lines on a 30k-line doc takes ~8s (not reproduced on the headless engine, which removed the DOM cost; re-measure before treating as open); Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
-Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, and `tools/list` has no headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
+Phases 0-C done; Phase D done except skipped templates. 11 tools, 710 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), bundle 3.6 MB, headless ProseMirror engine (no JSDOM). Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Resources and fail-closed elicitation for large bulk commits are in (see "Resources and elicitation"). Benchmark: `bun scripts/eval/bench.ts`.
+Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; resource subscriptions unavailable in fastmcp 3; cancelling a tool call while an elicitation prompt is open cannot be detected; a `bulk dryRun:false` step inside a sequence is sized against the pre-sequence document; Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
+Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, no `tools/list` headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
 Next, in order:
-1. MCP resources (`tiptap://doc/{id}`, outline, section) and elicitation for destructive bulk commits, only if target clients support them.
-2. Benchmark with a caching-client baseline to bound the real-world saving.
-3. Setext headings; make `history.revert` one undoable step.
+1. Benchmark with a caching-client baseline to bound the real-world saving.
+2. Setext headings; make `history.revert` one undoable step; revision snapshot for cross-document section targets.
+3. Real-client validation (Claude Desktop / Claude Code transcripts) to tune descriptions and find missing operations.
 
 ### Phase D - Data operations and surface
 - [x] Tables and lists as data ops: `data` tool (`table_get`, `set_cell`, `add_row`, `delete_row`, `sort_by`, `list_add_item`, `list_toggle_task`, `list_sort`)
 - [-] Templates and placeholder fill: skipped (`section.duplicate` + `edit.bulk` cover it; no `tools/list` headroom)
-- [ ] MCP resources (`tiptap://doc/{id}`, `/outline`, `/section/{path}`) with subscriptions; client support is uneven, so secondary
-- [ ] Elicitation to confirm destructive bulk commits
+- [x] MCP resources (`tiptap://documents`, `tiptap://doc/{id}`, `/outline`, `/section/{path}`); no subscriptions (fastmcp 3 cannot advertise them)
+- [x] Elicitation to confirm large `edit.bulk_commit` and `edit.bulk` `dryRun:false` calls (see "Resources and elicitation")
 - [x] Bundle diet (13.1 -> 3.6 MB: minify + headless engine without jsdom) and Node 18/20/22 CI matrix
 
 ### Cut (no token win or out of scope)

@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
+import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 
 // Import all grouped tools for execution
@@ -68,6 +69,7 @@ type Args = Omit<z.infer<typeof inputSchema>, 'mode' | 'atomic'> & {
   atomic?: boolean;
 }; // required params are checked at runtime
 
+type Step = Args['operations'][number];
 type Params = Record<string, unknown>;
 type Pos = { line: number; column: number };
 type Expect = { rev?: number; text?: string };
@@ -173,6 +175,65 @@ function checkStepExpect(documentId: string, expect: Expect | undefined, step: n
 
 const READ_OPS = /^(get_|extract_)/;
 
+/** Operations that edit the document; `format` is left out because all of its operations do */
+const MUTATING_OPS: Record<string, readonly string[]> = {
+  document: ['create', 'set_content', 'load_from_file', 'delete'],
+  edit: [
+    'insert_text',
+    'delete_range',
+    'replace_range',
+    'replace_all',
+    'insert_lines',
+    'delete_lines',
+    'move_lines',
+    'replace_unique',
+    'insert_before',
+    'insert_after',
+    'bulk_commit'
+  ],
+  clipboard: ['cut_text', 'paste_text', 'cut_block', 'paste_block'],
+  history: ['undo', 'redo', 'revert'],
+  search: ['format_matches', 'delete_matches'],
+  navigate: ['move_block'],
+  structure: ['auto_format_code', 'update_toc'],
+  section: ['replace_body', 'delete', 'move', 'swap', 'rename', 'concat']
+};
+
+function isMutating(documentId: string, { tool, operation, params = {} }: Step): boolean {
+  switch (`${tool}.${operation}`) {
+    case 'edit.bulk':
+      return params.dryRun === false;
+    case 'document.apply_patch':
+      return params.dryRun !== true;
+    case 'structure.validate':
+      return params.autofix === true;
+    case 'section.duplicate':
+      return !params.toDocumentId || params.toDocumentId === documentId;
+    default:
+      return tool === 'format' || (MUTATING_OPS[tool]?.includes(operation) ?? false);
+  }
+}
+
+/** 1-based bulk_commit step that follows an edit, which always makes its token stale; 0 if none */
+function staleCommitStep(documentId: string, steps: Step[]): number {
+  const firstEdit = steps.findIndex((step) => isMutating(documentId, step));
+  if (firstEdit < 0) return 0;
+  const isCommit = (s: Step, i: number) =>
+    i > firstEdit && s.tool === 'edit' && s.operation === 'bulk_commit';
+  return steps.findIndex(isCommit) + 1;
+}
+
+/** Judged on the current document; a step that is invalid now is left to fail (or not) in its turn */
+function stepConfirmation(documentId: string, step: Step): Confirmation | null {
+  if (step.tool !== 'edit') return null;
+  try {
+    const args = { ...step.params, documentId, operation: step.operation };
+    return editTool.confirmation(args as never);
+  } catch {
+    return null;
+  }
+}
+
 export const sequenceTool = {
   name: 'execute_sequence',
   description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
@@ -180,10 +241,29 @@ Default mode aborts on first error (document may be partially modified; use hist
 
   inputSchema,
 
+  /** Everything the steps would ask, in one prompt up front, so no step waits inside the batch */
+  confirmation: ({ documentId, operations }: Args): Confirmation | null => {
+    if (!Array.isArray(operations) || staleCommitStep(documentId, operations)) return null;
+    const pending = operations
+      .map((step) => stepConfirmation(documentId, step))
+      .filter((c): c is Confirmation => c !== null);
+    if (pending.length === 0) return null;
+    return {
+      question: pending.map((c) => c.question).join('\n'),
+      onRefused: () => pending.forEach((c) => c.onRefused())
+    };
+  },
+
   handler: async (args: Args) => {
     const { documentId, operations } = args;
     if (!Array.isArray(operations)) {
       throw new UserError('execute_sequence requires: operations (array)');
+    }
+    const staleStep = staleCommitStep(documentId, operations);
+    if (staleStep) {
+      throw new UserError(
+        `step ${staleStep}: bulk_commit cannot follow a step that edits the document (its token would be stale); commit first or in a separate call`
+      );
     }
     const mapped = args.mode === 'mapped';
     const atomic = args.atomic ?? mapped;

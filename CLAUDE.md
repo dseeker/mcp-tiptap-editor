@@ -38,7 +38,8 @@ This project uses **local MCP STDIO transport only**. All Cloudflare Workers and
 
 **Main Server** (`src/index.ts`):
 - FastMCP server with STDIO transport
-- Registers TipTap tools
+- Registers TipTap tools, prompts (`src/prompts.ts`) and read-only resources (`src/resources.ts`)
+- Large `edit.bulk_commit` calls ask the user through MCP elicitation (`src/elicitation.ts`)
 - No authentication (local only)
 
 ### Key Design Decisions
@@ -89,20 +90,13 @@ Tests should cover:
 ## Key Dependencies
 
 **Runtime**:
-- `@tiptap/core` - Core TipTap editor
-- `@tiptap/pm` - ProseMirror library
-- `@tiptap/starter-kit` - Basic extensions (paragraph, heading, bold, italic, etc.)
+- `@tiptap/pm` - ProseMirror libraries (model, state, transform, history)
 - `fastmcp` - MCP server framework
 - `zod` - Schema validation
 
-**Editor Extensions Used**:
-- StarterKit (Document, Paragraph, Text, Heading, Bold, Italic, Strike, etc.)
-- TextAlign
-- Placeholder
-
 ## Tool Categories
 
-10 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
+11 grouped MCP tools. Each is called with an `operation` param (see `src/tools/tiptap-grouped.ts`; README has full operation lists):
 
 - `document` - create, set_content, load, save, read (windowed/heading), get_content, get_info, list, delete, changes (since rev), compute_diff, apply_patch (unified diff by context, `dryRun`)
 - `edit` - insert_text, delete_range, replace_range, replace_all, replace_unique, insert_before/after (`within` heading path), bulk + bulk_commit (preview token), get_text_range, get_lines, insert_lines, delete_lines, move_lines
@@ -112,9 +106,8 @@ Tests should cover:
 - `structure` - get_toc, get_hierarchy, extract_code/links/images, validate (`autofix`), auto_format_code, update_toc, get_statistics
 - `section` - get, replace_body, delete, move, duplicate, swap, rename (fixes `#slug` links), concat, split_by_heading; heading-path addressing, cross-document via `toDocumentId`
 - `format` - styles, headings, lists, quotes, case conversions, sort/dedupe lines, whitespace, comments
-- `section` - get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading (by heading path)
 - `data` - markdown tables/lists as data: table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort
-- `history` - undo, redo, get_history
+- `history` - undo, redo, get_history, checkpoint, revert, list_checkpoints, diff
 - `execute_sequence` - batch operations atomically; `mode:'mapped'` makes all coordinates refer to the original document
 
 ## Position Coordinate System
