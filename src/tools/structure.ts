@@ -9,7 +9,7 @@ import type { HeadingNode, Range } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
-import { literalFlags } from '../tiptap/literal.js';
+import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -31,6 +31,7 @@ function mapOutsideFences(lines: string[], fn: (line: string, index: number) => 
 }
 
 const isBlank = (line: string | undefined) => line !== undefined && line.trim() === '';
+const isEmpty = (line: string | undefined) => line === '' || line === '\r';
 
 function continuesParagraph(lines: string[], index: number): boolean {
   const next = lines[index + 1];
@@ -39,8 +40,9 @@ function continuesParagraph(lines: string[], index: number): boolean {
 
 function trimTrailing(lines: string[], counts: FixCounts): string[] {
   return mapOutsideFences(lines, (line, i) => {
-    if (HARD_BREAK.test(line) && continuesParagraph(lines, i)) return line;
-    const trimmed = line.replace(/\s+$/, '');
+    const body = line.replace(/\r$/, '');
+    if (HARD_BREAK.test(body) && continuesParagraph(lines, i)) return line;
+    const trimmed = body.replace(/\s+$/, '') + line.slice(body.length);
     if (trimmed !== line) counts['trailing-ws']++;
     return trimmed;
   });
@@ -75,7 +77,8 @@ function normalizeListMarkers(lines: string[], counts: FixCounts): string[] {
 function collapseBlankLines(lines: string[], counts: FixCounts): string[] {
   const inText = literalFlags(lines).map((code) => !code);
   return lines.filter((line, i) => {
-    const redundant = inText[i] && line === '' && i > 0 && lines[i - 1] === '' && inText[i - 1];
+    // Keep the last of a run: it may be the '' after the final line break
+    const redundant = inText[i] && isEmpty(line) && isEmpty(lines[i + 1]) && inText[i + 1];
     if (redundant) counts['blank-lines']++;
     return !redundant;
   });
@@ -86,15 +89,16 @@ function padHeadings(lines: string[], counts: FixCounts): string[] {
   const headings = parseHeadings(lines).filter((h) => !literal[h.index]);
   const starts = new Set(headings.map((h) => h.index));
   const ends = new Set(headings.map((h) => h.endIndex));
+  const blank = lineEnding(lines);
   const out: string[] = [];
   lines.forEach((line, i) => {
-    if (starts.has(i) && out.length > 0 && out[out.length - 1] !== '') {
-      out.push('');
+    if (starts.has(i) && out.length > 0 && !isEmpty(out[out.length - 1])) {
+      out.push(blank);
       counts['heading-spacing']++;
     }
     out.push(line);
-    if (ends.has(i) && i + 1 < lines.length && lines[i + 1] !== '') {
-      out.push('');
+    if (ends.has(i) && i + 1 < lines.length && !isEmpty(lines[i + 1])) {
+      out.push(blank);
       counts['heading-spacing']++;
     }
   });
@@ -104,7 +108,8 @@ function padHeadings(lines: string[], counts: FixCounts): string[] {
 function ensureTrailingNewline(lines: string[], counts: FixCounts): string[] {
   if (lines.length === 0 || lines[lines.length - 1] === '') return lines;
   counts['final-newline']++;
-  return [...lines, ''];
+  const last = lines[lines.length - 1].replace(/\r$/, '') + lineEnding(lines);
+  return [...lines.slice(0, -1), last, ''];
 }
 
 function findHeadingJumps(lines: string[]): number[] {

@@ -23,6 +23,9 @@ interface Block {
   listIndent: number;
   closes(body: string): boolean;
   fence?: Fence;
+  /** What to call a non-fence block that is never closed */
+  name?: string;
+  open?: number;
 }
 
 interface State {
@@ -39,6 +42,14 @@ const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 const FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
 const RAW_HTML = /^<(pre|script|style|textarea)(\s|>|$)/i;
 const RAW_HTML_END = /<\/(pre|script|style|textarea)>/i;
+const ATX_HEADING = /^ {0,3}#{1,6}(\s|$)/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
+
+/** '\r' when most line breaks are CRLF: what to append to a generated line. */
+export function lineEnding(lines: string[]): '\r' | '' {
+  const crlf = lines.slice(0, -1).filter((line) => line.endsWith('\r')).length;
+  return crlf * 2 > lines.length - 1 ? '\r' : '';
+}
 
 const indentOf = (body: string): number => /^[ \t]*/.exec(body)![0].replace(/\t/g, '    ').length;
 
@@ -67,9 +78,24 @@ function closesFence(fence: Fence): (body: string) => boolean {
   };
 }
 
+/**
+ * A '$$' followed by text is prose unless a line ending in '$$' follows within the paragraph;
+ * a bare '$$' always opens a block.
+ */
+function opensMath(lines: string[], index: number, start: string): boolean {
+  if (start.trimEnd() === '$$') return true;
+  for (let i = index + 1; i < lines.length; i++) {
+    const body = lines[i].replace(QUOTE_PREFIX, '').trimEnd();
+    if (body === '') return false;
+    if (body.includes('$$')) return body.endsWith('$$');
+  }
+  return false;
+}
+
 /** The multi-line block opened by this line, or 'line' when the line alone is literal. */
 function openBlock(
   body: string,
+  lines: string[],
   index: number,
   list: number | null
 ): Omit<Block, 'depth' | 'listIndent'> | 'line' | null {
@@ -77,13 +103,17 @@ function openBlock(
   if (fence) return { fence, closes: closesFence(fence) };
   const start = body.trimStart();
   if (start.startsWith('<!--')) {
-    return start.includes('-->', 4) ? null : { closes: (b) => b.includes('-->') };
+    if (start.includes('-->', 4)) return null;
+    return { name: 'comment', closes: (b) => b.includes('-->') };
   }
   if (RAW_HTML.test(start)) {
-    return RAW_HTML_END.test(start) ? 'line' : { closes: (b) => RAW_HTML_END.test(b) };
+    if (RAW_HTML_END.test(start)) return 'line';
+    return { name: 'html block', closes: (b) => RAW_HTML_END.test(b) };
   }
   if (start.startsWith('$$')) {
-    return start.includes('$$', 2) ? 'line' : { closes: (b) => b.includes('$$') };
+    if (start.includes('$$', 2)) return 'line';
+    if (!opensMath(lines, index, start)) return null;
+    return { name: 'math block', closes: (b) => b.includes('$$') };
   }
   return null;
 }
@@ -95,7 +125,13 @@ function trackList(state: State, body: string): void {
 }
 
 /** Feed one line outside any block; returns true when it is literal. */
-function scanText(state: State, body: string, index: number, depth: number): boolean {
+function scanText(
+  state: State,
+  body: string,
+  lines: string[],
+  index: number,
+  depth: number
+): boolean {
   if (body.trim() === '') {
     state.codeMayStart = true;
     return false;
@@ -107,13 +143,17 @@ function scanText(state: State, body: string, index: number, depth: number): boo
     return true;
   }
   state.inIndentedCode = false;
-  trackList(state, body);
-  state.codeMayStart = /^ {0,3}#{1,6}(\s|$)/.test(body);
-  const opened = openBlock(body, index, state.list);
+  const heading = ATX_HEADING.test(body);
+  // A heading or thematic break left of the item's content ends the list
+  if ((heading || THEMATIC_BREAK.test(body)) && indent < (state.list ?? Infinity))
+    state.list = null;
+  else trackList(state, body);
+  state.codeMayStart = heading;
+  const opened = openBlock(body, lines, index, state.list);
   if (opened === null) return false;
   if (opened !== 'line') {
     const inList = state.list !== null && indent >= 2 && indent >= state.list;
-    state.block = { ...opened, depth, listIndent: inList ? state.list! : 0 };
+    state.block = { ...opened, depth, listIndent: inList ? state.list! : 0, open: index };
   }
   return true;
 }
@@ -123,9 +163,9 @@ const leavesContainer = (block: Block, body: string, depth: number): boolean =>
   depth < block.depth || (body.trim() !== '' && indentOf(body) < block.listIndent);
 
 function frontMatterEnd(lines: string[]): number {
-  if (lines[0]?.trimEnd() !== '---') return 0;
+  if (lines[0]?.trimEnd() !== '---' || !lines[1]?.trim()) return 0;
   const end = lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line));
-  return end === -1 ? lines.length : end + 1;
+  return end + 1;
 }
 
 /** Blank lines between two lines of one indented code block belong to it. */
@@ -135,7 +175,12 @@ function includeInnerBlanks(lines: string[], literal: boolean[], index: number):
   if (i >= 0 && literal[i]) literal.fill(true, i + 1, index);
 }
 
-export function scanLiteral(source: string[]): { literal: boolean[]; fences: Fence[] } {
+export function scanLiteral(source: string[]): {
+  literal: boolean[];
+  fences: Fence[];
+  /** A top-level comment, html or math block still open at the end of the document */
+  unclosed?: { line: number; name: string };
+} {
   // The '\r' of a CRLF ending would keep fences from being recognised
   const lines = source.map((line) => line.replace(/\r$/, ''));
   const literal = lines.map(() => false);
@@ -163,13 +208,15 @@ export function scanLiteral(source: string[]): { literal: boolean[]; fences: Fen
       continue;
     }
     const continuesCode = state.inIndentedCode;
-    literal[i] = scanText(state, body, i, depth);
+    literal[i] = scanText(state, body, lines, i, depth);
     if (literal[i] && continuesCode && state.inIndentedCode) includeInnerBlanks(lines, literal, i);
     if (state.block && (state.block as Block).fence) fences.push((state.block as Block).fence!);
   }
   const last = state.block as Block | null;
-  if (last?.fence && last.depth === 0 && last.listIndent === 0) last.fence.unterminated = true;
-  return { literal, fences };
+  const topLevel = last?.depth === 0 && last.listIndent === 0;
+  if (topLevel && last.fence) last.fence.unterminated = true;
+  const unclosed = topLevel && last.name ? { line: last.open!, name: last.name } : undefined;
+  return { literal, fences, unclosed };
 }
 
 export const literalFlags = (lines: string[]): boolean[] => scanLiteral(lines).literal;

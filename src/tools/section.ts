@@ -8,7 +8,7 @@ import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
-import { literalFlags } from '../tiptap/literal.js';
+import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -178,11 +178,14 @@ const startsWithSetext = (lines: string[]) => {
   return h?.index === 0 && h.endIndex > 0;
 };
 
+/** A generated blank line, ending like the line above it. */
+const blankAfter = (lines: string[]) => (lines[lines.length - 1]?.endsWith('\r') ? '\r' : '');
+
 /** Concatenates line groups; text directly above a setext heading would become part of it. */
 function stitch(...parts: string[][]): string[] {
   return parts.reduce<string[]>((out, part) => {
     const merges = out.length > 0 && !isBlank(out[out.length - 1]) && startsWithSetext(part);
-    return out.concat(merges ? [''] : [], part);
+    return out.concat(merges ? [blankAfter(out)] : [], part);
   }, []);
 }
 
@@ -200,7 +203,7 @@ function spaced(...parts: string[][]): string[] {
   return parts.reduce<string[]>((out, part) => {
     if (out.length === 0 || part.length === 0) return out.concat(part);
     const touching = !isBlank(out[out.length - 1]) && !isBlank(part[0]);
-    return out.concat(touching ? [''] : [], part);
+    return out.concat(touching ? [blankAfter(out)] : [], part);
   }, []);
 }
 
@@ -216,7 +219,7 @@ function without(lines: string[], s: Section, keepTail: boolean): string[] {
 function insert(lines: string[], index: number, chunk: string[], gap: string[]) {
   const atEnd = index >= lines.length;
   const head = atEnd ? trimBlankEnd(lines) : lines.slice(0, index);
-  const separator = gap.length > 0 ? gap : [''];
+  const separator = gap.length > 0 ? gap : [blankAfter(head)];
   // Appending repeats the section's own blank run; elsewhere the blanks above `index` stay as they are
   const before = atEnd && head.length > 0 ? [...head, ...separator, ...chunk] : spaced(head, chunk);
   const after = atEnd ? blankTail(lines) : [...separator, ...lines.slice(index)];
@@ -237,8 +240,8 @@ function get(args: Args) {
 }
 
 /** The new body between the old body's leading and trailing blank runs. */
-function reframed(old: string[], text: string): string[] {
-  const lines = text.split('\n');
+function reframed(old: string[], text: string, ending: string): string[] {
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, '') + ending);
   const body = trimBlankEnd(lines.slice(leadingBlanks(lines).length));
   const lead = old.every(isBlank) ? [] : leadingBlanks(old);
   const trail = blankTail(old);
@@ -248,8 +251,14 @@ function reframed(old: string[], text: string): string[] {
 function replaceBody(args: Args) {
   const s = resolve(args.documentId, args.path);
   const { lines, eol } = bodyOf(args.documentId);
-  const body = reframed(lines.slice(s.headingEnd, s.end), args.text);
-  save(args.documentId, stitch(lines.slice(0, s.headingEnd), body, lines.slice(s.end)), eol);
+  const ending = lineEnding(linesOf(args.documentId));
+  // An unterminated last line is ended for the edit and unterminated again afterwards
+  const open = !eol && ending !== '';
+  if (open) lines[lines.length - 1] = lines[lines.length - 1].replace(/\r?$/, ending);
+  const body = reframed(lines.slice(s.headingEnd, s.end), args.text, ending);
+  const out = stitch(lines.slice(0, s.headingEnd), body, lines.slice(s.end));
+  if (open) out[out.length - 1] = out[out.length - 1].replace(/\r$/, '');
+  save(args.documentId, out, eol);
   const count = trimBlankEnd(body.slice(leadingBlanks(body).length)).length;
   return reply(`replaced body of ${describe(s)} (${count} lines)`);
 }

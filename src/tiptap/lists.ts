@@ -30,12 +30,14 @@ function followParent(stack: Frame[], line: string, indent: number): string | nu
  * null leaves a line without a marker alone.
  */
 export function convertItems(
-  lines: string[],
+  source: string[],
   literal: boolean[],
   target: (marker: string | undefined) => ListType | null
 ): string[] {
   const stack: Frame[] = [];
-  return lines.map((line, i) => {
+  // '.' and '$' in ITEM stop at the '\r' of a CRLF ending: match without it, then put it back
+  const lines = source.map((line) => line.replace(/\r$/, ''));
+  const converted = lines.map((line, i) => {
     if (line.trim() === '') return line;
     const indent = line.length - line.trimStart().length;
     const item = literal[i] || THEMATIC_BREAK.test(line) ? null : ITEM.exec(line);
@@ -62,4 +64,5 @@ export function convertItems(
     });
     return ' '.repeat(newIndent) + marker + gap + (item ? (item[4] ?? '') : line.trimStart());
   });
+  return converted.map((line, i) => line + source[i].slice(lines[i].length));
 }

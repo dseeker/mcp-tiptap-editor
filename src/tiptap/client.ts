@@ -13,7 +13,7 @@ import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.j
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
 import { slugs, withoutLinks } from '../utils/slug.js';
-import { fenceContent, literalFlags, maskInlineCode, scanLiteral } from './literal.js';
+import { fenceContent, lineEnding, literalFlags, maskInlineCode, scanLiteral } from './literal.js';
 import { convertItems, type ListType } from './lists.js';
 
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
@@ -155,7 +155,8 @@ const isSetext = (h: ParsedHeading): boolean => h.endIndex > h.index;
 
 /** Lines of a setext heading at a new level: the underline is adapted for h1/h2, else it becomes ATX. */
 function setextAtLevel(lines: string[], h: ParsedHeading, level: number): string[] {
-  if (level > 2) return [`${'#'.repeat(level)} ${h.text}`];
+  const eol = lines[h.endIndex].endsWith('\r') ? '\r' : '';
+  if (level > 2) return [`${'#'.repeat(level)} ${h.text}${eol}`];
   const underline = lines[h.endIndex].replace(/[=-]/g, level === 1 ? '=' : '-');
   return [...lines.slice(h.index, h.endIndex), underline];
 }
@@ -2141,7 +2142,11 @@ class TipTapClient {
     const blank = lines.map((line, i) => !literal[i] && line.trim() === '');
     const next = lines.map((line, i) => {
       if (!blank[i]) return line;
-      return blank[i - 1] ? null : '';
+      if (blank[i - 1]) return null;
+      // The kept line ends like the last of its run, which may be the end of the document
+      let last = i;
+      while (blank[last + 1]) last++;
+      return lines[last].endsWith('\r') ? '\r' : '';
     });
 
     this.applyLineChanges(documentId, lines, next);
@@ -2154,7 +2159,10 @@ class TipTapClient {
   trimTrailingWhitespace(documentId: string): void {
     const lines = (this.getContent(documentId, 'text') as string).split('\n');
     const literal = literalFlags(lines);
-    const next = lines.map((line, i) => (literal[i] ? line : line.trimEnd()));
+    const next = lines.map((line, i) => {
+      if (literal[i]) return line;
+      return line.trimEnd() + (line.endsWith('\r') ? '\r' : '');
+    });
 
     this.applyLineChanges(documentId, lines, next);
     log.info(`Trimmed trailing whitespace in document ${documentId}`);
@@ -2206,7 +2214,7 @@ class TipTapClient {
 
     for (let i = 0; i < lines.length; i++) {
       if (literal[i]) continue;
-      const line = lines[i];
+      const line = stripCR(lines[i]);
 
       // Find inline links (matched outside code spans, read from the original line)
       for (const match of maskInlineCode(line).matchAll(inlineLinkRegex)) {
@@ -2300,8 +2308,18 @@ class TipTapClient {
       throw new TipTapError('Document has no headings to list');
     }
 
+    const eol = lineEnding(lines);
     if (!old) {
-      this.insertLines(documentId, insertLine, [title, '', ...entries, '']);
+      const block = [title, '', ...entries, ''].map((line) => line + eol);
+      const last = lines.length;
+      if (eol && insertLine > last && !lines[last - 1].endsWith(eol)) {
+        // Appending after an unterminated line: it gets the break, the new last line does not
+        const ended = [lines[last - 1], ...block].map((line) => stripCR(line) + eol);
+        ended[ended.length - 1] = '';
+        this.replaceLines(documentId, last, last, ended);
+      } else {
+        this.insertLines(documentId, insertLine, block);
+      }
       log.info(`Inserted TOC at line ${insertLine} with ${entries.length} headings`);
       return insertLine;
     }
@@ -2381,7 +2399,7 @@ class TipTapClient {
     const lines = content.split('\n');
     const errors: Array<{ line: number; message: string }> = [];
 
-    const { literal, fences } = scanLiteral(lines);
+    const { literal, fences, unclosed } = scanLiteral(lines);
 
     for (let i = 0; i < lines.length; i++) {
       if (literal[i]) continue;
@@ -2412,6 +2430,9 @@ class TipTapClient {
         line: lines.length,
         message: 'Unclosed code block'
       });
+    }
+    if (unclosed) {
+      errors.push({ line: unclosed.line + 1, message: `Unclosed ${unclosed.name}` });
     }
 
     return {

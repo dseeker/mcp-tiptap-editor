@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient } from '../tiptap/client.js';
-import { literalFlags } from '../tiptap/literal.js';
+import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 import { resolveSection } from './section.js';
 
@@ -53,7 +53,7 @@ type Block = { start: number; end: number }; // 0-based inclusive line indexes
 type Table = Block & { header: Row; sep: string; rows: Row[]; padded: boolean };
 
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?(.*)$/;
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])[^\S\r]+(\[[ xX]\][^\S\r]+)?(.*?)\r?$/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
 const BLOCK_START =
   /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s|>|#{1,6}(?:\s|$)|```|~~~|<(?:!--|\/?(?:address|article|aside|blockquote|details|dialog|div|dl|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|script|section|style|summary|table|ul)\b))/i;
@@ -63,7 +63,18 @@ const isItem = (line: string) => LIST_ITEM.test(line) && !THEMATIC_BREAK.test(li
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
-const linesOf = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
+const rawLines = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
+
+/** Lines to edit: in a CRLF document an unterminated last line gets a '\r' too, so it can move. */
+function linesOf(id: string): string[] {
+  const lines = rawLines(id);
+  const eol = lineEnding(lines);
+  const last = lines[lines.length - 1];
+  if (last && !last.endsWith(eol)) lines[lines.length - 1] = last + eol;
+  return lines;
+}
+
+const eolOf = (line: string) => (line.endsWith('\r') ? '\r' : '');
 
 function splitCells(line: string): string[] {
   const body = line
@@ -223,7 +234,7 @@ function styledLine(cells: string[], template: string): string {
   const trail = /(?<!\\)\|$/.test(body) || cells[cells.length - 1] === '' || (single && !lead);
   const inner = cells.join(`${space}|${space}`);
   const line = `${lead ? `|${space}` : ''}${inner}${trail ? `${space}|` : ''}`;
-  return leadingSpace(template) + line;
+  return leadingSpace(template) + line + eolOf(template);
 }
 
 const pipeOffsets = (line: string) => [...line.matchAll(/(?<!\\)\|/g)].map((m) => m.index).join();
@@ -271,9 +282,10 @@ function renderPadded(table: Table): string[] {
       const right = spec.endsWith(':') && !spec.startsWith(':');
       return right ? cell.padStart(w) : cell.padEnd(w);
     });
-    return leadingSpace(r.raw ?? r.template ?? table.header.raw!) + compactLine(cells);
+    const source = r.raw ?? r.template ?? table.header.raw!;
+    return leadingSpace(source) + compactLine(cells) + eolOf(source);
   };
-  const sep = leadingSpace(table.sep) + paddedSeparator(table.sep, widths);
+  const sep = leadingSpace(table.sep) + paddedSeparator(table.sep, widths) + eolOf(table.sep);
   return [pad(table.header), sep, ...table.rows.map(pad)];
 }
 
@@ -288,21 +300,23 @@ function renderTable(table: Table): string[] {
 }
 
 /** Replaces lines [start,end] with `text` lines in a single transaction (one undo step). */
-function replaceLines(id: string, lines: string[], block: Block, text: string[]) {
+function replaceLines(id: string, block: Block, text: string[]) {
+  const end = rawLines(id)[block.end];
+  const joined = text.join('\n');
   tiptapClient.replaceRanges(id, [
     {
       range: {
         from: { line: block.start + 1, column: 1 },
-        to: { line: block.end + 1, column: lines[block.end].length + 1 }
+        to: { line: block.end + 1, column: end.length + 1 }
       },
-      text: text.join('\n')
+      text: end.endsWith('\r') ? joined : joined.replace(/\r$/, '')
     }
   ]);
 }
 
-function commitTable(args: Args, lines: string[], table: Table, nth: number, what: string) {
+function commitTable(args: Args, table: Table, nth: number, what: string) {
   const out = renderTable(table);
-  replaceLines(args.documentId, lines, table, out);
+  replaceLines(args.documentId, table, out);
   const end = table.start + out.length;
   return reply(`${what} (table ${nth}, L${table.start + 1}-${end})`);
 }
@@ -311,7 +325,7 @@ function loadTable(args: Args) {
   const lines = linesOf(args.documentId);
   const [from, to] = scope(args, lines);
   const [table, nth] = pick(findTables(lines, from, to), args, 'table');
-  return { lines, table, nth };
+  return { table, nth };
 }
 
 function tableGet(args: Args) {
@@ -324,7 +338,7 @@ function tableGet(args: Args) {
 }
 
 function setCell(args: Args) {
-  const { lines, table, nth } = loadTable(args);
+  const { table, nth } = loadTable(args);
   const r = rowIndex(table, args.row!);
   const c = columnIndex(table, args.col!);
   if (overflows(table, table.rows[r])) {
@@ -334,7 +348,7 @@ function setCell(args: Args) {
   while (cells.length < table.header.cells.length) cells.push('');
   cells[c] = escapeCell(args.value!);
   table.rows[r] = { cells, template: table.rows[r].raw };
-  return commitTable(args, lines, table, nth, `set_cell r${args.row} c${c + 1} '${args.value}'`);
+  return commitTable(args, table, nth, `set_cell r${args.row} c${c + 1} '${args.value}'`);
 }
 
 function valuesToCells(table: Table, values: NonNullable<Args['values']>): string[] {
@@ -352,19 +366,19 @@ function valuesToCells(table: Table, values: NonNullable<Args['values']>): strin
 }
 
 function addRow(args: Args) {
-  const { lines, table, nth } = loadTable(args);
+  const { table, nth } = loadTable(args);
   const row = { cells: valuesToCells(table, args.values!) };
   const at = Math.min(Math.max(args.at ?? table.rows.length + 1, 1), table.rows.length + 1);
   table.rows.splice(at - 1, 0, row);
-  return commitTable(args, lines, table, nth, `add_row r${at}`);
+  return commitTable(args, table, nth, `add_row r${at}`);
 }
 
 function deleteRow(args: Args) {
-  const { lines, table, nth } = loadTable(args);
+  const { table, nth } = loadTable(args);
   const r = rowIndex(table, args.row!);
   table.rows.splice(r, 1);
   if (table.rows.length === 0) throw new UserError('cannot delete the only data row');
-  return commitTable(args, lines, table, nth, `delete_row r${args.row}`);
+  return commitTable(args, table, nth, `delete_row r${args.row}`);
 }
 
 const numberOf = (s: string) => {
@@ -380,14 +394,14 @@ function compareCells(a: string, b: string, numeric: boolean): number {
 }
 
 function sortBy(args: Args) {
-  const { lines, table, nth } = loadTable(args);
+  const { table, nth } = loadTable(args);
   const c = columnIndex(table, args.col!);
   const sign = args.desc ? -1 : 1;
   table.rows.sort(
     (a, b) => sign * compareCells(a.cells[c] ?? '', b.cells[c] ?? '', !!args.numeric)
   );
   const dir = args.desc ? 'desc' : 'asc';
-  return commitTable(args, lines, table, nth, `sort_by c${c + 1} ${dir}`);
+  return commitTable(args, table, nth, `sort_by c${c + 1} ${dir}`);
 }
 
 type Item = { lines: string[]; text: string; task: string | null };
@@ -463,14 +477,13 @@ function loadList(args: Args) {
 
 function commitList(
   args: Args,
-  lines: string[],
   block: Block,
   { items, gaps }: ListItems,
   nth: number,
   what: string
 ) {
   const out = items.flatMap((item, i) => [...item.lines, ...(gaps[i] ?? [])]);
-  replaceLines(args.documentId, lines, block, out);
+  replaceLines(args.documentId, block, out);
   return reply(`${what} (list ${nth}, L${block.start + 1}-${block.start + out.length})`);
 }
 
@@ -481,14 +494,14 @@ function listAddItem(args: Args) {
   if (/[\r\n]/.test(args.text!)) throw new UserError('text must be a single line');
   const marker = LIST_ITEM.exec(items[0].lines[0])![2];
   const task = args.task ? '[ ] ' : '';
-  const line = `${indent}${marker} ${task}${args.text}`;
+  const line = `${indent}${marker} ${task}${args.text}${lineEnding(lines)}`;
   const at = Math.min(Math.max(args.at ?? items.length + 1, 1), items.length + 1);
   const numbers = slotNumbers(numbersOf(items), at - 1);
   const gap = gaps[Math.min(at - 1, gaps.length - 1)] ?? [];
   gaps.splice(at - 1, 0, gap);
   items.splice(at - 1, 0, itemOf(line));
   renumber(items, numbers);
-  return commitList(args, lines, block, list, nth, `list_add_item #${at} '${args.text}'`);
+  return commitList(args, block, list, nth, `list_add_item #${at} '${args.text}'`);
 }
 
 type Hit = { at: number; list: Block; nth: number };
@@ -539,9 +552,7 @@ function listToggleTask(args: Args) {
   const name = byIndex ? `item ${args.item}` : 'item';
   if (!item.task) throw new UserError(`${name} is not a task ('${item.text}')`);
   const box = item.task.toLowerCase() === '[x]' ? '[ ]' : '[x]';
-  replaceLines(args.documentId, lines, { start: at, end: at }, [
-    lines[at].replace(/\[[ xX]\]/, box)
-  ]);
+  replaceLines(args.documentId, { start: at, end: at }, [lines[at].replace(/\[[ xX]\]/, box)]);
   const target = byIndex ? `#${args.item}` : `'${item.text}'`;
   return reply(
     `list_toggle_task ${target} -> ${box} (list ${nth}, L${list.start + 1}-${list.end + 1})`
@@ -557,7 +568,7 @@ function listSort(args: Args) {
     (a, b) => sign * a.text.localeCompare(b.text, undefined, { sensitivity: 'base' })
   );
   renumber(list.items, numbers);
-  return commitList(args, lines, block, list, nth, `list_sort ${args.desc ? 'desc' : 'asc'}`);
+  return commitList(args, block, list, nth, `list_sort ${args.desc ? 'desc' : 'asc'}`);
 }
 
 const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
