@@ -5,7 +5,8 @@
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
-import { tiptapClient, createOpaqueTracker } from '../tiptap/client.js';
+import { tiptapClient } from '../tiptap/client.js';
+import { literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 import { resolveSection } from './section.js';
 
@@ -54,7 +55,6 @@ type Table = Block & { header: Row; sep: string; rows: Row[]; padded: boolean };
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?(.*)$/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
-const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const BLOCK_START =
   /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s|>|#{1,6}(?:\s|$)|```|~~~|<(?:!--|\/?(?:address|article|aside|blockquote|details|dialog|div|dl|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|script|section|style|summary|table|ul)\b))/i;
 
@@ -78,27 +78,6 @@ const isSeparatorOf = (line: string, header: string) =>
   SEPARATOR.test(line) &&
   splitCells(line).length === splitCells(header).length;
 
-/**
- * Per-line flag: true inside fenced or indented code, front matter or HTML comments (so blocks
- * there are ignored). Indented lines within a list belong to its items, not to indented code.
- */
-function codeFlags(lines: string[]): boolean[] {
-  const opaque = createOpaqueTracker();
-  let inList = false;
-  let inIndented = false;
-  return lines.map((line, i) => {
-    if (opaque.isCode(line)) return true;
-    if (!line.trim()) return false;
-    const previous = lines[i - 1]?.trim() ?? '';
-    const opensIndented = previous === '' || previous.startsWith('#');
-    inIndented = !inList && INDENTED_CODE.test(line) && (inIndented || opensIndented);
-    if (inIndented) return true;
-    if (isItem(line)) inList = true;
-    else if (indentOf(line) === 0 && (previous === '' || startsBlock(line))) inList = false;
-    return false;
-  });
-}
-
 function tableAt(lines: string[], start: number, end: number): Table {
   const rows: Row[] = [];
   const isRow = (line: string) => line.includes('|') && line.trim() && !startsBlock(line);
@@ -112,7 +91,7 @@ function tableAt(lines: string[], start: number, end: number): Table {
 }
 
 function findTables(lines: string[], from: number, to: number): Table[] {
-  const code = codeFlags(lines);
+  const code = literalFlags(lines);
   const tables: Table[] = [];
   for (let i = from; i < to; i++) {
     const isStart =
@@ -175,7 +154,7 @@ function listEnd(lines: string[], start: number, to: number, code: boolean[]): n
 }
 
 function findLists(lines: string[], from: number, to: number): Block[] {
-  const code = codeFlags(lines);
+  const code = literalFlags(lines);
   const lists: Block[] = [];
   for (let i = from; i < to; i++) {
     if (code[i] || !isItem(lines[i])) continue;

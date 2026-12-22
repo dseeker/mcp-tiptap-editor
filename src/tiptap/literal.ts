@@ -135,7 +135,9 @@ function includeInnerBlanks(lines: string[], literal: boolean[], index: number):
   if (i >= 0 && literal[i]) literal.fill(true, i + 1, index);
 }
 
-export function scanLiteral(lines: string[]): { literal: boolean[]; fences: Fence[] } {
+export function scanLiteral(source: string[]): { literal: boolean[]; fences: Fence[] } {
+  // The '\r' of a CRLF ending would keep fences from being recognised
+  const lines = source.map((line) => line.replace(/\r$/, ''));
   const literal = lines.map(() => false);
   const fences: Fence[] = [];
   const state: State = { block: null, list: null, codeMayStart: true, inIndentedCode: false };

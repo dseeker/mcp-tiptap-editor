@@ -8,7 +8,8 @@ import { createHash } from 'crypto';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings } from '../tiptap/client.js';
+import { scanLiteral } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -119,8 +120,10 @@ interface Block {
   title?: string;
 }
 
-const opensFence = (line: string): boolean => createFenceTracker().isCode(line);
 const isListItem = (line: string): boolean => LIST_ITEM.test(line) && !THEMATIC_BREAK.test(line);
+// A fence on a list marker line belongs to the list block
+const opensFence = (line: string): boolean =>
+  !isListItem(line) && scanLiteral([line]).fences.length > 0;
 const isIndented = (line: string): boolean => /^\s{2,}\S/.test(line);
 
 function isBlockStart(line: string): boolean {
@@ -131,15 +134,6 @@ function takeWhile(lines: string[], from: number, keep: (l: string) => boolean):
   let i = from;
   while (i < lines.length && keep(lines[i])) i++;
   return i;
-}
-
-/** Index after the fenced block opening at `from` (closer line included). */
-function fenceEnd(lines: string[], from: number): number {
-  const tracker = createFenceTracker();
-  tracker.isCode(lines[from]);
-  let j = from + 1;
-  while (j < lines.length && tracker.isCode('x')) tracker.isCode(lines[j++]);
-  return j;
 }
 
 /** List block end: blank lines are skipped when another item or indented line follows. */
@@ -158,6 +152,7 @@ function listEnd(lines: string[], from: number): number {
 
 function scanBlocks(lines: string[]): Block[] {
   const headings = new Map(parseHeadings(lines).map((h) => [h.index, h]));
+  const fences = new Map(scanLiteral(lines).fences.map((f) => [f.open, f]));
   const blocks: Block[] = [];
   const add = (kind: string, from: number, to: number, tag?: string, title?: string): void => {
     const text = lines.slice(from, to).join('\n');
@@ -168,8 +163,9 @@ function scanBlocks(lines: string[]): Block[] {
     const line = lines[i];
     const heading = headings.get(i);
     let next = i + 1;
-    if (opensFence(line)) {
-      next = fenceEnd(lines, i);
+    const fence = isListItem(line) ? undefined : fences.get(i);
+    if (fence) {
+      next = fence.closed ? fence.contentEnd + 1 : fence.contentEnd;
       add('codeblock', i, next, FENCE_LANG.exec(line)?.[1] || undefined);
     } else if (heading) {
       next = heading.endIndex + 1;

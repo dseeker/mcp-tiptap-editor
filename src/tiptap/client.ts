@@ -56,61 +56,10 @@ export interface ParsedHeading {
 /** A link url: no unbalanced parentheses (two nesting levels) */
 const LINK_URL = '((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))+)';
 
-const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
-
 /** The line without the '\r' of a CRLF ending, for matching only; stored text keeps it. */
 const stripCR = (line: string): string => line.replace(/\r$/, '');
 
-/**
- * CommonMark-style fence state: a fence closes only on the same character, at least as long as
- * the opener, with nothing but whitespace after. Feed lines in order; `isCode` is true for fence
- * lines themselves and everything inside.
- */
-export function createFenceTracker(): { isCode(line: string): boolean } {
-  let open: string | null = null;
-  return {
-    isCode(line: string): boolean {
-      const m = FENCE_OPEN.exec(stripCR(line));
-      if (open === null) {
-        if (!m || (m[1][0] === '`' && m[2].includes('`'))) return false;
-        open = m[1];
-        return true;
-      }
-      if (m && m[1][0] === open[0] && m[1].length >= open.length && m[2].trim() === '') open = null;
-      return true;
-    }
-  };
-}
 const HEADING_PATTERN = /^ {0,3}(#{1,6})\s+(.+)$/;
-
-/**
- * Like createFenceTracker, but also opaque: YAML front matter (--- at line 1) and multi-line
- * HTML comments. Use where markdown structure (headings, autofix) must not look inside.
- */
-export function createOpaqueTracker(): { isCode(line: string): boolean } {
-  const fence = createFenceTracker();
-  let lineNo = 0;
-  let inFrontMatter = false;
-  let inComment = false;
-  return {
-    isCode(line: string): boolean {
-      lineNo++;
-      if (lineNo === 1 && line.trimEnd() === '---') return (inFrontMatter = true);
-      if (inFrontMatter) {
-        if (/^(---|\.\.\.)\s*$/.test(line)) inFrontMatter = false;
-        return true;
-      }
-      if (inComment) {
-        if (line.includes('-->')) inComment = false;
-        return true;
-      }
-      if (fence.isCode(line)) return true;
-      const start = /^\s{0,3}<!--/.exec(line);
-      if (start && !line.slice(start[0].length).includes('-->')) return (inComment = true);
-      return false;
-    }
-  };
-}
 
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)\s*$/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
@@ -183,10 +132,10 @@ function parseAtxHeading(line: string, index: number): ParsedHeading | null {
  */
 export function parseHeadings(lines: string[]): ParsedHeading[] {
   const headings: ParsedHeading[] = [];
-  const opaque = createOpaqueTracker();
+  const literal = literalFlags(lines);
   const paragraph = createParagraphTracker();
   lines.forEach((line, index) => {
-    if (opaque.isCode(line)) return paragraph.endParagraph();
+    if (literal[index]) return paragraph.endParagraph();
     const atx = parseAtxHeading(line, index);
     const start = paragraph.start();
     const underline = start === null ? null : SETEXT_UNDERLINE.exec(line);
@@ -690,6 +639,7 @@ export interface DocumentState {
     fromLine: number;
     toLine: number;
     start: { state: DocHandle['state']; rev: number; lastChange: LastChange | null };
+    rolledBack?: boolean;
   } | null;
   /** Original doc + accumulated step maps while position mapping is active */
   mapping: { original: PMNode; maps: Mapping } | null;
@@ -854,7 +804,13 @@ class TipTapClient {
       state.historyGroup.mode = null;
     }
     // A call that ends where it began (delete + reinsert) was no edit: rewind rev and history
-    if (state && t && state.rev !== t.start.rev && state.editor.state.doc.eq(t.start.state.doc)) {
+    if (
+      state &&
+      t &&
+      !t.rolledBack &&
+      state.rev !== t.start.rev &&
+      state.editor.state.doc.eq(t.start.state.doc)
+    ) {
       state.editor.state = t.start.state;
       state.rev = t.start.rev;
       state.lastChange = t.start.lastChange;
@@ -1101,12 +1057,14 @@ class TipTapClient {
   captureState(documentId: string): () => void {
     const editor = this.getEditor(documentId);
     const docState = this.documents.get(documentId)!;
-    const { rev, lastChange, baselineUndoDepth } = docState;
+    const { rev, lastChange, baselineText } = docState;
     const state = editor.state;
     return () => {
       if (docState.rev === rev) return;
       editor.state = state;
-      Object.assign(docState, { rev: docState.rev + 1, lastChange, baselineUndoDepth });
+      Object.assign(docState, { rev: docState.rev + 1, lastChange, baselineText });
+      // the advanced rev must survive endChangeTracking's no-op rewind
+      if (docState.tracking) docState.tracking.rolledBack = true;
     };
   }
 
@@ -1734,7 +1692,8 @@ class TipTapClient {
       if (!unlabelled || fence.contentEnd <= fence.open + 1) continue;
       const language = detectLanguage(lines[fence.open + 1]);
       if (!language) continue;
-      next[fence.open] = lines[fence.open].trimEnd() + language;
+      const eol = lines[fence.open].endsWith('\r') ? '\r' : '';
+      next[fence.open] = lines[fence.open].trimEnd() + language + eol;
       formattedCount++;
     }
 
@@ -2332,6 +2291,7 @@ class TipTapClient {
    */
   updateTOC(documentId: string, insertLine: number, title = '## Table of Contents'): number {
     const lines = this.getContent(documentId, 'text').split('\n');
+    assertInsertLine(insertLine, lines.length);
     const headings = parseHeadings(lines);
     const titleText = parseHeadings([title])[0]?.text ?? title;
     const old = headings.find((h) => h.text === titleText);
@@ -2356,11 +2316,7 @@ class TipTapClient {
     const eol = lines[old.index].endsWith('\r') ? '\r' : '';
     const gap = !hasList && lines[end]?.trim() ? [''] : [];
     const replacement = [...toc, ...gap].map((line) => line + eol);
-    const count = end - old.index;
-    if (!this.spliceLineNodes(documentId, old.index + 1, count, replacement)) {
-      const next = [...lines.slice(0, old.index), ...replacement, ...lines.slice(end)];
-      this.setContent(documentId, next.join('\n'), 'text');
-    }
+    this.replaceLines(documentId, old.index + 1, end, replacement);
   }
 
   /**

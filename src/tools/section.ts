@@ -6,8 +6,9 @@
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
-import { tiptapClient, parseHeadings, createOpaqueTracker } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
+import { literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -514,9 +515,9 @@ function rewriteLinks(
   [from, to]: [number, number] = [0, 0]
 ): [string[], number] {
   let count = 0;
-  const opaque = createOpaqueTracker();
+  const literal = literalFlags(lines);
   const out = lines.map((line, i) =>
-    opaque.isCode(line) || (i >= from && i < to) ? line : rewriteLine(line, renames, () => count++)
+    literal[i] || (i >= from && i < to) ? line : rewriteLine(line, renames, () => count++)
   );
   return [out, count];
 }
