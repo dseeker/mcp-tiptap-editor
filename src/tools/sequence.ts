@@ -233,18 +233,24 @@ function mapRange(documentId: string, r: { from: Pos; to: Pos }) {
   return { from, to: inverted ? from : to };
 }
 
+function mapLines(documentId: string, startLine: number, endLine: number) {
+  const span = tiptapClient.mapLineRange(documentId, startLine, endLine);
+  if (!span) throw new DeletedTarget();
+  return span;
+}
+
 function mapCoord(documentId: string, kind: Kind, value: unknown): unknown {
   switch (kind) {
     case 'pos':
       return mapPos(documentId, value as Pos, 1);
     case 'range':
       return mapRange(documentId, value as { from: Pos; to: Pos });
-    case 'start':
-      return tiptapClient.mapLine(documentId, value as number, 'start', 1);
+    case 'start': // single-line ops; startLine/endLine pairs go through mapLines
+      return mapLines(documentId, value as number, value as number).startLine;
     case 'end':
-      return tiptapClient.mapLine(documentId, value as number, 'end', -1);
+      return value;
     case 'insert':
-      return tiptapClient.mapLine(documentId, value as number, 'start', 1);
+      return tiptapClient.mapLine(documentId, value as number);
   }
 }
 
@@ -253,18 +259,19 @@ function mapParams(documentId: string, key: string, params: Params, step: number
   const table = COORDS[key];
   if (!table) return null;
   const mapped: Params = { ...params };
-  for (const [name, kind] of Object.entries(table)) {
-    if (params[name] === undefined) continue;
-    try {
+  const { startLine, endLine } = params;
+  const isSpan =
+    'startLine' in table && typeof startLine === 'number' && typeof endLine === 'number';
+  try {
+    if (isSpan) Object.assign(mapped, mapLines(documentId, startLine, endLine));
+    for (const [name, kind] of Object.entries(table)) {
+      if (params[name] === undefined || (isSpan && (kind === 'start' || kind === 'end'))) continue;
       mapped[name] = mapCoord(documentId, kind, params[name]);
-    } catch (error) {
-      if (error instanceof DeletedTarget)
-        throw new UserError(`step ${step} targets text deleted by an earlier step`);
-      throw error;
     }
-  }
-  if (typeof mapped.startLine === 'number' && typeof mapped.endLine === 'number') {
-    mapped.endLine = Math.max(mapped.startLine, mapped.endLine);
+  } catch (error) {
+    if (error instanceof DeletedTarget)
+      throw new UserError(`step ${step} targets text deleted by an earlier step`);
+    throw error;
   }
   return mapped;
 }

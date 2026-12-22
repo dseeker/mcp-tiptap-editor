@@ -353,13 +353,13 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
         case 'insert_lines': {
           const { line, lines } = args;
 
-          tiptapClient.insertLines(documentId, line, lines);
+          const inserted = tiptapClient.insertLines(documentId, line, lines);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Inserted ${lines.length} lines at line ${line}`
+                text: `Inserted ${inserted} lines at line ${line}`
               }
             ]
           };
@@ -388,13 +388,15 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
           if (endLine === undefined) throw new Error('endLine is required for move_lines');
           if (targetLine === undefined) throw new Error('targetLine is required for move_lines');
 
-          tiptapClient.moveLines(documentId, startLine, endLine, targetLine);
+          const moved = tiptapClient.moveLines(documentId, startLine, endLine, targetLine);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Moved lines ${startLine}-${endLine} to line ${targetLine}`
+                text: moved
+                  ? `Moved lines ${startLine}-${endLine} to line ${targetLine}`
+                  : `Lines ${startLine}-${endLine} are already at line ${targetLine}; unchanged`
               }
             ]
           };

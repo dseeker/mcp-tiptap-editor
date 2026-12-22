@@ -424,6 +424,81 @@ function countLines(doc: Transaction['doc']): number {
   return Math.max(1, n);
 }
 
+/** The one bounds check for line ranges */
+function assertLines(startLine: number, endLine: number, lineCount: number): void {
+  const ok =
+    Number.isInteger(startLine) &&
+    Number.isInteger(endLine) &&
+    startLine >= 1 &&
+    startLine <= endLine &&
+    endLine <= lineCount;
+  if (!ok) {
+    throw new PositionError(
+      `Invalid line range: ${startLine}-${endLine} (need integers, 1 <= startLine <= endLine <= ${lineCount})`
+    );
+  }
+}
+
+/** A line to insert before; lineCount+1 appends */
+function assertInsertLine(line: number, lineCount: number): void {
+  if (!Number.isInteger(line) || line < 1 || line > lineCount + 1) {
+    throw new PositionError(`Line ${line} out of range (insert before 1-${lineCount + 1})`);
+  }
+}
+
+/** Top-level nodes that are lines of getContent('text'), with their positions */
+function lineNodes(doc: PMNode): Array<{ node: PMNode; offset: number; index: number }> {
+  const lines: Array<{ node: PMNode; offset: number; index: number }> = [];
+  doc.forEach((node, offset, index) => {
+    const { name } = node.type;
+    if (name === 'paragraph' || (name === 'heading' && node.childCount > 0)) {
+      lines.push({ node, offset, index });
+    }
+  });
+  return lines;
+}
+
+function paragraphsFor(lines: string[]): PMNode[] {
+  return lines.map((text) => schema.nodes.paragraph.create(null, text ? schema.text(text) : null));
+}
+
+/** Entries containing '\n' become several lines ('\r' stays, as in CRLF documents) */
+function splitLines(lines: string[]): string[] {
+  return lines.flatMap((line) => line.split('\n'));
+}
+
+/** Change only the differing middle of one line, keeping its node type and surrounding marks */
+function rewriteLine(tr: Transaction, offset: number, node: PMNode, text: string): void {
+  const old = node.textContent;
+  if (old === text) return;
+  if (old.length !== node.content.size) {
+    // hard breaks: text offsets do not match document positions
+    tr.replaceWith(offset + 1, offset + node.nodeSize - 1, text ? schema.text(text) : []);
+    return;
+  }
+  const limit = Math.min(old.length, text.length);
+  let head = 0;
+  while (head < limit && old[head] === text[head]) head++;
+  let tail = 0;
+  while (tail < limit - head && old[old.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
+  applyReplace(
+    tr,
+    offset + 1 + head,
+    offset + 1 + old.length - tail,
+    text.slice(head, -tail || undefined)
+  );
+}
+
+/** True when nothing of the original line node at `offset` survives the mapping */
+function isLineDeleted(maps: Mapping, node: PMNode, offset: number): boolean {
+  const end = offset + node.nodeSize;
+  return (
+    maps.mapResult(offset, 1).deletedAfter &&
+    maps.mapResult(end, -1).deletedBefore &&
+    maps.map(offset + 1, 1) >= maps.map(end - 1, -1)
+  );
+}
+
 /** 1-based line of a position under the getContent('text') line model */
 function lineAt(doc: Transaction['doc'], pos: number): number {
   let line = 0;
@@ -662,18 +737,43 @@ class TipTapClient {
     return state.mapping.maps.mapResult(start + position.column - 1, assoc).deleted;
   }
 
-  /** Original line number -> current line number via its start (or end) of line */
-  mapLine(documentId: string, line: number, edge: 'start' | 'end', assoc: 1 | -1): number {
+  /** Original insert-before line number -> current one (stays valid if that line was deleted) */
+  mapLine(documentId: string, line: number): number {
     const state = this.documents.get(documentId);
     if (!state?.mapping) throw new TipTapError('Position mapping is not active');
     const { original, maps } = state.mapping;
+    const current = state.editor.state.doc;
     const count = countLines(original);
-    if (line > count) return line - count + countLines(state.editor.state.doc);
-    const start = lineStartPos(original, line);
-    if (start === null) throw new PositionError(`Line ${line} out of range (original doc)`);
-    const pos = edge === 'start' ? start : start + original.resolve(start).parent.content.size;
-    const mapped = Math.min(maps.map(pos, assoc), state.editor.state.doc.content.size);
-    return this.positionToLineColumn(documentId, mapped).line;
+    if (line > count) return line - count + countLines(current);
+    const target = lineNodes(original)[line - 1];
+    if (!target) throw new PositionError(`Line ${line} out of range (original doc)`);
+    if (!isLineDeleted(maps, target.node, target.offset)) {
+      return lineAt(current, maps.map(target.offset + 1, 1));
+    }
+    const pos = maps.map(target.offset, 1);
+    return lineNodes(current).filter((l) => l.offset < pos).length + 1;
+  }
+
+  /** Current span of the surviving original lines in the range; null when all were deleted */
+  mapLineRange(
+    documentId: string,
+    startLine: number,
+    endLine: number
+  ): { startLine: number; endLine: number } | null {
+    const state = this.documents.get(documentId);
+    if (!state?.mapping) throw new TipTapError('Position mapping is not active');
+    const { original, maps } = state.mapping;
+    const lines = lineNodes(original);
+    assertLines(startLine, endLine, lines.length);
+    const alive = lines
+      .slice(startLine - 1, endLine)
+      .filter((l) => !isLineDeleted(maps, l.node, l.offset));
+    if (alive.length === 0) return null;
+    const last = alive[alive.length - 1];
+    const current = state.editor.state.doc;
+    const start = lineAt(current, maps.map(alive[0].offset + 1, 1));
+    const end = lineAt(current, maps.map(last.offset + last.node.nodeSize - 1, -1));
+    return { startLine: start, endLine: Math.max(start, end) };
   }
 
   getLineCount(documentId: string): number {
@@ -1134,25 +1234,19 @@ class TipTapClient {
    * Indent lines by adding spaces or tabs
    */
   indentLines(documentId: string, startLine: number, endLine: number, indent: string = '  '): void {
-    const lines = this.getLines(documentId, startLine, endLine);
-    const indentedLines = lines.map((line) => indent + line);
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, indentedLines);
+    this.rewriteLines(documentId, startLine, endLine, (line) => indent + line);
   }
 
   /**
    * Dedent lines by removing leading spaces or tabs
    */
   dedentLines(documentId: string, startLine: number, endLine: number, indent: string = '  '): void {
-    const lines = this.getLines(documentId, startLine, endLine);
-    const dedentedLines = lines.map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       if (line.startsWith(indent)) {
         return line.substring(indent.length);
       }
       return line;
     });
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, dedentedLines);
   }
 
   /**
@@ -1164,16 +1258,13 @@ class TipTapClient {
     endLine: number,
     commentSyntax: string = '// '
   ): void {
-    const lines = this.getLines(documentId, startLine, endLine);
-    const commentedLines = lines.map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       // Don't double-comment already commented lines
       if (line.trim().startsWith(commentSyntax.trim())) {
         return line;
       }
       return commentSyntax + line;
     });
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, commentedLines);
   }
 
   /**
@@ -1185,8 +1276,7 @@ class TipTapClient {
     endLine: number,
     commentSyntax: string = '// '
   ): void {
-    const lines = this.getLines(documentId, startLine, endLine);
-    const uncommentedLines = lines.map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       const trimmed = line.trimStart();
       const indent = line.slice(0, line.length - trimmed.length);
       if (trimmed.startsWith(commentSyntax)) return indent + trimmed.slice(commentSyntax.length);
@@ -1195,8 +1285,6 @@ class TipTapClient {
       }
       return line;
     });
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, uncommentedLines);
   }
 
   /**
@@ -1221,8 +1309,7 @@ class TipTapClient {
     }
 
     const newHeading = '#'.repeat(currentLevel - 1) + ' ' + match[2];
-    this.deleteLines(documentId, line, line);
-    this.insertLines(documentId, line, [newHeading]);
+    this.replaceLines(documentId, line, line, [newHeading]);
   }
 
   /**
@@ -1246,8 +1333,7 @@ class TipTapClient {
     }
 
     const newHeading = '#'.repeat(currentLevel + 1) + ' ' + match[2];
-    this.deleteLines(documentId, line, line);
-    this.insertLines(documentId, line, [newHeading]);
+    this.replaceLines(documentId, line, line, [newHeading]);
   }
 
   /**
@@ -1259,13 +1345,7 @@ class TipTapClient {
     endLine: number,
     listType: 'bullet' | 'numbered'
   ): void {
-    const lines = this.getContent(documentId, 'text').split('\n');
-
-    if (startLine < 1 || endLine > lines.length || startLine > endLine) {
-      throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
-    }
-
-    const convertedLines = lines.slice(startLine - 1, endLine).map((line, index) => {
+    this.rewriteLines(documentId, startLine, endLine, (line, index) => {
       const trimmed = line.trim();
       if (trimmed === '') return line;
 
@@ -1278,23 +1358,14 @@ class TipTapClient {
         return `${index + 1}. ${cleanText}`;
       }
     });
-
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, convertedLines);
   }
 
   /**
    * Convert list type (bullet ↔ numbered)
    */
   convertListType(documentId: string, startLine: number, endLine: number): void {
-    const lines = this.getContent(documentId, 'text').split('\n');
-
-    if (startLine < 1 || endLine > lines.length || startLine > endLine) {
-      throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
-    }
-
     let itemNumber = 1;
-    const convertedLines = lines.slice(startLine - 1, endLine).map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       const bulletMatch = line.match(/^(\s*)([-*+])\s+(.+)$/);
       if (bulletMatch) {
         const indent = bulletMatch[1];
@@ -1311,9 +1382,6 @@ class TipTapClient {
 
       return line; // Non-list line, keep as-is
     });
-
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, convertedLines);
   }
 
   /**
@@ -1419,43 +1487,25 @@ class TipTapClient {
    * Wrap lines in blockquote
    */
   wrapInBlockquote(documentId: string, startLine: number, endLine: number): void {
-    const lines = this.getContent(documentId, 'text').split('\n');
-
-    if (startLine < 1 || endLine > lines.length || startLine > endLine) {
-      throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
-    }
-
-    const wrappedLines = lines.slice(startLine - 1, endLine).map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       // Don't double-wrap
       if (line.startsWith('> ')) {
         return line;
       }
       return '> ' + line;
     });
-
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, wrappedLines);
   }
 
   /**
    * Remove blockquote formatting
    */
   extractBlockquote(documentId: string, startLine: number, endLine: number): void {
-    const lines = this.getContent(documentId, 'text').split('\n');
-
-    if (startLine < 1 || endLine > lines.length || startLine > endLine) {
-      throw new PositionError(`Invalid line range: ${startLine}-${endLine}`);
-    }
-
-    const unwrappedLines = lines.slice(startLine - 1, endLine).map((line) => {
+    this.rewriteLines(documentId, startLine, endLine, (line) => {
       if (line.startsWith('> ')) {
         return line.substring(2);
       }
       return line;
     });
-
-    this.deleteLines(documentId, startLine, endLine);
-    this.insertLines(documentId, startLine, unwrappedLines);
   }
 
   /**
@@ -1501,7 +1551,7 @@ class TipTapClient {
           }
 
           if (detectedLang) {
-            lines[i] = '```' + detectedLang;
+            this.replaceLines(documentId, i + 1, i + 1, ['```' + detectedLang]);
             formattedCount++;
           }
         }
@@ -1510,11 +1560,6 @@ class TipTapClient {
       } else {
         i++;
       }
-    }
-
-    if (formattedCount > 0) {
-      this.deleteLines(documentId, 1, lines.length);
-      this.insertLines(documentId, 1, lines);
     }
 
     return formattedCount;
@@ -1606,84 +1651,107 @@ class TipTapClient {
   }
 
   /**
-   * Insert lines at position
+   * Insert lines before `line`; returns the number of lines inserted
    */
-  insertLines(documentId: string, line: number, lines: string[]): void {
-    if (!this.spliceLineNodes(documentId, line, 0, lines)) {
-      const allLines = (this.getContent(documentId, 'text') as string).split('\n');
-      allLines.splice(line - 1, 0, ...lines);
-      this.setContent(documentId, allLines.join('\n'), 'text');
+  insertLines(documentId: string, line: number, lines: string[]): number {
+    const editor = this.getEditor(documentId);
+    const { doc } = editor.state;
+    const nodes = lineNodes(doc);
+    assertInsertLine(line, Math.max(1, nodes.length));
+    const inserted = splitLines(lines);
+    const at = nodes[line - 1]?.offset ?? (line === 1 ? 0 : doc.content.size);
+    editor.dispatch(editor.state.tr.insert(at, paragraphsFor(inserted)));
+    log.info(`Inserted ${inserted.length} lines at line ${line} in document ${documentId}`);
+    return inserted.length;
+  }
+
+  /** The line nodes startLine..endLine; throws unless they are one contiguous block */
+  private lineBlock(documentId: string, startLine: number, endLine: number) {
+    const lines = lineNodes(this.getEditor(documentId).state.doc);
+    assertLines(startLine, endLine, lines.length);
+    const block = lines.slice(startLine - 1, endLine);
+    const first = block[0];
+    const last = block[block.length - 1];
+    if (last.index - first.index !== block.length - 1) {
+      throw new PositionError(
+        `Lines ${startLine}-${endLine} span a list, code block or other non-line block; edit each side separately`
+      );
     }
-    log.info(`Inserted ${lines.length} lines at line ${line} in document ${documentId}`);
+    return { block, from: first.offset, to: last.offset + last.node.nodeSize };
   }
 
   /**
-   * Replace `count` line nodes starting at `line` with paragraphs for `lines`, as one minimal
-   * step (keeps marks elsewhere and precise position mapping). False when the doc has non-line
-   * top-level nodes, so callers fall back to a text rebuild.
+   * Replace lines startLine..endLine in one transaction, touching only lines that change.
+   * `asNewNodes` marks changed lines as replaced (reordering), not edited, for mapped mode.
    */
-  private spliceLineNodes(
+  replaceLines(
     documentId: string,
-    line: number,
-    count: number,
-    lines: string[]
-  ): boolean {
+    startLine: number,
+    endLine: number,
+    lines: string[],
+    asNewNodes = false
+  ): void {
+    const { block, from, to } = this.lineBlock(documentId, startLine, endLine);
+    const texts = splitLines(lines);
     const editor = this.getEditor(documentId);
-    const { doc, schema } = editor.state;
-    let allLineNodes = true;
-    doc.forEach((node) => {
-      if (!LINE_NODES.has(node.type.name)) allLineNodes = false;
-    });
-    if (!allLineNodes || line < 1 || line + count - 1 > doc.childCount + (count ? 0 : 1)) {
-      return false;
+    const tr = editor.state.tr;
+    if (texts.length === block.length) {
+      // bottom-up, so earlier offsets stay valid
+      for (let i = block.length - 1; i >= 0; i--) {
+        const { node, offset } = block[i];
+        if (!asNewNodes) rewriteLine(tr, offset, node, texts[i]);
+        else if (node.textContent !== texts[i]) {
+          tr.replaceWith(offset, offset + node.nodeSize, paragraphsFor([texts[i]]));
+        }
+      }
+    } else {
+      const emptiesDoc = texts.length === 0 && from === 0 && to === tr.doc.content.size;
+      tr.replaceWith(from, to, paragraphsFor(emptiesDoc ? [''] : texts));
     }
-    let from = 0;
-    for (let i = 0; i < line - 1; i++) from += doc.child(i).nodeSize;
-    let to = from;
-    for (let i = line - 1; i < line - 1 + count; i++) to += doc.child(i).nodeSize;
-    const keepOne = lines.length === 0 && count === doc.childCount;
-    const paragraphs = (keepOne ? [''] : lines).map((text) =>
-      schema.nodeFromJSON({ type: 'paragraph', content: [textNode(text)].flat() })
-    );
-    editor.dispatch(editor.state.tr.replaceWith(from, to, paragraphs));
-    return true;
+    if (tr.docChanged) editor.dispatch(tr);
+  }
+
+  /** Apply `transform` to each line of the range */
+  private rewriteLines(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    transform: (line: string, index: number) => string
+  ): void {
+    const { block } = this.lineBlock(documentId, startLine, endLine);
+    const lines = block.map(({ node }, index) => transform(node.textContent, index));
+    this.replaceLines(documentId, startLine, endLine, lines);
   }
 
   /**
    * Delete lines by range
    */
   deleteLines(documentId: string, startLine: number, endLine: number): void {
-    if (!this.spliceLineNodes(documentId, startLine, endLine - startLine + 1, [])) {
-      const allLines = (this.getContent(documentId, 'text') as string).split('\n');
-      allLines.splice(startLine - 1, endLine - startLine + 1);
-      this.setContent(documentId, allLines.join('\n'), 'text');
-    }
+    this.replaceLines(documentId, startLine, endLine, []);
     log.info(`Deleted lines ${startLine}-${endLine} in document ${documentId}`);
   }
 
   /**
-   * Move lines from one position to another
+   * Move lines before `targetLine`, keeping their formatting; false when already there
    */
-  moveLines(documentId: string, startLine: number, endLine: number, targetLine: number): void {
-    const content = this.getContent(documentId, 'text') as string;
-    const allLines = content.split('\n');
-
-    // Extract lines to move
-    const linesToMove = allLines.splice(startLine - 1, endLine - startLine + 1);
-
-    // Adjust target if it's after the removed section
-    // When we remove lines, everything after shifts up
-    let adjustedTarget = targetLine;
-    if (targetLine > endLine) {
-      // Moving forward - target shifts up by number of lines removed
-      adjustedTarget -= linesToMove.length;
+  moveLines(documentId: string, startLine: number, endLine: number, targetLine: number): boolean {
+    const { from, to } = this.lineBlock(documentId, startLine, endLine);
+    const editor = this.getEditor(documentId);
+    const { doc } = editor.state;
+    const lines = lineNodes(doc);
+    assertInsertLine(targetLine, lines.length);
+    if (targetLine === startLine || targetLine === endLine + 1) return false;
+    if (targetLine > startLine && targetLine <= endLine) {
+      throw new PositionError(
+        `Target line ${targetLine} is inside the moved lines ${startLine}-${endLine}`
+      );
     }
-    // If targetLine < startLine, no adjustment needed (moving backward)
-
-    // Insert at target
-    allLines.splice(adjustedTarget - 1, 0, ...linesToMove);
-    this.setContent(documentId, allLines.join('\n'), 'text');
+    const target = lines[targetLine - 1]?.offset ?? doc.content.size;
+    const tr = editor.state.tr.delete(from, to);
+    tr.insert(tr.mapping.map(target), doc.slice(from, to).content);
+    editor.dispatch(tr);
     log.info(`Moved lines ${startLine}-${endLine} to line ${targetLine} in document ${documentId}`);
+    return true;
   }
 
   // ============================================================================
@@ -2395,25 +2463,50 @@ class TipTapClient {
       >;
     }
   ): void {
-    // Apply operations in reverse order to maintain line numbers
-    const operations = [...patch.operations].sort((a, b) => b.line - a.line);
+    const { operations } = patch;
+    const byLine = this.groupPatchByLine(documentId, operations);
 
-    for (const op of operations) {
-      switch (op.type) {
-        case 'insert':
-          this.insertLines(documentId, op.line, [op.content]);
-          break;
-        case 'delete':
-          this.deleteLines(documentId, op.line, op.line);
-          break;
-        case 'replace':
-          this.deleteLines(documentId, op.line, op.line);
-          this.insertLines(documentId, op.line, [op.content]);
-          break;
+    // Bottom-up, so every line number keeps referring to the original document
+    for (const line of [...byLine.keys()].sort((a, b) => b - a)) {
+      const { inserts, change } = byLine.get(line)!;
+      if (!change) {
+        this.insertLines(documentId, line, inserts);
+        continue;
       }
+      const replacement = change.type === 'replace' ? [change.content] : [];
+      this.replaceLines(documentId, line, line, [...inserts, ...replacement]);
     }
 
     log.info(`Applied patch with ${operations.length} operations`);
+  }
+
+  /** Validate every operation against the current document before any is applied */
+  private groupPatchByLine(
+    documentId: string,
+    operations: Array<
+      | { type: 'insert'; line: number; content: string }
+      | { type: 'delete'; line: number }
+      | { type: 'replace'; line: number; content: string }
+    >
+  ) {
+    type Change = { type: 'delete' } | { type: 'replace'; content: string };
+    const lineCount = Math.max(1, lineNodes(this.getEditor(documentId).state.doc).length);
+    const byLine = new Map<number, { inserts: string[]; change?: Change }>();
+    operations.forEach((op, i) => {
+      const fail = (why: string) => {
+        throw new PositionError(`operation ${i + 1} (${op.type} line ${op.line}): ${why}`);
+      };
+      const max = op.type === 'insert' ? lineCount + 1 : lineCount;
+      if (!Number.isInteger(op.line) || op.line < 1 || op.line > max) {
+        fail(`line out of range (1-${max})`);
+      }
+      const group = byLine.get(op.line) ?? { inserts: [] };
+      byLine.set(op.line, group);
+      if (op.type === 'insert') group.inserts.push(op.content);
+      else if (group.change) fail('this line is already deleted or replaced by another operation');
+      else group.change = op;
+    });
+    return byLine;
   }
 
   // ============================================================================
@@ -2444,13 +2537,11 @@ class TipTapClient {
    * Sort lines in range
    */
   sortLines(documentId: string, startLine: number, endLine: number, descending = false): void {
+    this.lineBlock(documentId, startLine, endLine);
     const lines = this.getLines(documentId, startLine, endLine);
     const sorted = descending ? lines.sort().reverse() : lines.sort();
 
-    // Delete original lines
-    this.deleteLines(documentId, startLine, endLine);
-    // Insert sorted lines
-    this.insertLines(documentId, startLine, sorted);
+    this.replaceLines(documentId, startLine, endLine, sorted, true);
 
     log.info(
       `Sorted lines ${startLine}-${endLine} ${descending ? 'descending' : 'ascending'} in document ${documentId}`
@@ -2461,13 +2552,14 @@ class TipTapClient {
    * Remove duplicate lines in range
    */
   deduplicateLines(documentId: string, startLine: number, endLine: number): void {
+    this.lineBlock(documentId, startLine, endLine);
     const lines = this.getLines(documentId, startLine, endLine);
     const unique = [...new Set(lines)];
 
-    // Delete original lines
-    this.deleteLines(documentId, startLine, endLine);
-    // Insert unique lines
-    this.insertLines(documentId, startLine, unique);
+    // Delete only the repeats, bottom-up, so the kept lines stay untouched
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines.indexOf(lines[i]) !== i) this.deleteLines(documentId, startLine + i, startLine + i);
+    }
 
     log.info(
       `Deduplicated lines ${startLine}-${endLine} (removed ${lines.length - unique.length} duplicates) in document ${documentId}`

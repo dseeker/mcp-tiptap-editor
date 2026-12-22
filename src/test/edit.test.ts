@@ -245,10 +245,12 @@ describe('edit tool', () => {
       expect(textOf()).toBe('a\nb\nx');
     });
 
-    test('line far beyond the end appends', async () => {
+    test('line far beyond the end is rejected', async () => {
       setup('a\nb');
-      await run({ operation: 'insert_lines', line: 9, lines: ['x'] });
-      expect(textOf()).toBe('a\nb\nx');
+      await expect(run({ operation: 'insert_lines', line: 9, lines: ['x'] })).rejects.toThrow(
+        /out of range/
+      );
+      expect(textOf()).toBe('a\nb');
     });
 
     test('reports line count', async () => {
@@ -287,10 +289,12 @@ describe('edit tool', () => {
       expect(textOf()).toBe('a\nb');
     });
 
-    test('clamps endLine past document end', async () => {
+    test('rejects endLine past document end', async () => {
       setup('a\nb\nc');
-      await run({ operation: 'delete_lines', startLine: 2, endLine: 9 });
-      expect(textOf()).toBe('a');
+      await expect(run({ operation: 'delete_lines', startLine: 2, endLine: 9 })).rejects.toThrow(
+        /Invalid line range/
+      );
+      expect(textOf()).toBe('a\nb\nc');
     });
 
     test('requires startLine and endLine', async () => {
