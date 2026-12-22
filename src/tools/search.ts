@@ -284,18 +284,24 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
           if (!searchText) throw new Error('searchText is required for format_matches');
           if (!format) throw new Error('format is required for format_matches');
 
-          const count = tiptapClient.applyFormattingToMatches(
+          const { changed, inCode, alreadyStyled } = tiptapClient.applyFormattingToMatches(
             documentId,
             searchText,
             format,
             caseSensitive
           );
 
+          const skipped = [
+            alreadyStyled && `${alreadyStyled} already styled`,
+            inCode && `${inCode} in code`
+          ].filter(Boolean);
+          const note = skipped.length ? ` (skipped ${skipped.join(', ')})` : '';
+
           return {
             content: [
               {
                 type: 'text',
-                text: `Applied ${format} formatting to ${count} occurrence${count !== 1 ? 's' : ''} of "${searchText}"`
+                text: `Applied ${format} formatting to ${changed} occurrence${changed !== 1 ? 's' : ''} of "${searchText}"${note}`
               }
             ]
           };

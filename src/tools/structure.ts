@@ -8,7 +8,8 @@ import { z } from 'zod';
 import type { HeadingNode, Range } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient, parseHeadings, createOpaqueTracker } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings } from '../tiptap/client.js';
+import { literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -23,14 +24,9 @@ type FixCounts = Record<string, number>;
 
 const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
-function codeFlags(lines: string[]): boolean[] {
-  const fence = createOpaqueTracker();
-  return lines.map((line) => fence.isCode(line));
-}
-
-/** Apply fn to each line outside fenced code; fenced lines pass through untouched. */
+/** Apply fn to each line outside code and literal blocks; those lines pass through untouched. */
 function mapOutsideFences(lines: string[], fn: (line: string, index: number) => string): string[] {
-  const inCode = codeFlags(lines);
+  const inCode = literalFlags(lines);
   return lines.map((line, i) => (inCode[i] ? line : fn(line, i)));
 }
 
@@ -77,7 +73,7 @@ function normalizeListMarkers(lines: string[], counts: FixCounts): string[] {
 }
 
 function collapseBlankLines(lines: string[], counts: FixCounts): string[] {
-  const inText = codeFlags(lines).map((code) => !code);
+  const inText = literalFlags(lines).map((code) => !code);
   return lines.filter((line, i) => {
     const redundant = inText[i] && line === '' && i > 0 && lines[i - 1] === '' && inText[i - 1];
     if (redundant) counts['blank-lines']++;
@@ -86,7 +82,8 @@ function collapseBlankLines(lines: string[], counts: FixCounts): string[] {
 }
 
 function padHeadings(lines: string[], counts: FixCounts): string[] {
-  const headings = parseHeadings(lines);
+  const literal = literalFlags(lines);
+  const headings = parseHeadings(lines).filter((h) => !literal[h.index]);
   const starts = new Set(headings.map((h) => h.index));
   const ends = new Set(headings.map((h) => h.endIndex));
   const out: string[] = [];

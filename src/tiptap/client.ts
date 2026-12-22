@@ -13,6 +13,8 @@ import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.j
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
 import { slugs, withoutLinks } from '../utils/slug.js';
+import { fenceContent, literalFlags, maskInlineCode, scanLiteral } from './literal.js';
+import { convertItems, type ListType } from './lists.js';
 
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
 function textNode(text: string): { type: 'text'; text: string } | [] {
@@ -50,6 +52,9 @@ export interface ParsedHeading {
   level: number;
   text: string;
 }
+
+/** A link url: no unbalanced parentheses (two nesting levels) */
+const LINK_URL = '((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))+)';
 
 const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 
@@ -290,6 +295,13 @@ const LINE_NODES = new Set(['paragraph', 'heading']);
 
 const STYLE_MARKERS: Record<string, string> = { bold: '**', italic: '*', strike: '~~', code: '`' };
 
+const STYLE_SPANS: Record<string, RegExp> = {
+  '**': /\*\*(?!\s).+?\*\*/g,
+  '*': /(?<!\*)\*(?![*\s])[^*]+\*(?!\*)/g,
+  '~~': /~~(?!\s).+?~~/g,
+  '`': /`[^`]*`/g
+};
+
 function headingLevel(format: string): number {
   const match = /^h([1-6])$/.exec(format.toLowerCase());
   return match ? Number(match[1]) : 0;
@@ -377,6 +389,34 @@ function styleEdit(
     return { range: at(start, end), text: inner.slice(n, -n) };
   }
   return { range: at(start, end), text: marker + inner + marker };
+}
+
+/** Simple guess from the first line of a code block; '' when unsure */
+function detectLanguage(code: string): string {
+  const has = (...words: string[]) => words.some((word) => code.includes(word));
+  if (has('function', 'const ', 'let ')) return 'javascript';
+  if (has('def ', 'import ')) return 'python';
+  if (has('interface ', ': string', ': number')) return 'typescript';
+  return '';
+}
+
+/** True when columns [fromCol, toCol) of a line already have the style `marker`. */
+function isStyled(lineText: string, fromCol: number, toCol: number, marker: string): boolean {
+  const [start, end, n] = [fromCol - 1, toCol - 1, marker.length];
+  if (hasMarkerAround(lineText, start, end, marker)) return true;
+  if (end - start > 2 * n && hasMarkerAround(lineText, start + n, end - n, marker)) return true;
+  const masked = marker === '`' ? lineText : maskInlineCode(lineText);
+  return [...masked.matchAll(STYLE_SPANS[marker])].some(
+    (span) => start >= span.index + n && end <= span.index + span[0].length - n
+  );
+}
+
+/** True when the range lies inside an inline code span, where markdown is literal text. */
+function isInInlineCode(lineText: string, fromCol: number, toCol: number): boolean {
+  const masked = maskInlineCode(lineText);
+  return [...masked.matchAll(STYLE_SPANS['`'])].some(
+    (span) => fromCol - 1 > span.index && toCol - 1 < span.index + span[0].length
+  );
 }
 
 /** Map for a step that replaced the whole doc (setContent): shrink it to the really changed span */
@@ -1345,43 +1385,44 @@ class TipTapClient {
     endLine: number,
     listType: 'bullet' | 'numbered'
   ): void {
-    this.rewriteLines(documentId, startLine, endLine, (line, index) => {
-      const trimmed = line.trim();
-      if (trimmed === '') return line;
-
-      // Remove existing list markers
-      const cleanText = trimmed.replace(/^[-*+]\s+/, '').replace(/^\d+\.\s+/, '');
-
-      if (listType === 'bullet') {
-        return '- ' + cleanText;
-      } else {
-        return `${index + 1}. ${cleanText}`;
-      }
-    });
+    this.convertListLines(documentId, startLine, endLine, () => listType);
   }
 
   /**
    * Convert list type (bullet ↔ numbered)
    */
   convertListType(documentId: string, startLine: number, endLine: number): void {
-    let itemNumber = 1;
-    this.rewriteLines(documentId, startLine, endLine, (line) => {
-      const bulletMatch = line.match(/^(\s*)([-*+])\s+(.+)$/);
-      if (bulletMatch) {
-        const indent = bulletMatch[1];
-        const content = bulletMatch[3];
-        return `${indent}${itemNumber++}. ${content}`;
-      }
-
-      const numberedMatch = line.match(/^(\s*)\d+\.\s+(.+)$/);
-      if (numberedMatch) {
-        const indent = numberedMatch[1];
-        const content = numberedMatch[2];
-        return `${indent}- ${content}`;
-      }
-
-      return line; // Non-list line, keep as-is
+    this.convertListLines(documentId, startLine, endLine, (marker) => {
+      if (marker === undefined) return null;
+      return /\d/.test(marker) ? 'bullet' : 'numbered';
     });
+  }
+
+  private convertListLines(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    target: (marker: string | undefined) => ListType | null
+  ): void {
+    this.lineBlock(documentId, startLine, endLine); // validates the range
+    const lines = this.getContent(documentId, 'text').split('\n');
+    const converted = convertItems(
+      lines.slice(startLine - 1, endLine),
+      literalFlags(lines).slice(startLine - 1, endLine),
+      target
+    );
+    this.replaceLines(documentId, startLine, endLine, converted);
+  }
+
+  /** Rewrite only the lines that differ, in one undo step; null removes a line (never the first). */
+  private applyLineChanges(documentId: string, lines: string[], next: Array<string | null>): void {
+    const endOf = (i: number) => ({ line: i + 1, column: lines[i].length + 1 });
+    const edits = next.flatMap((text, i) => {
+      if (text === lines[i]) return [];
+      if (text === null) return [{ range: { from: endOf(i - 1), to: endOf(i) }, text: '' }];
+      return [{ range: { from: { line: i + 1, column: 1 }, to: endOf(i) }, text }];
+    });
+    this.replaceRanges(documentId, edits);
   }
 
   /**
@@ -1513,55 +1554,19 @@ class TipTapClient {
    */
   autoFormatCodeBlocks(documentId: string): number {
     const lines = this.getContent(documentId, 'text').split('\n');
+    const next = [...lines];
     let formattedCount = 0;
-    let i = 0;
 
-    while (i < lines.length) {
-      // Find code block start
-      const match = lines[i].match(/^```(\w*)$/);
-      if (match) {
-        const language = match[1];
-
-        // Find code block end
-        let endIndex = i + 1;
-        while (endIndex < lines.length && !lines[endIndex].startsWith('```')) {
-          endIndex++;
-        }
-
-        // If no language specified and we can detect it, add language
-        if (!language && endIndex > i + 1) {
-          const codeContent = lines[i + 1];
-
-          // Simple language detection
-          let detectedLang = '';
-          if (
-            codeContent.includes('function') ||
-            codeContent.includes('const ') ||
-            codeContent.includes('let ')
-          ) {
-            detectedLang = 'javascript';
-          } else if (codeContent.includes('def ') || codeContent.includes('import ')) {
-            detectedLang = 'python';
-          } else if (
-            codeContent.includes('interface ') ||
-            codeContent.includes(': string') ||
-            codeContent.includes(': number')
-          ) {
-            detectedLang = 'typescript';
-          }
-
-          if (detectedLang) {
-            this.replaceLines(documentId, i + 1, i + 1, ['```' + detectedLang]);
-            formattedCount++;
-          }
-        }
-
-        i = endIndex + 1;
-      } else {
-        i++;
-      }
+    for (const fence of scanLiteral(lines).fences) {
+      const unlabelled = fence.marker.startsWith('`') && fence.info.trim() === '';
+      if (!unlabelled || fence.contentEnd <= fence.open + 1) continue;
+      const language = detectLanguage(lines[fence.open + 1]);
+      if (!language) continue;
+      next[fence.open] = lines[fence.open].trimEnd() + language;
+      formattedCount++;
     }
 
+    this.applyLineChanges(documentId, lines, next);
     return formattedCount;
   }
 
@@ -1573,24 +1578,43 @@ class TipTapClient {
     searchText: string,
     format: string,
     caseSensitive: boolean = false
-  ): number {
+  ): { changed: number; inCode: number; alreadyStyled: number } {
     if (searchText.includes('\n')) {
       throw new TipTapError('format_matches cannot style text spanning lines');
     }
-    const ranges = this.findMatchRanges(documentId, searchText, caseSensitive);
+    const matches = this.findMatchRanges(documentId, searchText, caseSensitive);
     const lines = (this.getContent(documentId, 'text') as string).split('\n');
     const level = headingLevel(format);
+    const marker = STYLE_MARKERS[format.toLowerCase()];
+    const literal = literalFlags(lines);
+    const ranges = matches.filter(({ from, to }) => {
+      if (literal[from.line - 1]) return false;
+      return (
+        !!level || marker === '`' || !isInInlineCode(lines[from.line - 1], from.column, to.column)
+      );
+    });
+    const unstyled = ranges.filter(({ from, to }) =>
+      level
+        ? headingEdits(lines, [from.line], level).some(
+            (e) => e.text !== lines.slice(e.range.from.line - 1, e.range.to.line).join('\n')
+          )
+        : !isStyled(lines[from.line - 1], from.column, to.column, marker)
+    );
     const edits = level
       ? headingEdits(
           lines,
-          ranges.map((r) => r.from.line),
+          unstyled.map((r) => r.from.line),
           level
         )
-      : ranges.map((r) =>
+      : unstyled.map((r) =>
           styleEdit(lines[r.from.line - 1], r.from.line, r.from.column, r.to.column, format)
         );
     this.replaceRanges(documentId, edits);
-    return ranges.length;
+    return {
+      changed: unstyled.length,
+      inCode: matches.length - ranges.length,
+      alreadyStyled: ranges.length - unstyled.length
+    };
   }
 
   /**
@@ -1981,38 +2005,27 @@ class TipTapClient {
    * Normalize whitespace (collapse multiple blank lines to single)
    */
   normalizeWhitespace(documentId: string): void {
-    const content = this.getContent(documentId, 'text') as string;
-    const lines = content.split('\n');
-    const normalized: string[] = [];
-    let previousWasBlank = false;
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    const literal = literalFlags(lines);
+    const blank = lines.map((line, i) => !literal[i] && line.trim() === '');
+    const next = lines.map((line, i) => {
+      if (!blank[i]) return line;
+      return blank[i - 1] ? null : '';
+    });
 
-    for (const line of lines) {
-      const isBlank = line.trim() === '';
-
-      if (isBlank) {
-        if (!previousWasBlank) {
-          normalized.push('');
-          previousWasBlank = true;
-        }
-      } else {
-        normalized.push(line);
-        previousWasBlank = false;
-      }
-    }
-
-    this.setContent(documentId, normalized.join('\n'), 'text');
+    this.applyLineChanges(documentId, lines, next);
     log.info(`Normalized whitespace in document ${documentId}`);
   }
 
   /**
-   * Trim trailing whitespace from all lines
+   * Trim trailing whitespace from all lines outside code
    */
   trimTrailingWhitespace(documentId: string): void {
-    const content = this.getContent(documentId, 'text') as string;
-    const lines = content.split('\n');
-    const trimmed = lines.map((line) => line.trimEnd());
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    const literal = literalFlags(lines);
+    const next = lines.map((line, i) => (literal[i] ? line : line.trimEnd()));
 
-    this.setContent(documentId, trimmed.join('\n'), 'text');
+    this.applyLineChanges(documentId, lines, next);
     log.info(`Trimmed trailing whitespace in document ${documentId}`);
   }
 
@@ -2034,37 +2047,13 @@ class TipTapClient {
   extractCodeBlocks(documentId: string): Array<{ line: number; language: string; code: string }> {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
-    const codeBlocks: Array<{ line: number; language: string; code: string }> = [];
-    let inCodeBlock = false;
-    let blockStart = 0;
-    let language = '';
-    let codeLines: string[] = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      if (line.startsWith('```')) {
-        if (!inCodeBlock) {
-          // Start of code block
-          inCodeBlock = true;
-          blockStart = i + 1;
-          language = line.substring(3).trim();
-          codeLines = [];
-        } else {
-          // End of code block
-          inCodeBlock = false;
-          codeBlocks.push({
-            line: blockStart,
-            language: language || 'plain',
-            code: codeLines.join('\n')
-          });
-        }
-      } else if (inCodeBlock) {
-        codeLines.push(line);
-      }
-    }
-
-    return codeBlocks;
+    return scanLiteral(lines)
+      .fences.filter((fence) => !fence.unterminated)
+      .map((fence) => ({
+        line: fence.open + 1,
+        language: fence.info.trim() || 'plain',
+        code: fenceContent(lines, fence).join('\n')
+      }));
   }
 
   /**
@@ -2078,21 +2067,24 @@ class TipTapClient {
     const links: Array<{ line: number; text: string; url: string; type: 'inline' | 'reference' }> =
       [];
 
-    // Regex for inline links: [text](url)
-    const inlineLinkRegex = /(?<!!)\[([^\]]+)\]\(([^)]+)\)/g;
+    // Regex for inline links: [text](url), parentheses in the url balanced
+    const inlineLinkRegex = new RegExp(`(?<!!)\\[([^\\]]+)\\]\\(${LINK_URL}\\)`, 'g');
     // Regex for reference definitions: [ref]: url
     const refDefRegex = /^\[([^\]]+)\]:\s*(.+)$/;
+    const literal = literalFlags(lines);
 
     for (let i = 0; i < lines.length; i++) {
+      if (literal[i]) continue;
       const line = lines[i];
 
-      // Find inline links
-      let match;
-      while ((match = inlineLinkRegex.exec(line)) !== null) {
+      // Find inline links (matched outside code spans, read from the original line)
+      for (const match of maskInlineCode(line).matchAll(inlineLinkRegex)) {
+        const textStart = match.index + 1;
+        const urlStart = textStart + match[1].length + 2;
         links.push({
           line: i + 1,
-          text: match[1],
-          url: match[2],
+          text: line.slice(textStart, textStart + match[1].length),
+          url: line.slice(urlStart, urlStart + match[2].length),
           type: 'inline'
         });
       }
@@ -2121,17 +2113,20 @@ class TipTapClient {
     const images: Array<{ line: number; alt: string; url: string }> = [];
 
     // Regex for images: ![alt](url)
-    const imageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+    const imageRegex = new RegExp(`!\\[([^\\]]*)\\]\\(${LINK_URL}\\)`, 'g');
+    const literal = literalFlags(lines);
 
     for (let i = 0; i < lines.length; i++) {
+      if (literal[i]) continue;
       const line = lines[i];
-      let match;
 
-      while ((match = imageRegex.exec(line)) !== null) {
+      for (const match of maskInlineCode(line).matchAll(imageRegex)) {
+        const altStart = match.index + 2;
+        const urlStart = altStart + match[1].length + 2;
         images.push({
           line: i + 1,
-          alt: match[1],
-          url: match[2]
+          alt: line.slice(altStart, altStart + match[1].length),
+          url: line.slice(urlStart, urlStart + match[2].length)
         });
       }
     }
@@ -2258,39 +2253,11 @@ class TipTapClient {
     const lines = content.split('\n');
     const errors: Array<{ line: number; message: string }> = [];
 
-    let inCodeBlock = false;
+    const { literal, fences } = scanLiteral(lines);
 
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      // Check for code block markers
-      if (line.startsWith('```')) {
-        inCodeBlock = !inCodeBlock;
-        continue;
-      }
-
-      // Skip validation inside code blocks
-      if (inCodeBlock) continue;
-
-      // Check for unmatched brackets in links
-      const openBrackets = (line.match(/\[/g) || []).length;
-      const closeBrackets = (line.match(/\]/g) || []).length;
-      const openParens = (line.match(/\(/g) || []).length;
-      const closeParens = (line.match(/\)/g) || []).length;
-
-      if (openBrackets !== closeBrackets) {
-        errors.push({
-          line: i + 1,
-          message: 'Unmatched square brackets'
-        });
-      }
-
-      if (openParens !== closeParens) {
-        errors.push({
-          line: i + 1,
-          message: 'Unmatched parentheses'
-        });
-      }
+      if (literal[i]) continue;
+      const line = maskInlineCode(lines[i]);
 
       // Check for malformed headings (# without space)
       // (a lone `#word` line is a tag, not a heading)
@@ -2301,8 +2268,9 @@ class TipTapClient {
         });
       }
 
-      // Check for malformed links [text](url)
-      if (/\[[^\]]+\]\([^)]*$/.test(line) || /\[[^\]]+\$\([^)]+\)/.test(line)) {
+      // Check for malformed links [text](url); an open url may continue on the next line
+      const openUrl = /\[[^\]]+\]\([^)]*$/.test(line) && !lines[i + 1]?.trim();
+      if (openUrl || /\[[^\]]+\$\([^)]+\)/.test(line)) {
         errors.push({
           line: i + 1,
           message: 'Malformed link syntax'
@@ -2311,7 +2279,7 @@ class TipTapClient {
     }
 
     // Check if code block was left open
-    if (inCodeBlock) {
+    if (fences.some((fence) => fence.unterminated)) {
       errors.push({
         line: lines.length,
         message: 'Unclosed code block'
