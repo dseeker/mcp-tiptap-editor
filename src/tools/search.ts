@@ -273,7 +273,7 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
             content: [
               {
                 type: 'text',
-                text: `Found heading "${text}" at line ${heading.line} (level ${heading.level})`
+                text: `Found heading "${heading.text}" at line ${heading.line} (level ${heading.level})`
               }
             ]
           };

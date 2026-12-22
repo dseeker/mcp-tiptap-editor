@@ -416,13 +416,13 @@ validate: autofix:true applies safe fixes.`,
         case 'update_toc': {
           const { insertLine, title = '## Table of Contents' } = args;
 
-          tiptapClient.updateTOC(documentId, insertLine, title);
+          const tocLine = tiptapClient.updateTOC(documentId, insertLine, title);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Updated table of contents at line ${insertLine}`
+                text: `Updated table of contents at line ${tocLine}`
               }
             ]
           };

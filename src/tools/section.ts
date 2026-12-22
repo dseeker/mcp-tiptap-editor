@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
+import { slugs } from '../utils/slug.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -249,10 +250,12 @@ function move(args: Args) {
 
 /** Heading lines with a new title; setext keeps its underline unless the title cannot be setext text. */
 function retitledHeading(lines: string[], s: Section, newTitle: string): string[] {
-  const setext = [newTitle, lines[s.headingEnd - 1]];
+  const eol = lines[s.start - 1].endsWith('\r') ? '\r' : '';
+  const setext = [newTitle + eol, lines[s.headingEnd - 1]];
   const [parsed] = parseHeadings(setext);
   if (s.headingEnd > s.start && parsed?.index === 0 && parsed.endIndex === 1) return setext;
-  return [`${'#'.repeat(s.level)} ${newTitle}`];
+  const indent = /^ {0,3}(?=#)/.exec(lines[s.start - 1])?.[0] ?? '';
+  return [`${indent}${'#'.repeat(s.level)} ${newTitle}${eol}`];
 }
 
 function duplicate(args: Args) {
@@ -294,32 +297,6 @@ function swap(args: Args) {
     )
   );
   return reply(`swapped ${describe(a)} and ${describe(b)}`);
-}
-
-const slugBase = (text: string) =>
-  text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<[^>]+>/g, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-    .trim()
-    .replace(/\s/g, '-');
-
-/** GitHub-style anchors for every heading; duplicates get -1, -2 skipping other headings' own slugs. */
-function slugs(texts: string[]): string[] {
-  const bases = texts.map(slugBase);
-  const own = new Set(bases);
-  const used = new Set<string>();
-  return bases.map((base) => {
-    let candidate = base;
-    for (let n = 1; used.has(candidate) || (candidate !== base && own.has(candidate)); n++) {
-      candidate = `${base}-${n}`;
-    }
-    used.add(candidate);
-    return candidate;
-  });
 }
 
 const ANCHOR_LINK = /\]\(#([^)\s]*)\)/g;

@@ -115,7 +115,7 @@ interface Block {
   end: number;
   tag?: string;
   text: string;
-  /** Setext headings only: the text without its underline */
+  /** Headings only: the text without markers or underline */
   title?: string;
 }
 
@@ -173,8 +173,7 @@ function scanBlocks(lines: string[]): Block[] {
       add('codeblock', i, next, FENCE_LANG.exec(line)?.[1] || undefined);
     } else if (heading) {
       next = heading.endIndex + 1;
-      const setextTitle = next > i + 1 ? heading.text : undefined;
-      add('heading', i, next, String(heading.level), setextTitle);
+      add('heading', i, next, String(heading.level), heading.text);
     } else if (isListItem(line)) {
       next = listEnd(lines, i);
       add('list', i, next);
@@ -227,7 +226,7 @@ function parseSelector(input: string): Selector {
 
 function matchesFilters(b: Block, sel: Selector): boolean {
   return sel.filters.every(({ key, op, value }) => {
-    const actual = key === 'text' ? (b.title ?? b.text).replace(/^#+\s*/, '') : (b.tag ?? '');
+    const actual = key === 'text' ? (b.title ?? b.text.replace(/^#+\s*/, '')) : (b.tag ?? '');
     return op === '=' ? actual === value : actual.toLowerCase().includes(value.toLowerCase());
   });
 }
@@ -447,13 +446,13 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
           if (!headingText) throw new Error('headingText is required for move_block');
           if (targetLine === undefined) throw new Error('targetLine is required for move_block');
 
-          tiptapClient.moveBlock(documentId, headingText, targetLine, level);
+          const moved = tiptapClient.moveBlock(documentId, headingText, targetLine, level);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Moved block "${headingText}" to line ${targetLine}`
+                text: `Moved block "${moved}" to line ${targetLine}`
               }
             ]
           };

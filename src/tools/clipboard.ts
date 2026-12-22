@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
-import { tiptapClient } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -117,7 +117,7 @@ Blocks run from the heading to the next heading of same or higher level.`,
             content: [
               {
                 type: 'text',
-                text: `Cut block "${headingText}" (${block.length} lines) to clipboard`
+                text: `Cut block "${parseHeadings(block)[0].text}" (${block.length} lines) to clipboard`
               }
             ]
           };
@@ -133,7 +133,7 @@ Blocks run from the heading to the next heading of same or higher level.`,
             content: [
               {
                 type: 'text',
-                text: `Copied block "${headingText}" (${block.length} lines) to clipboard`
+                text: `Copied block "${parseHeadings(block)[0].text}" (${block.length} lines) to clipboard`
               }
             ]
           };

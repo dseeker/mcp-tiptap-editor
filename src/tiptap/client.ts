@@ -12,6 +12,7 @@ import { Mapping, StepMap } from '@tiptap/pm/transform';
 import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.js';
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
+import { slugs, withoutLinks } from '../utils/slug.js';
 
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
 function textNode(text: string): { type: 'text'; text: string } | [] {
@@ -52,6 +53,9 @@ export interface ParsedHeading {
 
 const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 
+/** The line without the '\r' of a CRLF ending, for matching only; stored text keeps it. */
+const stripCR = (line: string): string => line.replace(/\r$/, '');
+
 /**
  * CommonMark-style fence state: a fence closes only on the same character, at least as long as
  * the opener, with nothing but whitespace after. Feed lines in order; `isCode` is true for fence
@@ -61,7 +65,7 @@ export function createFenceTracker(): { isCode(line: string): boolean } {
   let open: string | null = null;
   return {
     isCode(line: string): boolean {
-      const m = FENCE_OPEN.exec(line);
+      const m = FENCE_OPEN.exec(stripCR(line));
       if (open === null) {
         if (!m || (m[1][0] === '`' && m[2].includes('`'))) return false;
         open = m[1];
@@ -72,7 +76,7 @@ export function createFenceTracker(): { isCode(line: string): boolean } {
     }
   };
 }
-const HEADING_PATTERN = /^(#{1,6})\s+(.+)$/;
+const HEADING_PATTERN = /^ {0,3}(#{1,6})\s+(.+)$/;
 
 /**
  * Like createFenceTracker, but also opaque: YAML front matter (--- at line 1) and multi-line
@@ -163,7 +167,7 @@ function createParagraphTracker() {
 }
 
 function parseAtxHeading(line: string, index: number): ParsedHeading | null {
-  const match = HEADING_PATTERN.exec(line);
+  const match = HEADING_PATTERN.exec(stripCR(line));
   const text = match?.[2].replace(/\s+#+\s*$/, '').trim();
   return match && text ? { index, endIndex: index, level: match[1].length, text } : null;
 }
@@ -200,6 +204,37 @@ function setextAtLevel(lines: string[], h: ParsedHeading, level: number): string
   if (level > 2) return [`${'#'.repeat(level)} ${h.text}`];
   const underline = lines[h.endIndex].replace(/[=-]/g, level === 1 ? '=' : '-');
   return [...lines.slice(h.index, h.endIndex), underline];
+}
+
+/** The one heading whose text contains `text`; throws when several do, rather than guess. */
+function onlyHeadingContaining(headings: ParsedHeading[], text: string): ParsedHeading | undefined {
+  const found = headings.filter((h) => h.text.includes(text));
+  if (found.length < 2) return found[0];
+  const candidates = found.map((h) => `"${h.text}" (line ${h.index + 1})`).join(', ');
+  throw new TipTapError(`Heading "${text}" is ambiguous: ${candidates}`);
+}
+
+/** Line count without the empty entry that a final newline leaves after `split('\n')`. */
+const contentLineCount = (lines: string[]): number =>
+  lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+
+const TOC_ENTRY = /^\s*[-*+] \[.*\]\(#[^)]*\)\s*$/;
+
+/** One link per heading (except `skip`), with the anchors section.rename maintains. */
+function tocEntries(headings: ParsedHeading[], skip?: ParsedHeading): string[] {
+  const anchors = slugs(headings.map((h) => h.text));
+  return headings.flatMap((h, i) =>
+    h === skip ? [] : [`${'  '.repeat(h.level - 1)}- [${withoutLinks(h.text)}](#${anchors[i]})`]
+  );
+}
+
+/** Line index after an existing TOC: its heading plus the list of anchor links below it, if any. */
+function tocExtent(lines: string[], heading: ParsedHeading): { end: number; hasList: boolean } {
+  let first = heading.endIndex + 1;
+  while (first < lines.length && lines[first].trim() === '') first++;
+  let end = first;
+  while (end < lines.length && TOC_ENTRY.test(lines[end])) end++;
+  return end > first ? { end, hasList: true } : { end: heading.endIndex + 1, hasList: false };
 }
 
 type LifecycleEvent = 'created' | 'deleted';
@@ -260,6 +295,14 @@ function headingLevel(format: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+/** The line as a `level` heading; indent and everything after the old markers stay as they are. */
+function withHeadingLevel(lineText: string, level: number): string {
+  const marker = /^( {0,3})#+(?=\s)/.exec(lineText);
+  const hashes = '#'.repeat(level);
+  if (!marker) return `${hashes} ${lineText}`;
+  return marker[1] + hashes + lineText.slice(marker[0].length);
+}
+
 /** Edit replacing a whole line with `level` heading markers + its text (existing markers dropped). */
 function headingEdit(
   lineText: string,
@@ -268,7 +311,7 @@ function headingEdit(
 ): { range: Range; text: string } {
   return {
     range: { from: { line, column: 1 }, to: { line, column: lineText.length + 1 } },
-    text: '#'.repeat(level) + ' ' + lineText.replace(/^#+\s+/, '')
+    text: withHeadingLevel(lineText, level)
   };
 }
 
@@ -1341,55 +1384,22 @@ class TipTapClient {
     fromLine: number
   ): Array<{ line: number; text: string; level: number }> {
     const lines = this.getContent(documentId, 'text').split('\n');
-    const headingAt = new Map(parseHeadings(lines).map((h) => [h.index, h]));
-    const siblings: Array<{ line: number; text: string; level: number }> = [];
+    const headings = parseHeadings(lines);
+    let current = headings.length - 1;
+    while (current >= 0 && headings[current].index > fromLine - 1) current--;
+    if (current < 0) return [];
 
-    // Find current heading's level
-    let currentLevel: number | null = null;
-    for (let i = fromLine - 1; i >= 0; i--) {
-      const match = headingAt.get(i);
-      if (match) {
-        currentLevel = match.level;
-        break;
-      }
-    }
+    // Siblings share the unbroken run of headings at this level or deeper
+    const { level } = headings[current];
+    let first = current;
+    while (first > 0 && headings[first - 1].level >= level) first--;
+    let end = current + 1;
+    while (end < headings.length && headings[end].level >= level) end++;
 
-    if (currentLevel === null) {
-      return siblings;
-    }
-
-    // Find parent heading to determine sibling scope
-    let parentLevel = 0;
-    for (let i = fromLine - 2; i >= 0; i--) {
-      const match = headingAt.get(i);
-      if (match && match.level < currentLevel) {
-        parentLevel = match.level;
-        break;
-      }
-    }
-
-    // Collect all headings at same level under same parent
-    for (let i = 0; i < lines.length; i++) {
-      const match = headingAt.get(i);
-      if (match) {
-        const headingLevel = match.level;
-
-        // Stop if we hit a heading at or above parent level (new section)
-        if (headingLevel <= parentLevel && i > 0) {
-          break;
-        }
-
-        if (headingLevel === currentLevel) {
-          siblings.push({
-            line: i + 1,
-            text: match.text,
-            level: headingLevel
-          });
-        }
-      }
-    }
-
-    return siblings;
+    return headings
+      .slice(first, end)
+      .filter((h) => h.level === level)
+      .map((h) => ({ line: h.index + 1, text: h.text, level }));
   }
 
   /**
@@ -1674,12 +1684,11 @@ class TipTapClient {
     documentId: string,
     text: string,
     level?: number
-  ): { line: number; level: number } | null {
+  ): { line: number; level: number; text: string } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
-    const found = parseHeadings(lines).find(
-      (h) => h.text.includes(text) && (level === undefined || h.level === level)
-    );
-    return found ? { line: found.index + 1, level: found.level } : null;
+    const headings = parseHeadings(lines).filter((h) => level === undefined || h.level === level);
+    const found = headings.find((h) => h.text === text) ?? onlyHeadingContaining(headings, text);
+    return found ? { line: found.index + 1, level: found.level, text: found.text } : null;
   }
 
   /**
@@ -1702,7 +1711,7 @@ class TipTapClient {
     // End = next heading of same or higher level (ignoring fenced code)
     const next = headings.find((h) => h.index > current.index && h.level <= current.level);
 
-    return { start: current.index + 1, end: next ? next.index : lines.length };
+    return { start: current.index + 1, end: next ? next.index : contentLineCount(lines) };
   }
 
   /**
@@ -1719,15 +1728,41 @@ class TipTapClient {
   /**
    * Move block to target line
    */
-  moveBlock(documentId: string, headingText: string, targetLine: number, level?: number): void {
+  moveBlock(documentId: string, headingText: string, targetLine: number, level?: number): string {
     const heading = this.findHeading(documentId, headingText, level);
     if (!heading) {
       throw new TipTapError(`Heading "${headingText}" not found`);
     }
 
-    const boundaries = this.getBlockBoundaries(documentId, heading.line);
-    this.moveLines(documentId, boundaries.start, boundaries.end, targetLine);
-    log.info(`Moved block "${headingText}" to line ${targetLine}`);
+    const { start, end } = this.getBlockBoundaries(documentId, heading.line);
+    const lines = this.getContent(documentId, 'text').split('\n');
+    if (!Number.isInteger(targetLine) || targetLine < 1 || targetLine > lines.length + 1) {
+      throw new PositionError(`targetLine must be an integer in 1-${lines.length + 1}`);
+    }
+    // Nothing goes after the final newline
+    const count = contentLineCount(lines);
+    const target = Math.min(targetLine, count + 1);
+    if (target > start && target <= end) {
+      throw new PositionError(`targetLine ${targetLine} is inside the block (${start}-${end})`);
+    }
+    if (target !== start && target !== end + 1) {
+      this.moveLines(documentId, start, end, target);
+      if (lines[count - 1].trim() !== '') {
+        // Where the formerly last line ended up
+        const oldLast = end === count ? target + end - start : count - (end - start + 1);
+        this.restoreSeparator(documentId, count, oldLast);
+      }
+    }
+    log.info(`Moved block "${heading.text}" to line ${targetLine}`);
+    return heading.text;
+  }
+
+  /** Blank lines a move left at the end of the content go back after line `afterLine`. */
+  private restoreSeparator(documentId: string, count: number, afterLine: number): void {
+    const lines = this.getContent(documentId, 'text').split('\n');
+    let first = count;
+    while (first > 0 && lines[first - 1].trim() === '') first--;
+    if (first < count) this.moveLines(documentId, first + 1, count, afterLine + 1);
   }
 
   /**
@@ -2035,7 +2070,7 @@ class TipTapClient {
       if (h.level !== fromLevel) continue;
       const heading = isSetext(h)
         ? setextAtLevel(lines, h, toLevel)
-        : [`${'#'.repeat(toLevel)} ${h.text}`];
+        : [withHeadingLevel(lines[h.index], toLevel)];
       converted.splice(h.index, h.endIndex - h.index + 1, ...heading);
     }
 
@@ -2044,25 +2079,40 @@ class TipTapClient {
   }
 
   /**
-   * Auto-generate/update table of contents
+   * Auto-generate the table of contents. An existing one (heading equal to `title`) is replaced in
+   * place; otherwise it is inserted at `insertLine`. Returns the line it starts at.
    */
-  updateTOC(documentId: string, insertLine: number, title = '## Table of Contents'): void {
-    const toc = this.getTableOfContents(documentId);
-    const tocLines: string[] = [title, ''];
-
-    for (const heading of toc) {
-      const indent = '  '.repeat(heading.level - 1);
-      const link = heading.text
-        .toLowerCase()
-        .replace(/[^".\w\s-"]+/g, '')
-        .replace(/\s+/g, '-');
-      tocLines.push(`${indent}- [${heading.text}](#${link})`);
+  updateTOC(documentId: string, insertLine: number, title = '## Table of Contents'): number {
+    const lines = this.getContent(documentId, 'text').split('\n');
+    const headings = parseHeadings(lines);
+    const titleText = parseHeadings([title])[0]?.text ?? title;
+    const old = headings.find((h) => h.text === titleText);
+    const entries = tocEntries(headings, old);
+    if (entries.length === 0) {
+      throw new TipTapError('Document has no headings to list');
     }
 
-    tocLines.push('');
+    if (!old) {
+      this.insertLines(documentId, insertLine, [title, '', ...entries, '']);
+      log.info(`Inserted TOC at line ${insertLine} with ${entries.length} headings`);
+      return insertLine;
+    }
+    this.replaceTOC(documentId, lines, old, [title, '', ...entries]);
+    log.info(`Replaced TOC at line ${old.index + 1} with ${entries.length} headings`);
+    return old.index + 1;
+  }
 
-    this.insertLines(documentId, insertLine, tocLines);
-    log.info(`Inserted TOC at line ${insertLine} with ${toc.length} headings`);
+  /** Swaps the old TOC heading and its link list for `toc`; other lines stay untouched. */
+  private replaceTOC(documentId: string, lines: string[], old: ParsedHeading, toc: string[]): void {
+    const { end, hasList } = tocExtent(lines, old);
+    const eol = lines[old.index].endsWith('\r') ? '\r' : '';
+    const gap = !hasList && lines[end]?.trim() ? [''] : [];
+    const replacement = [...toc, ...gap].map((line) => line + eol);
+    const count = end - old.index;
+    if (!this.spliceLineNodes(documentId, old.index + 1, count, replacement)) {
+      const next = [...lines.slice(0, old.index), ...replacement, ...lines.slice(end)];
+      this.setContent(documentId, next.join('\n'), 'text');
+    }
   }
 
   /**
