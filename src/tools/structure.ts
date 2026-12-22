@@ -86,15 +86,17 @@ function collapseBlankLines(lines: string[], counts: FixCounts): string[] {
 }
 
 function padHeadings(lines: string[], counts: FixCounts): string[] {
-  const headingAt = new Set(parseHeadings(lines).map((h) => h.index));
+  const headings = parseHeadings(lines);
+  const starts = new Set(headings.map((h) => h.index));
+  const ends = new Set(headings.map((h) => h.endIndex));
   const out: string[] = [];
   lines.forEach((line, i) => {
-    if (headingAt.has(i) && out.length > 0 && out[out.length - 1] !== '') {
+    if (starts.has(i) && out.length > 0 && out[out.length - 1] !== '') {
       out.push('');
       counts['heading-spacing']++;
     }
     out.push(line);
-    if (headingAt.has(i) && i + 1 < lines.length && lines[i + 1] !== '') {
+    if (ends.has(i) && i + 1 < lines.length && lines[i + 1] !== '') {
       out.push('');
       counts['heading-spacing']++;
     }

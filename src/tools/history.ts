@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
+import type { Node as PMNode } from '@tiptap/pm/model';
 import { tiptapClient } from '../tiptap/client.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
@@ -28,7 +29,7 @@ function maxCheckpointBytes(): number {
 }
 
 interface Checkpoint {
-  html: string;
+  doc: PMNode;
   text: string;
   createdAt: string;
 }
@@ -36,7 +37,7 @@ interface Checkpoint {
 const checkpoints = new Map<string, Map<string, Checkpoint>>();
 let totalBytes = 0;
 
-const sizeOf = (cp: Checkpoint): number => cp.html.length + cp.text.length;
+const sizeOf = (cp: Checkpoint): number => cp.doc.nodeSize + cp.text.length;
 
 /** Drop checkpoints for one document, or all when no id is given (call on document delete). */
 export function clearCheckpoints(documentId?: string): void {
@@ -72,7 +73,7 @@ function saveCheckpoint(documentId: string, name: string): string {
     throw new Error(`Checkpoint limit (${MAX_CHECKPOINTS}) reached; overwrite an existing name`);
   }
   const cp: Checkpoint = {
-    html: tiptapClient.getContent(documentId, 'html'),
+    doc: tiptapClient.getSnapshot(documentId),
     text: tiptapClient.getContent(documentId, 'text'),
     createdAt: new Date().toISOString()
   };
@@ -191,7 +192,7 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 export const historyTool = {
   name: 'history',
   description: `Per-document undo/redo and named checkpoints.
-checkpoint: max 20 per document, same name overwrites. revert: undo afterwards is NOT guaranteed. diff: checkpoint vs current text.`,
+checkpoint: max 20 per document, same name overwrites. revert: one undoable step. diff: checkpoint vs current text.`,
 
   inputSchema,
 
@@ -252,9 +253,9 @@ Can redo: ${historyInfo.canRedo}`
 
         case 'revert': {
           const cp = findCheckpoint(documentId, name as string);
-          tiptapClient.setContent(documentId, cp.html, 'html');
+          tiptapClient.restoreSnapshot(documentId, cp.doc);
           return reply(
-            `Reverted "${documentId}" to checkpoint "${name}". Undo after revert is not guaranteed (setContent resets the history baseline); checkpoint the current state first if you may need it.`
+            `Reverted "${documentId}" to checkpoint "${name}" (undo restores the edits)`
           );
         }
 

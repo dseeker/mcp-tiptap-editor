@@ -126,16 +126,8 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
           if (!format || !format.match(/^h[1-6]$/))
             throw new Error('format must be h1-h6 for apply_heading');
 
-          const level = parseInt(format.substring(1));
-          const lines = tiptapClient.getContent(documentId, 'text').split('\n');
-          const lineText = lines[line - 1];
-
-          // Remove existing heading markers and apply new level
-          const cleanText = lineText.replace(/^#+\s+/, '');
-          const newHeading = '#'.repeat(level) + ' ' + cleanText;
-
-          tiptapClient.deleteLines(documentId, line, line);
-          tiptapClient.insertLines(documentId, line, [newHeading]);
+          const start = { line, column: 1 };
+          tiptapClient.applyFormatting(documentId, { from: start, to: start }, format);
 
           return {
             content: [

@@ -23,9 +23,9 @@ const REQUIRED: RequiredParams = {
 
 const MAX_GET_CHARS = 8000;
 
-type Heading = { line: number; level: number; text: string };
-/** 1-based inclusive line range of a section (heading line first). */
-type Section = { start: number; end: number; level: number; heading: string };
+type Heading = { line: number; endLine: number; level: number; text: string };
+/** 1-based inclusive line range of a section; the heading is start..headingEnd (setext: + underline). */
+type Section = { start: number; headingEnd: number; end: number; level: number; heading: string };
 
 const inputSchema = z.object({
   documentId: z.string(),
@@ -119,7 +119,13 @@ function resolve(documentId: string, path: string): Section {
   const heading = toc[hits[0]];
   const next = toc.slice(hits[0] + 1).find((h) => h.level <= heading.level);
   const end = next ? next.line - 1 : linesOf(documentId).length;
-  return { start: heading.line, end, level: heading.level, heading: heading.text };
+  return {
+    start: heading.line,
+    headingEnd: heading.endLine,
+    end,
+    level: heading.level,
+    heading: heading.text
+  };
 }
 
 const sectionLines = (id: string, s: Section) => linesOf(id).slice(s.start - 1, s.end);
@@ -156,8 +162,10 @@ function insertAt(lines: string[], line: number, chunk: string[]): string[] {
 }
 
 export function sectionText(documentId: string, path: string, bodyOnly = false): string {
-  const all = sectionLines(documentId, resolve(documentId, path));
-  return (bodyOnly ? all.slice(1) : all).join('\n');
+  const s = resolve(documentId, path);
+  return linesOf(documentId)
+    .slice(bodyOnly ? s.headingEnd : s.start - 1, s.end)
+    .join('\n');
 }
 
 function get(args: Args) {
@@ -170,7 +178,11 @@ function replaceBody(args: Args) {
   const s = resolve(args.documentId, args.path);
   const lines = linesOf(args.documentId);
   const body = args.text === '' ? [] : args.text.replace(/\n+$/, '').split('\n');
-  save(args.documentId, [...lines.slice(0, s.start), ...body, ...lines.slice(s.end)]);
+  const rest = lines.slice(s.end);
+  // Text directly above a setext heading would become part of it
+  const next = parseHeadings(rest)[0];
+  const gap = body.length > 0 && next?.index === 0 && next.endIndex > 0 ? [''] : [];
+  save(args.documentId, [...lines.slice(0, s.headingEnd), ...body, ...gap, ...rest]);
   return reply(`replaced body of ${describe(s)} (${body.length} lines)`);
 }
 
@@ -230,16 +242,22 @@ function move(args: Args) {
   return reply(`moved ${describe(s)} (${count} lines) -> ${placement(args)}`);
 }
 
-function retitle(chunk: string[], newTitle: string | undefined): string[] {
-  if (!newTitle) return chunk;
-  const hashes = chunk[0].match(/^#+/)?.[0] ?? '#';
-  return [`${hashes} ${newTitle}`, ...chunk.slice(1)];
+/** Heading lines with a new title; setext keeps its underline unless the title cannot be setext text. */
+function retitledHeading(lines: string[], s: Section, newTitle: string): string[] {
+  const setext = [newTitle, lines[s.headingEnd - 1]];
+  const [parsed] = parseHeadings(setext);
+  if (s.headingEnd > s.start && parsed?.index === 0 && parsed.endIndex === 1) return setext;
+  return [`${'#'.repeat(s.level)} ${newTitle}`];
 }
 
 function duplicate(args: Args) {
   const { documentId, toDocumentId } = args;
   const s = resolve(documentId, args.path);
-  const chunk = retitle(sectionLines(documentId, s), args.newTitle);
+  const chunk = sectionLines(documentId, s);
+  if (args.newTitle) {
+    const headingLines = s.headingEnd - s.start + 1;
+    chunk.splice(0, headingLines, ...retitledHeading(linesOf(documentId), s, args.newTitle));
+  }
   const target = toDocumentId ?? documentId;
   const sameDoc = target === documentId;
   if (sameDoc && !args.newTitle) {
@@ -340,9 +358,11 @@ function rename(args: Args) {
   const headings = parseHeadings(lines);
   const target = headings.findIndex((h) => h.index === s.start - 1);
   const before = slugs(headings.map((h) => h.text));
-  const renamed = lines.map((l, i) =>
-    i === s.start - 1 ? `${'#'.repeat(s.level)} ${newTitle}` : l
-  );
+  const renamed = [
+    ...lines.slice(0, s.start - 1),
+    ...retitledHeading(lines, s, newTitle),
+    ...lines.slice(s.headingEnd)
+  ];
   const after = slugs(headings.map((h, i) => (i === target ? newTitle : h.text)));
   let links = 0;
   let result = renamed;

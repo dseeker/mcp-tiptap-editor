@@ -58,11 +58,11 @@ describe('checkpoints', () => {
     await expect(h('checkpoint')).rejects.toThrow(/requires: name/);
   });
 
-  test('revert warns that undo is not guaranteed', async () => {
+  test('revert says it can be undone', async () => {
     tiptapClient.createDocument(ID, 'orig');
     await h('checkpoint', 'a');
     edit('later');
-    expect(await h('revert', 'a')).toContain('Undo after revert is not guaranteed');
+    expect(await h('revert', 'a')).toContain('undo restores');
   });
 
   test('large doc with few changes diffs fast', () => {

@@ -107,6 +107,16 @@ async function confirmUnchanged(documentId: string, confirmation: Confirmation):
   throw new UserError('document changed while waiting for confirmation');
 }
 
+function crossDocTarget(args: Record<string, unknown>, documentId: string): string | null {
+  const to = args.toDocumentId;
+  return typeof to === 'string' && to !== documentId && documentExists(to) ? to : null;
+}
+
+function joinFooter(main: string | null, targetNote: string): string | null {
+  if (!targetNote) return main;
+  return main ? `${main.replace(/\]$/, '')}${targetNote}]` : `[${targetNote.slice(3)}]`;
+}
+
 /** Adds `expect` preconditions, user confirmation and a revision footer around a tool handler */
 export function wrapHandler(
   handler: (args: never) => Promise<unknown>,
@@ -133,16 +143,39 @@ export function wrapHandler(
       textAtCurrentRev(documentId);
       return footerFor(documentId, span);
     };
+    const target = crossDocTarget(args, documentId);
+    const targetBefore = target
+      ? { rev: tiptapClient.getRevision(target), text: textAtCurrentRev(target) }
+      : null;
+    const knownDocs = new Set(tiptapClient.listDocuments());
+    const finishTarget = (): string => {
+      if (!target || !targetBefore || !documentExists(target)) return '';
+      const rev = tiptapClient.getRevision(target);
+      if (rev === targetBefore.rev) return '';
+      recordSnapshot(target, targetBefore.rev, targetBefore.text);
+      textAtCurrentRev(target);
+      return ` | target ${target} rev ${rev}`;
+    };
+    const snapshotNewDocs = () =>
+      args.operation === 'split_by_heading' &&
+      tiptapClient
+        .listDocuments()
+        .filter((id) => !knownDocs.has(id))
+        .forEach((id) => {
+          recordSnapshot(id, tiptapClient.getRevision(id), textAtCurrentRev(id));
+        });
     let result: unknown;
     try {
       result = await (handler as (...a: unknown[]) => Promise<unknown>)(args, ...rest);
     } catch (error) {
-      const footer = finish();
+      snapshotNewDocs();
+      const footer = joinFooter(finish(), finishTarget());
       if (!footer) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new UserError(`${message}\n${footer}`);
     }
-    const footer = finish();
+    snapshotNewDocs();
+    const footer = joinFooter(finish(), finishTarget());
     return footer ? appendFooter(result, footer) : result;
   };
 }

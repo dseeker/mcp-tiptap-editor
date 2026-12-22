@@ -41,8 +41,10 @@ function replaceWithText(editor: DocHandle, from: number, to: number, text: stri
 }
 
 export interface ParsedHeading {
-  /** 0-based line index */
+  /** 0-based line index of the heading text */
   index: number;
+  /** 0-based last line: the underline of a setext heading, `index` for ATX */
+  endIndex: number;
   level: number;
   text: string;
 }
@@ -100,21 +102,103 @@ export function createOpaqueTracker(): { isCode(line: string): boolean } {
   };
 }
 
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)\s*$/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
+const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:/;
+const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const LIST_START = /^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)/;
+/** The only list items allowed to interrupt a paragraph (CommonMark: non-empty, numbered from 1) */
+const LIST_INTERRUPT = /^ {0,3}([-*+]|1[.)])\s+\S/;
+const HTML_BLOCK =
+  /^ {0,3}<\/?(address|article|aside|blockquote|body|center|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|nav|ol|p|pre|script|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i;
+/** Any other complete tag alone on its line; opens an html block but cannot interrupt a paragraph */
+const HTML_TAG_LINE = /^ {0,3}<\/?[a-z][\w-]*(\s[^<>]*)?\/?>\s*$/i;
+
+const isLeafBlock = (line: string): boolean =>
+  /^ {0,3}#{1,6}(\s|$)/.test(line) || /^ {0,3}<!--/.test(line) || THEMATIC_BREAK.test(line);
+
+const isTableLine = (line: string, previous: string | undefined): boolean =>
+  /^\s*\|/.test(line) ||
+  (line.includes('|') && TABLE_DELIMITER.test(line) && !!previous?.includes('|'));
+
 /**
- * ATX headings outside fenced code blocks, with optional closing hashes stripped.
- * Setext headings (underlined with === or ---) are intentionally not detected.
+ * Finds the paragraph a setext underline would turn into a heading. Text inside lists,
+ * blockquotes, tables and html blocks (up to the next blank line) is never a candidate.
+ */
+function createParagraphTracker() {
+  let start: number | null = null;
+  let inList = false;
+  let inContainer = false;
+  const endParagraph = (): void => {
+    start = null;
+    inContainer = false;
+  };
+  const opensContainer = (line: string, previous: string | undefined): boolean => {
+    const list = start === null ? LIST_START : LIST_INTERRUPT;
+    if (list.test(line)) return (inList = true);
+    if (start === null && HTML_TAG_LINE.test(line)) return true;
+    return /^ {0,3}>/.test(line) || HTML_BLOCK.test(line) || isTableLine(line, previous);
+  };
+  return {
+    endParagraph,
+    /** 0-based first line of the open paragraph, or null */
+    start: () => start,
+    feed(line: string, index: number, previous: string | undefined): void {
+      if (line.trim() === '' || isLeafBlock(line)) return endParagraph();
+      if (inContainer) return;
+      if (opensContainer(line, previous)) {
+        start = null;
+        inContainer = true;
+        return;
+      }
+      if (start !== null || SETEXT_UNDERLINE.test(line)) return;
+      if (INDENTED_CODE.test(line) || LINK_DEFINITION.test(line)) return;
+      if (inList && /^\s/.test(line)) return;
+      inList = false;
+      start = index;
+    }
+  };
+}
+
+function parseAtxHeading(line: string, index: number): ParsedHeading | null {
+  const match = HEADING_PATTERN.exec(line);
+  const text = match?.[2].replace(/\s+#+\s*$/, '').trim();
+  return match && text ? { index, endIndex: index, level: match[1].length, text } : null;
+}
+
+/**
+ * ATX (`## Title`) and setext (`Title` over `===`/`---`) headings outside fenced code, front
+ * matter and comments. As in CommonMark, a setext heading spans its whole paragraph.
  */
 export function parseHeadings(lines: string[]): ParsedHeading[] {
   const headings: ParsedHeading[] = [];
-  const fence = createOpaqueTracker();
+  const opaque = createOpaqueTracker();
+  const paragraph = createParagraphTracker();
   lines.forEach((line, index) => {
-    if (fence.isCode(line)) return;
-    const match = HEADING_PATTERN.exec(line);
-    if (!match) return;
-    const text = match[2].replace(/\s+#+\s*$/, '').trim();
-    if (text) headings.push({ index, level: match[1].length, text });
+    if (opaque.isCode(line)) return paragraph.endParagraph();
+    const atx = parseAtxHeading(line, index);
+    const start = paragraph.start();
+    const underline = start === null ? null : SETEXT_UNDERLINE.exec(line);
+    if (atx) headings.push(atx);
+    if (start === null || !underline) return paragraph.feed(line, index, lines[index - 1]);
+    const text = lines
+      .slice(start, index)
+      .map((l) => l.trim())
+      .join(' ');
+    headings.push({ index: start, endIndex: index, level: underline[1][0] === '=' ? 1 : 2, text });
+    paragraph.endParagraph();
   });
   return headings;
+}
+
+const isSetext = (h: ParsedHeading): boolean => h.endIndex > h.index;
+
+/** Lines of a setext heading at a new level: the underline is adapted for h1/h2, else it becomes ATX. */
+function setextAtLevel(lines: string[], h: ParsedHeading, level: number): string[] {
+  if (level > 2) return [`${'#'.repeat(level)} ${h.text}`];
+  const underline = lines[h.endIndex].replace(/[=-]/g, level === 1 ? '=' : '-');
+  return [...lines.slice(h.index, h.endIndex), underline];
 }
 
 type LifecycleEvent = 'created' | 'deleted';
@@ -185,6 +269,29 @@ function headingEdit(
     range: { from: { line, column: 1 }, to: { line, column: lineText.length + 1 } },
     text: '#'.repeat(level) + ' ' + lineText.replace(/^#+\s+/, '')
   };
+}
+
+/** One edit per heading on `lineNumbers` (1-based), replacing a setext heading as a whole. */
+function headingEdits(
+  lines: string[],
+  lineNumbers: number[],
+  level: number
+): Array<{ range: Range; text: string }> {
+  const setext = parseHeadings(lines).filter(isSetext);
+  const edits = new Map<number, { range: Range; text: string }>();
+  for (const line of lineNumbers) {
+    const h = setext.find((s) => line - 1 >= s.index && line - 1 <= s.endIndex);
+    if (!h) {
+      edits.set(line, headingEdit(lines[line - 1], line, level));
+      continue;
+    }
+    const to = { line: h.endIndex + 1, column: lines[h.endIndex].length + 1 };
+    edits.set(h.index + 1, {
+      range: { from: { line: h.index + 1, column: 1 }, to },
+      text: setextAtLevel(lines, h, level).join('\n')
+    });
+  }
+  return [...edits.values()];
 }
 
 /** True when `marker` wraps [start, end) of `s` exactly (italic `*` never matches a bold `**`). */
@@ -660,6 +767,19 @@ class TipTapClient {
     log.info(`Updated content for document: ${documentId}`);
   }
 
+  /** Immutable document tree, for restoreSnapshot (html would lose runs of spaces) */
+  getSnapshot(documentId: string): PMNode {
+    return this.getEditor(documentId).state.doc;
+  }
+
+  /** Put a snapshot back as one undo step of its own; a no-op when nothing differs */
+  restoreSnapshot(documentId: string, snapshot: PMNode): void {
+    const editor = this.getEditor(documentId);
+    if (editor.state.doc.eq(snapshot)) return;
+    editor.setDoc(snapshot, this.documents.get(documentId)?.historyGroup.mode === null);
+    log.info(`Restored snapshot in document: ${documentId}`);
+  }
+
   /**
    * Get document info/stats
    */
@@ -1022,7 +1142,8 @@ class TipTapClient {
   }
 
   /**
-   * Promote heading (decrease level: h3 → h2)
+   * Promote heading (decrease level: h3 → h2). ATX only (not exposed as a tool; the tools use
+   * convertHeadingLevels / applyFormatting, which handle setext).
    */
   promoteHeading(documentId: string, line: number): void {
     const lines = this.getContent(documentId, 'text').split('\n');
@@ -1047,7 +1168,7 @@ class TipTapClient {
   }
 
   /**
-   * Demote heading (increase level: h2 → h3)
+   * Demote heading (increase level: h2 → h3). ATX only, see promoteHeading.
    */
   demoteHeading(documentId: string, line: number): void {
     const lines = this.getContent(documentId, 'text').split('\n');
@@ -1163,7 +1284,7 @@ class TipTapClient {
     const lines = this.getContent(documentId, 'text').split('\n');
 
     const found = parseHeadings(lines)
-      .filter((h) => h.index <= fromLine - 2 && (!level || h.level === level))
+      .filter((h) => h.endIndex <= fromLine - 2 && (!level || h.level === level))
       .pop();
     return found ? { line: found.index + 1, text: found.text, level: found.level } : null;
   }
@@ -1390,8 +1511,10 @@ class TipTapClient {
     const lines = (this.getContent(documentId, 'text') as string).split('\n');
     const level = headingLevel(format);
     const edits = level
-      ? [...new Set(ranges.map((r) => r.from.line))].map((line) =>
-          headingEdit(lines[line - 1], line, level)
+      ? headingEdits(
+          lines,
+          ranges.map((r) => r.from.line),
+          level
         )
       : ranges.map((r) =>
           styleEdit(lines[r.from.line - 1], r.from.line, r.from.column, r.to.column, format)
@@ -1421,10 +1544,10 @@ class TipTapClient {
       throw new PositionError(`Line ${range.from.line} out of range (1-${lines.length})`);
     }
     const level = headingLevel(format);
-    const edit = level
-      ? headingEdit(lineText, range.from.line, level)
-      : styleEdit(lineText, range.from.line, range.from.column, range.to.column, format);
-    this.replaceRanges(documentId, [edit]);
+    const edits = level
+      ? headingEdits(lines, [range.from.line], level)
+      : [styleEdit(lineText, range.from.line, range.from.column, range.to.column, format)];
+    this.replaceRanges(documentId, edits);
     log.info(`Applied ${format} formatting in document ${documentId}`);
   }
 
@@ -1566,20 +1689,16 @@ class TipTapClient {
     if (startLine < 1 || startLine > lines.length) {
       throw new PositionError(`Line ${startLine} out of range (1-${lines.length})`);
     }
-    const startLineText = lines[startLine - 1];
-    const headingMatch = startLineText.match(/^(#{1,6})\s+/);
-
-    if (!headingMatch) {
+    const headings = parseHeadings(lines);
+    const current = headings.find((h) => h.index < startLine && startLine <= h.endIndex + 1);
+    if (!current) {
       throw new TipTapError('Start line is not a heading');
     }
 
-    const headingLevel = headingMatch[1].length;
-
     // End = next heading of same or higher level (ignoring fenced code)
-    const next = parseHeadings(lines).find((h) => h.index >= startLine && h.level <= headingLevel);
-    const endLine = next ? next.index : lines.length;
+    const next = headings.find((h) => h.index > current.index && h.level <= current.level);
 
-    return { start: startLine, end: endLine };
+    return { start: current.index + 1, end: next ? next.index : lines.length };
   }
 
   /**
@@ -1676,11 +1795,19 @@ class TipTapClient {
   }
 
   /**
-   * Get table of contents (all headings)
+   * Get table of contents (all headings). `endLine` is the underline of a setext heading, else
+   * `line`; the section body starts after it.
    */
-  getTableOfContents(documentId: string): Array<{ line: number; level: number; text: string }> {
+  getTableOfContents(
+    documentId: string
+  ): Array<{ line: number; endLine: number; level: number; text: string }> {
     const lines = this.getContent(documentId, 'text').split('\n');
-    return parseHeadings(lines).map((h) => ({ line: h.index + 1, level: h.level, text: h.text }));
+    return parseHeadings(lines).map((h) => ({
+      line: h.index + 1,
+      endLine: h.endIndex + 1,
+      level: h.level,
+      text: h.text
+    }));
   }
 
   /**
@@ -1893,8 +2020,13 @@ class TipTapClient {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
     const converted = [...lines];
-    for (const h of parseHeadings(lines)) {
-      if (h.level === fromLevel) converted[h.index] = `${'#'.repeat(toLevel)} ${h.text}`;
+    // Bottom-up: a setext heading that becomes ATX loses its underline line
+    for (const h of parseHeadings(lines).reverse()) {
+      if (h.level !== fromLevel) continue;
+      const heading = isSetext(h)
+        ? setextAtLevel(lines, h, toLevel)
+        : [`${'#'.repeat(toLevel)} ${h.text}`];
+      converted.splice(h.index, h.endIndex - h.index + 1, ...heading);
     }
 
     this.setContent(documentId, converted.join('\n'), 'text');

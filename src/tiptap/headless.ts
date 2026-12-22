@@ -6,7 +6,7 @@
 
 import { Schema, type Node as PMNode, type NodeSpec } from '@tiptap/pm/model';
 import { EditorState, type Plugin, type Transaction } from '@tiptap/pm/state';
-import { history, undo, redo } from '@tiptap/pm/history';
+import { closeHistory, history, undo, redo } from '@tiptap/pm/history';
 
 const textAlign = { textAlign: { default: null } };
 
@@ -69,9 +69,13 @@ export class DocHandle {
     this.listener(tr);
   };
 
-  /** Replace the whole content in one (undoable) transaction, like TipTap's setContent */
-  setDoc(doc: PMNode): void {
-    this.dispatch(this.state.tr.replaceWith(0, this.state.doc.content.size, doc.content));
+  /**
+   * Replace the whole content in one (undoable) transaction, like TipTap's setContent.
+   * `newUndoStep` keeps it from merging with an edit made just before.
+   */
+  setDoc(doc: PMNode, newUndoStep = false): void {
+    const tr = this.state.tr.replaceWith(0, this.state.doc.content.size, doc.content);
+    this.dispatch(newUndoStep ? closeHistory(tr) : tr);
   }
 
   canUndo(): boolean {

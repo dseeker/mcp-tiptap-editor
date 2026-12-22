@@ -93,7 +93,7 @@ export function buildOutline(documentId: string, maxDepth = 6): string {
   const out = [`Outline "${documentId}": ${lines.length} lines, ${totalWords} words`];
   toc.forEach((h, i) => {
     if (h.level > maxDepth) return;
-    const body = lines.slice(h.line, sectionEnd(toc, i, lines.length)).join('\n');
+    const body = lines.slice(h.endLine, sectionEnd(toc, i, lines.length)).join('\n');
     const hash = createHash('sha1').update(body).digest('hex').slice(0, 6);
     const indent = '  '.repeat(h.level - 1);
     out.push(
@@ -115,6 +115,8 @@ interface Block {
   end: number;
   tag?: string;
   text: string;
+  /** Setext headings only: the text without its underline */
+  title?: string;
 }
 
 const opensFence = (line: string): boolean => createFenceTracker().isCode(line);
@@ -157,8 +159,9 @@ function listEnd(lines: string[], from: number): number {
 function scanBlocks(lines: string[]): Block[] {
   const headings = new Map(parseHeadings(lines).map((h) => [h.index, h]));
   const blocks: Block[] = [];
-  const add = (kind: string, from: number, to: number, tag?: string): void => {
-    blocks.push({ kind, start: from + 1, end: to, tag, text: lines.slice(from, to).join('\n') });
+  const add = (kind: string, from: number, to: number, tag?: string, title?: string): void => {
+    const text = lines.slice(from, to).join('\n');
+    blocks.push({ kind, start: from + 1, end: to, tag, text, title });
   };
   let i = 0;
   while (i < lines.length) {
@@ -169,7 +172,9 @@ function scanBlocks(lines: string[]): Block[] {
       next = fenceEnd(lines, i);
       add('codeblock', i, next, FENCE_LANG.exec(line)?.[1] || undefined);
     } else if (heading) {
-      add('heading', i, next, String(heading.level));
+      next = heading.endIndex + 1;
+      const setextTitle = next > i + 1 ? heading.text : undefined;
+      add('heading', i, next, String(heading.level), setextTitle);
     } else if (isListItem(line)) {
       next = listEnd(lines, i);
       add('list', i, next);
@@ -177,9 +182,11 @@ function scanBlocks(lines: string[]): Block[] {
       next = takeWhile(lines, i, (l) => /^\s*>/.test(l));
       add('blockquote', i, next);
     } else if (line.trim()) {
-      next = takeWhile(lines, i, (l) => l.trim() !== '' && !isBlockStart(l));
-      add('paragraph', i, Math.max(next, i + 1));
-      next = Math.max(next, i + 1);
+      while (next < lines.length && lines[next].trim() !== '' && !headings.has(next)) {
+        if (isBlockStart(lines[next])) break;
+        next++;
+      }
+      add('paragraph', i, next);
     }
     i = next;
   }
@@ -220,7 +227,7 @@ function parseSelector(input: string): Selector {
 
 function matchesFilters(b: Block, sel: Selector): boolean {
   return sel.filters.every(({ key, op, value }) => {
-    const actual = key === 'text' ? b.text.replace(/^#+\s*/, '') : (b.tag ?? '');
+    const actual = key === 'text' ? (b.title ?? b.text).replace(/^#+\s*/, '') : (b.tag ?? '');
     return op === '=' ? actual === value : actual.toLowerCase().includes(value.toLowerCase());
   });
 }

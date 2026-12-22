@@ -215,11 +215,12 @@ All grouped tools follow this pattern:
 </details>
 
 <details>
-<summary><b>history</b> - History Operations (3 operations)</summary>
+<summary><b>history</b> - History Operations (7 operations)</summary>
 
 - **undo**: Undo last operation
 - **redo**: Redo last undone operation
 - **get_history**: Get undo/redo availability status
+- **checkpoint / revert / list_checkpoints / diff**: named checkpoints; `revert` is one undoable step
 </details>
 
 <details>
@@ -264,6 +265,7 @@ This MCP server is designed for local-only use via standard input/output (STDIO)
 - **Operation Parameter**: Each tool group uses an `operation` enum to specify the specific action
 - **Token Efficiency**: Atomic operations save 83-96% tokens vs regenerating content
 - **Line:Column Addressing**: All operations use a human-readable, 1-indexed `{line, column}` coordinate system for intuitive text manipulation.
+- **Headings**: ATX (`## Title`) and setext (`Title` over `===` or `---`) headings are recognised outside code fences, comments and front matter. A setext heading is addressed by its text line; the underline belongs to the heading, so the section body starts after it. As in CommonMark, text directly above `---` without a blank line is a heading.
 - **Per-Document Instances**: The server can manage multiple independent document sessions, each with its own content, clipboard, and history.
 - **Built-in History**: TipTap automatically maintains an undo/redo history (up to 100 operations deep) for each document.
 - **Synchronous API**: The tool design ensures predictable, atomic operations, making it easier for AI assistants to reason about document state.
@@ -520,7 +522,7 @@ Note: the ideas below come from an Opus brainstorm that did not check the MCP sp
 - [x] Search results with snippet, section path, line/col; multi-document search
 - [x] Named checkpoints: `history.checkpoint`, `revert`, `diff {from}`
 - [x] Write-through safety: `load` records mtime and hash, `save` refuses if the file changed on disk
-- Notes: regex search runs in a `node:vm` sandbox with a 300 ms timeout (accurate on node, late/absent for polynomial patterns under bun); `revert` resets the undo baseline, so checkpoint first; the `find_text` output format is now compact snippets (breaking for parsers of the old text)
+- Notes: regex search runs in a `node:vm` sandbox with a 300 ms timeout (accurate on node, late/absent for polynomial patterns under bun); `revert` is one undoable step; the `find_text` output format is now compact snippets (breaking for parsers of the old text)
 
 ### Phase B - Reference operations
 - [x] Section ops by heading path (`get`, `replace_body`, `move`, `duplicate`, `delete`, `swap`), including across documents, plus `concat` and `split_by_heading` (named clipboard slots not built)
@@ -529,10 +531,11 @@ Note: the ideas below come from an Opus brainstorm that did not check the MCP sp
 - [x] `document.changes {since_rev}`: diff since last read
 - [x] MCP prompts that teach the cheap workflow (outline, find, anchored edit, expect)
 - [ ] `outputSchema` / `structuredContent` for read operations (check fastmcp 3 support)
-- Notes: fastmcp 3 supports `outputSchema`/`structuredContent` (verified via Context7) so the remaining item is unblocked but not built; `tools/list` is ~22.8k chars of a 24k guarded cap, so new operations need description trimming; mapped sequences use a coordinate table (ops not listed run unmapped); `bulk` is single-line only; setext headings are not detected
+- Notes: fastmcp 3 supports `outputSchema`/`structuredContent` (verified via Context7) so the remaining item is unblocked but not built; `tools/list` is ~22.8k chars of a 24k guarded cap, so new operations need description trimming; mapped sequences use a coordinate table (ops not listed run unmapped); `bulk` is single-line only
 
 ### Phase C - Reference features on the line model
 Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this phase. The line model keeps markdown files byte-exact; converting to ProseMirror nodes and back would normalise (reformat) user files, which defeats surgical editing. Revisit only if a feature needs real nodes (tables, task lists).
+- [x] Setext headings in every heading-based operation; `history.revert` as one undoable step
 - [x] `section.rename`: rename a heading and fix `#slug` links (duplicate-heading suffixes included)
 - [x] `document.apply_patch` accepting a unified diff, applied by context (offset-tolerant, atomic, one undo step, `dryRun`)
 - [x] `structure.validate {autofix}`: server-side lint and mechanical fixes, summary-only result
@@ -541,13 +544,12 @@ Decision: the TipTap v3 + real-markdown-nodes migration is dropped from this pha
 - [ ] Stable block anchors that survive edits (only if `expect` + mapped sequences prove insufficient)
 
 ### Current state and next steps
-Phases 0-C done; Phase D done except skipped templates. 11 tools, 710 tests, `tools/list` about 20.5k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), bundle 3.6 MB, headless ProseMirror engine (no JSDOM). Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Resources and fail-closed elicitation for large bulk commits are in (see "Resources and elicitation"). Benchmark: `bun scripts/eval/bench.ts`.
-Known limits: setext headings undetected; `bulk` single-line only; `history.revert` resets the undo baseline; loading into an existing doc can be undone to the previous content; cross-document section ops write no revision snapshot for the target; named clipboard slots not built; `step.expect.text` is a whole-document check; resource subscriptions unavailable in fastmcp 3; cancelling a tool call while an elicitation prompt is open cannot be detected; a `bulk dryRun:false` step inside a sequence is sized against the pre-sequence document; Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
+Phases 0-C done; Phase D done except skipped templates. 11 tools, 768 tests, `tools/list` about 20.6k of a 21k guarded cap (`scripts/eval/measure-tools-list.mjs`), bundle 3.6 MB, headless ProseMirror engine (no JSDOM). Load/save is byte-exact (verified on 25 real markdown files); each tool call is exactly one undo step. Resources and fail-closed elicitation for large bulk commits are in (see "Resources and elicitation"). Setext headings, one-step `history.revert` and cross-document revision snapshots are in. Benchmark with naive, cached-client and server arms: `bun scripts/eval/bench.ts` (the server wins on large docs and structural edits; a plain Edit is cheaper for one-line fixes in small files).
+Known limits: `bulk` single-line only; loading into an existing doc can be undone to the previous content; named clipboard slots not built; `step.expect.text` is a whole-document check; resource subscriptions unavailable in fastmcp 3; cancelling a tool call while an elicitation prompt is open cannot be detected; a `bulk dryRun:false` step inside a sequence is sized against the pre-sequence document; Bun crashes on `vm` timeouts, run the server with node (the shipped bin does).
 Decisions: structured output dropped (adds tokens); templates skipped (`section.duplicate` + `edit.bulk` cover it, no `tools/list` headroom); TipTap v3 / real markdown nodes dropped (line model keeps files byte-exact).
 Next, in order:
-1. Benchmark with a caching-client baseline to bound the real-world saving.
-2. Setext headings; make `history.revert` one undoable step; revision snapshot for cross-document section targets.
-3. Real-client validation (Claude Desktop / Claude Code transcripts) to tune descriptions and find missing operations.
+1. Real-client validation (Claude Desktop / Claude Code transcripts) to tune descriptions and find missing operations; use the benchmark's per-task results to see which operations models should prefer.
+2. Named clipboard slots, multi-line `bulk` patterns, and loading into an existing document as one undoable step, if real use shows demand.
 
 ### Phase D - Data operations and surface
 - [x] Tables and lists as data ops: `data` tool (`table_get`, `set_cell`, `add_row`, `delete_row`, `sort_by`, `list_add_item`, `list_toggle_task`, `list_sort`)

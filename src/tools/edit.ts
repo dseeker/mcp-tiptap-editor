@@ -54,7 +54,7 @@ function offsetToPosition(text: string, offset: number): Position1 {
   return { line: before.length, column: before[before.length - 1].length + 1 };
 }
 
-type Heading = { text: string; level: number; line: number };
+type Heading = { text: string; level: number; line: number; endLine: number };
 
 const norm = (s: string) => s.trim().toLowerCase();
 
@@ -89,7 +89,7 @@ function sectionBounds(documentId: string, text: string, within: string): [numbe
   const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
-  const start = lineStarts[toc[index].line] ?? text.length;
+  const start = lineStarts[toc[index].endLine] ?? text.length;
   const end = next ? lineStarts[next.line - 1] : text.length;
   return [start, end];
 }
@@ -230,7 +230,7 @@ const editError = (operation: string, error: unknown) =>
 
 export const editTool = {
   name: 'edit',
-  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units).
+  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units). Best for large docs and structural changes; for a one-line fix in a small file a plain Edit is cheaper.
 replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
 bulk: find/replace; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
 Range = { "from": {line,column}, "to": {line,column} }.
