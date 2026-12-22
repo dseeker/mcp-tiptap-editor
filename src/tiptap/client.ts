@@ -9,6 +9,7 @@ import { closeHistory, undoDepth } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, StepMap } from '@tiptap/pm/transform';
+import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.js';
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
 
@@ -836,8 +837,11 @@ class TipTapClient {
     const editor = this.getEditor(documentId);
     const from = this.lineColumnToPosition(documentId, range.from);
     const to = this.lineColumnToPosition(documentId, range.to);
+    if (to < from) {
+      throw new PositionError('Invalid range: end is before start');
+    }
 
-    return editor.state.doc.textBetween(from, to);
+    return editor.state.doc.textBetween(from, to, '\n');
   }
 
   /**
@@ -951,8 +955,9 @@ class TipTapClient {
   findMatchRanges(documentId: string, searchText: string, caseSensitive = false): Range[] {
     const text = this.getContent(documentId, 'text') as string;
     if (!searchText) return [];
-    const needle = caseSensitive ? searchText : searchText.toLowerCase();
-    const haystack = caseSensitive ? text : text.toLowerCase();
+    // Match on the original text: lowercasing can change lengths (e.g. 'İ') and shift offsets
+    const literal = searchText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matcher = new RegExp(literal, caseSensitive ? 'gu' : 'giu');
     const ranges: Range[] = [];
     let line = 1;
     let lineStart = 0;
@@ -966,11 +971,9 @@ class TipTapClient {
       }
       return { line, column: index - lineStart + 1 };
     };
-    let index = 0;
-    while ((index = haystack.indexOf(needle, index)) !== -1) {
-      const from = toPosition(index);
-      ranges.push({ from, to: toPosition(index + searchText.length) });
-      index += searchText.length;
+    for (const match of text.matchAll(matcher)) {
+      const from = toPosition(match.index!);
+      ranges.push({ from, to: toPosition(match.index! + match[0].length) });
     }
     return ranges;
   }
@@ -1030,16 +1033,7 @@ class TipTapClient {
   selectWordAtPosition(documentId: string, position: Position): Range {
     this.lineColumnToPosition(documentId, position); // validates the position
     const text = this.getLines(documentId, position.line, position.line)[0];
-    // Word characters: letters, numbers, underscore, hyphen
-    const isWordChar = (char: string) => /[\w-]/.test(char);
-
-    let start = position.column - 1;
-    let end = start;
-    // On a non-word character: jump to the next word on this line
-    while (end < text.length && !isWordChar(text[end])) end++;
-    if (end > start) start = end;
-    while (start > 0 && isWordChar(text[start - 1])) start--;
-    while (end < text.length && isWordChar(text[end])) end++;
+    const [start, end] = wordBounds(text, position.column - 1);
 
     return {
       from: { line: position.line, column: start + 1 },
@@ -2364,72 +2358,22 @@ class TipTapClient {
   // ============================================================================
 
   /**
-   * Transform text in range with various operations
+   * Transform text in range, line by line so line breaks and block types survive
    */
-  transformText(
-    documentId: string,
-    range: Range,
-    transformation:
-      | 'uppercase'
-      | 'lowercase'
-      | 'titlecase'
-      | 'camelcase'
-      | 'snakecase'
-      | 'kebabcase'
-      | 'slugify'
-      | 'reverse'
-  ): void {
-    const text = this.getTextInRange(documentId, range);
-    let transformed: string;
-
-    switch (transformation) {
-      case 'uppercase':
-        transformed = text.toUpperCase();
-        break;
-      case 'lowercase':
-        transformed = text.toLowerCase();
-        break;
-      case 'titlecase':
-        transformed = text.replace(
-          /\w\S*/g,
-          (txt) => txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase()
-        );
-        break;
-      case 'camelcase':
-        transformed = text
-          .replace(/(?:^\w|[A-Z]|\b\w)/g, (letter, index) =>
-            index === 0 ? letter.toLowerCase() : letter.toUpperCase()
-          )
-          .replace(/\s+/g, '');
-        break;
-      case 'snakecase':
-        transformed = text
-          .replace(/([A-Z])/g, ' $1')
-          .trim()
-          .replace(/\s+/g, '_')
-          .toLowerCase();
-        break;
-      case 'kebabcase':
-        transformed = text
-          .replace(/([A-Z])/g, ' $1')
-          .trim()
-          .replace(/\s+/g, '-')
-          .toLowerCase();
-        break;
-      case 'slugify':
-        transformed = text
-          .toLowerCase()
-          .replace(/[^\w\s-]/g, '')
-          .replace(/\s+/g, '-')
-          .replace(/-+/g, '-')
-          .trim();
-        break;
-      case 'reverse':
-        transformed = text.split('').reverse().join('');
-        break;
-    }
-
-    this.replaceRange(documentId, range, transformed);
+  transformText(documentId: string, range: Range, transformation: Transformation): void {
+    this.getTextInRange(documentId, range); // validates the range
+    const { from, to } = range;
+    const lines = this.getLines(documentId, from.line, to.line);
+    const edits = lines.map((lineText, i) => {
+      const line = from.line + i;
+      const start = line === from.line ? from.column : 1;
+      const end = line === to.line ? to.column : lineText.length + 1;
+      return {
+        range: { from: { line, column: start }, to: { line, column: end } },
+        text: TRANSFORMS[transformation](lineText.slice(start - 1, end - 1))
+      };
+    });
+    this.replaceRanges(documentId, edits);
     log.info(`Transformed text with ${transformation} in document ${documentId}`);
   }
 
