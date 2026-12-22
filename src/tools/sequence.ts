@@ -19,9 +19,11 @@ import { navigateTool } from './navigate.js';
 import { structureTool } from './structure.js';
 import { formatTool } from './format.js';
 import { sectionTool } from './section.js';
+import { dataTool } from './data.js';
 
 // Map of tool groups
 interface ToolGroup {
+  inputSchema: z.AnyZodObject;
   handler: (args: never) => Promise<{ content: Array<{ text: string }> }>;
 }
 
@@ -34,7 +36,8 @@ const toolGroups: Record<string, ToolGroup> = {
   navigate: navigateTool,
   structure: structureTool,
   format: formatTool,
-  section: sectionTool
+  section: sectionTool,
+  data: dataTool
 };
 
 const inputSchema = z.object({
@@ -106,8 +109,115 @@ const COORDS: Record<string, Record<string, Kind>> = {
   'format.extract_quote': LINES,
   'format.sort_lines': LINES,
   'format.deduplicate_lines': LINES,
-  'format.toggle_comment': LINES
+  'format.toggle_comment': LINES,
+  'format.uppercase': { range: 'range' },
+  'format.lowercase': { range: 'range' },
+  'format.titlecase': { range: 'range' },
+  'format.camelcase': { range: 'range' },
+  'format.snakecase': { range: 'range' },
+  'format.kebabcase': { range: 'range' },
+  'format.slugify': { range: 'range' },
+  'format.reverse': { range: 'range' },
+  'navigate.get_next': { fromLine: 'start' },
+  'navigate.get_previous': { fromLine: 'start' },
+  'navigate.get_parent': { fromLine: 'start' },
+  'navigate.get_siblings': { fromLine: 'start' },
+  'navigate.get_boundaries': { startLine: 'start' },
+  'navigate.select_paragraph': { line: 'start' },
+  'navigate.select_word': { position: 'pos' },
+  'navigate.expand_selection': { range: 'range' },
+  'navigate.move_block': { targetLine: 'insert' },
+  'structure.update_toc': { insertLine: 'insert' },
+  'data.table_get': { line: 'start' },
+  'data.set_cell': { line: 'start' },
+  'data.add_row': { line: 'start' },
+  'data.delete_row': { line: 'start' },
+  'data.sort_by': { line: 'start' },
+  'data.list_add_item': { line: 'start' },
+  'data.list_toggle_task': { line: 'start' },
+  'data.list_sort': { line: 'start' }
 };
+
+const LINE_PARAMS = ['line', 'startLine', 'endLine', 'targetLine', 'insertLine', 'fromLine'];
+const COORD_PARAMS = [...LINE_PARAMS, 'position', 'range'];
+const INTEGER_PARAMS = new Set([...LINE_PARAMS, 'column']);
+
+/** Name of the first line/column value that is a fraction, or null */
+function fractionalParam(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
+  for (const [name, child] of Object.entries(value)) {
+    if (INTEGER_PARAMS.has(name) && typeof child === 'number' && !Number.isInteger(child)) {
+      return name;
+    }
+    const nested = fractionalParam(child);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+/** What is wrong with a step's params against its tool schema, or null */
+function paramsProblem(documentId: string, { tool, operation, params = {} }: Step): string | null {
+  const group = toolGroups[tool];
+  if (!group) return null; // reported when the step runs
+  if ('expect' in params) return 'put expect on the step, next to params, not inside params';
+  if (params.documentId !== undefined && params.documentId !== documentId) {
+    return 'params.documentId differs from the sequence documentId';
+  }
+  // an unknown operation is left to fail in its turn, like an unknown tool
+  if (!group.inputSchema.shape.operation.options.includes(operation)) return null;
+  const parsed = group.inputSchema.safeParse({ ...params, documentId, operation });
+  if (!parsed.success) {
+    return parsed.error.issues
+      .map((i) => `${i.path.join('.') || 'params'}: ${i.message}`)
+      .join('; ');
+  }
+  const fraction = fractionalParam(params);
+  return fraction ? `${fraction} must be an integer` : null;
+}
+
+/** Why mapped mode cannot translate this step's coordinates, or null */
+function mappingProblem({ tool, operation, params = {} }: Step): string | null {
+  const key = `${tool}.${operation}`;
+  const patchLines = key === 'document.apply_patch' && typeof params.patch === 'object';
+  const unmappable = !COORDS[key] && COORD_PARAMS.some((name) => params[name] !== undefined);
+  return patchLines || unmappable ? `mapped mode cannot map the line numbers of ${key}` : null;
+}
+
+type Mode = { mapped: boolean; atomic: boolean };
+
+function stepProblem(documentId: string, step: Step, { mapped, atomic }: Mode): string | null {
+  if (atomic && step.tool === 'document' && step.operation === 'delete') {
+    return 'document.delete cannot be rolled back; call it outside an atomic sequence';
+  }
+  return paramsProblem(documentId, step) ?? (mapped ? mappingProblem(step) : null);
+}
+
+/** Refuses the whole call, before anything runs, when any step is invalid */
+function assertStepsValid(documentId: string, steps: Step[], mode: Mode): void {
+  steps.forEach((step, i) => {
+    const problem = stepProblem(documentId, step, mode);
+    if (!problem) return;
+    throw new UserError(
+      `step ${i + 1} (${step.tool}.${step.operation}) rejected, nothing applied: ${problem}`
+    );
+  });
+}
+
+/** Returns a rollback for every document the steps can write to or create */
+function captureRollback(documentId: string, steps: Step[]): () => void {
+  const known = new Set(tiptapClient.listDocuments());
+  const targets = steps.map((step) => step.params?.toDocumentId);
+  const restores = [...new Set([documentId, ...targets])]
+    .filter((id): id is string => typeof id === 'string' && known.has(id))
+    .map((id) => tiptapClient.captureState(id));
+  return () => {
+    tiptapClient
+      .listDocuments()
+      .filter((id) => !known.has(id))
+      .forEach((id) => tiptapClient.deleteDocument(id));
+    restores.forEach((restore) => restore());
+  };
+}
 
 class DeletedTarget extends Error {}
 
@@ -196,7 +306,16 @@ const MUTATING_OPS: Record<string, readonly string[]> = {
   search: ['format_matches', 'delete_matches'],
   navigate: ['move_block'],
   structure: ['auto_format_code', 'update_toc'],
-  section: ['replace_body', 'delete', 'move', 'swap', 'rename', 'concat']
+  section: ['replace_body', 'delete', 'move', 'swap', 'rename', 'concat'],
+  data: [
+    'set_cell',
+    'add_row',
+    'delete_row',
+    'sort_by',
+    'list_add_item',
+    'list_toggle_task',
+    'list_sort'
+  ]
 };
 
 function isMutating(documentId: string, { tool, operation, params = {} }: Step): boolean {
@@ -237,13 +356,14 @@ function stepConfirmation(documentId: string, step: Step): Confirmation | null {
 export const sequenceTool = {
   name: 'execute_sequence',
   description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
-Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back, undo history resets).`,
+Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back).`,
 
   inputSchema,
 
   /** Everything the steps would ask, in one prompt up front, so no step waits inside the batch */
   confirmation: ({ documentId, operations }: Args): Confirmation | null => {
     if (!Array.isArray(operations) || staleCommitStep(documentId, operations)) return null;
+    if (operations.some((step) => paramsProblem(documentId, step))) return null;
     const pending = operations
       .map((step) => stepConfirmation(documentId, step))
       .filter((c): c is Confirmation => c !== null);
@@ -267,8 +387,8 @@ Default mode aborts on first error (document may be partially modified; use hist
     }
     const mapped = args.mode === 'mapped';
     const atomic = args.atomic ?? mapped;
-    const snapshot = atomic ? tiptapClient.getContent(documentId, 'json') : null;
-    const startRev = tiptapClient.getRevision(documentId);
+    assertStepsValid(documentId, operations, { mapped, atomic });
+    const rollback = atomic ? captureRollback(documentId, operations) : null;
     const results: Array<{ step: number; tool: string; operation: string; result: string }> = [];
     const unmapped = new Set<string>();
 
@@ -300,9 +420,7 @@ Default mode aborts on first error (document may be partially modified; use hist
     try {
       for (let i = 0; i < operations.length; i++) await runStep(i);
     } catch (error) {
-      if (snapshot && tiptapClient.getRevision(documentId) !== startRev) {
-        tiptapClient.setContent(documentId, JSON.stringify(snapshot), 'json');
-      }
+      rollback?.();
       const failed = results.length + 1;
       if (atomic) {
         throw new UserError(

@@ -34,8 +34,8 @@ Restructure by section, never by re-typing text:
 4. Pass expect {rev}; trust the result footer instead of re-reading.`;
 
 const BULK_RENAME = (a: Record<string, string>) =>
-  `Rename "${a.from}" to "${a.to}" in document "${a.documentId}":
-1. edit {operation:"bulk", pattern:"${a.from}", replacement:"${a.to}", dryRun:true} returns a preview with match count and snippets.
+  `Rename ${JSON.stringify(a.from)} to ${JSON.stringify(a.to)} in document "${a.documentId}":
+1. edit {operation:"bulk", pattern:${JSON.stringify(a.from)}, replacement:${JSON.stringify(a.to)}, dryRun:true} returns a preview with match count and snippets.
 2. Check the preview: narrow the pattern or scope if matches look wrong.
 3. edit {operation:"bulk_commit", token} applies it, passing the token from the dry run.
 Never edit each occurrence by hand.`;

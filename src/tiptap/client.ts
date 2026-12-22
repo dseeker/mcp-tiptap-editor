@@ -826,6 +826,19 @@ class TipTapClient {
     log.info(`Restored snapshot in document: ${documentId}`);
   }
 
+  /** Returns a rollback to the current content and undo history; rev still advances */
+  captureState(documentId: string): () => void {
+    const editor = this.getEditor(documentId);
+    const docState = this.documents.get(documentId)!;
+    const { rev, lastChange, baselineUndoDepth } = docState;
+    const state = editor.state;
+    return () => {
+      if (docState.rev === rev) return;
+      editor.state = state;
+      Object.assign(docState, { rev: docState.rev + 1, lastChange, baselineUndoDepth });
+    };
+  }
+
   /**
    * Get document info/stats
    */
