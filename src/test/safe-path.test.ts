@@ -232,4 +232,44 @@ describe('Safe path handling', () => {
       expect(readFileSync(file, 'utf-8')).toBe('new');
     });
   });
+
+  describe('file discovery', () => {
+    const call = async (args: Record<string, unknown>) =>
+      (await documentTool.handler(args as never)).content[0].text;
+
+    test('list_files lists text files, skips node_modules', async () => {
+      mkdirSync(join(rootDir, 'sub'));
+      mkdirSync(join(rootDir, 'node_modules'));
+      writeFileSync(join(rootDir, 'a.md'), 'a');
+      writeFileSync(join(rootDir, 'sub', 'b.txt'), 'b');
+      writeFileSync(join(rootDir, 'node_modules', 'c.md'), 'c');
+      writeFileSync(join(rootDir, 'x.js'), 'x');
+
+      expect(await call({ operation: 'list_files' })).toBe(`a.md\n${join('sub', 'b.txt')}`);
+    });
+
+    test('load_from_file defaults documentId to the file name', async () => {
+      writeFileSync(join(rootDir, 'handbook.md'), 'hi');
+
+      await call({ operation: 'load_from_file', filePath: join(rootDir, 'handbook.md') });
+
+      expect(tiptapClient.listDocuments()).toContain('handbook');
+    });
+
+    test('directory path says directory and lists files', async () => {
+      writeFileSync(join(rootDir, 'a.md'), 'a');
+
+      await expect(call({ operation: 'load_from_file', filePath: rootDir })).rejects.toThrow(
+        /is a directory, not a file.*a\.md/
+      );
+    });
+
+    test('missing file lists candidates', async () => {
+      writeFileSync(join(rootDir, 'a.md'), 'a');
+
+      await expect(
+        call({ operation: 'load_from_file', filePath: join(rootDir, 'nope.md') })
+      ).rejects.toThrow(/not found.*a\.md/);
+    });
+  });
 });

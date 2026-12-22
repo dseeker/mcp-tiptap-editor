@@ -650,7 +650,9 @@ class TipTapClient {
   private getEditor(documentId: string): DocHandle {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
     return docState.editor;
   }
@@ -888,7 +890,9 @@ class TipTapClient {
   cutText(documentId: string, range: Range): string {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
 
     const text = this.getTextInRange(documentId, range);
@@ -905,7 +909,9 @@ class TipTapClient {
   copyText(documentId: string, range: Range): string {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
 
     const text = this.getTextInRange(documentId, range);
@@ -921,7 +927,9 @@ class TipTapClient {
   pasteText(documentId: string, position: Position): void {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
 
     if (!docState.clipboard) {
@@ -1557,7 +1565,9 @@ class TipTapClient {
   deleteDocument(documentId: string): void {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
     this.documents.delete(documentId);
     emitLifecycle('deleted', documentId);
@@ -1741,7 +1751,9 @@ class TipTapClient {
     // Copy to clipboard
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
     docState.clipboard = block.join('\n');
 
@@ -1767,7 +1779,9 @@ class TipTapClient {
     // Copy to clipboard
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
     docState.clipboard = block.join('\n');
 
@@ -1781,7 +1795,9 @@ class TipTapClient {
   pasteBlock(documentId: string, line: number): void {
     const docState = this.documents.get(documentId);
     if (!docState) {
-      throw new TipTapError(`Document ${documentId} not found`);
+      throw new TipTapError(
+        `Document ${documentId} not found; open it with document load_from_file or see document list`
+      );
     }
 
     if (!docState.clipboard) {

@@ -1,8 +1,9 @@
 /**
  * Document Tool Group - File I/O and document lifecycle
- * Operations: load_from_file, save_to_file, get_content, get_info, list, delete, compute_diff, apply_patch
+ * Operations: load_from_file, list_files, save_to_file, get_content, get_info, list, delete, compute_diff, apply_patch
  */
 
+import path from 'path';
 import { createHash } from 'crypto';
 import { statSync, readFileSync } from 'fs';
 import { z } from 'zod';
@@ -12,7 +13,13 @@ import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText } from './rev-history.js';
 import { requireParams, type RequiredParams } from './validate.js';
-import { readFileCapped, resolveSafePath, writeFileNoFollow } from '../utils/safe-path.js';
+import {
+  fileHint,
+  listTextFiles,
+  readFileCapped,
+  resolveSafePath,
+  writeFileNoFollow
+} from '../utils/safe-path.js';
 
 interface FileRecord {
   path: string;
@@ -138,7 +145,21 @@ function headingRange(documentId: string, heading: string, totalLines: number) {
 }
 
 function loadFileContent(filePath: string): string {
-  return readFileCapped(resolveSafePath(filePath));
+  try {
+    return readFileCapped(resolveSafePath(filePath));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`File "${filePath}" not found.${fileHint()}`);
+    }
+    throw error;
+  }
+}
+
+/** load_from_file may omit documentId: the file name without extension is used. */
+function defaultDocumentId(args: Args): void {
+  if (args.operation === 'load_from_file' && args.documentId == null && args.filePath) {
+    args.documentId = path.parse(args.filePath).name;
+  }
 }
 
 function saveFileContent(filePath: string, content: string, overwrite: boolean): void {
@@ -158,7 +179,7 @@ const textReply = (text: string) => ({ content: [{ type: 'text', text }] });
 const REQUIRED: RequiredParams = {
   create: ['documentId'],
   set_content: ['documentId', 'content'],
-  load_from_file: ['documentId', 'filePath'],
+  load_from_file: ['filePath'],
   save_to_file: ['documentId', 'filePath'],
   get_content: ['documentId'],
   get_info: ['documentId'],
@@ -197,12 +218,13 @@ const inputSchema = z.object({
   documentId: z
     .string()
     .optional()
-    .describe('Document identifier (not needed for list/compute_diff)'),
+    .describe('Document id you choose (load_from_file: defaults to the file name; not for list)'),
   operation: z
     .enum([
       'create',
       'set_content',
       'load_from_file',
+      'list_files',
       'save_to_file',
       'get_content',
       'get_info',
@@ -439,7 +461,7 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 export const documentTool = {
   name: 'document',
   description: `In-memory documents and file I/O.
-load_from_file: max 10 MiB.
+load_from_file: max 10 MiB; documentId defaults to the file name. list_files: loadable .md/.txt files under the allowed roots (list = open documents only).
 save_to_file: refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.
@@ -448,6 +470,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
   inputSchema,
 
   handler: async (args: Args) => {
+    defaultDocumentId(args);
     requireParams('document', args, REQUIRED);
     try {
       const { documentId, operation } = args;
@@ -483,6 +506,11 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
               }
             ]
           };
+        }
+
+        case 'list_files': {
+          const files = listTextFiles();
+          return textResult(files.length > 0 ? files.join('\n') : 'No .md/.txt files found');
         }
 
         case 'save_to_file': {

@@ -191,7 +191,9 @@ const inputSchema = z.object({
   line: z
     .number()
     .optional()
-    .describe('insert_lines: insert before this line (lineCount+1 appends)'),
+    .describe(
+      'insert_lines: insert before this line (lineCount+1 appends); no blank separators added'
+    ),
   find: z.string().optional().describe('literal anchor text'),
   with: z.string().optional().describe('replace_unique: new text'),
   occurrence: z.number().optional().describe('1-based match when several'),

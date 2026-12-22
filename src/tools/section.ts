@@ -58,7 +58,12 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 const norm = (s: string) => s.trim().toLowerCase();
 const linesOf = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
-const save = (id: string, lines: string[]) => tiptapClient.setContent(id, lines.join('\n'), 'text');
+/** Writes lines back, keeping the file's trailing newline (joinChunks trims it). */
+function save(id: string, lines: string[]): void {
+  const hadFinalNewline = tiptapClient.getContent(id, 'text').endsWith('\n');
+  const needsFinalNewline = hadFinalNewline && lines[lines.length - 1] !== '';
+  tiptapClient.setContent(id, [...lines, ...(needsFinalNewline ? [''] : [])].join('\n'), 'text');
+}
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
 function ancestorsMatch(toc: Heading[], index: number, parents: string[]): boolean {
@@ -435,8 +440,8 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 export const sectionTool = {
   name: 'section',
   description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text.
-move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original.
-rename: fixLinks (default true) rewrites #anchors. split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
+move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original; newTitle required in the same doc, child headings keep their titles.
+rename: one call, also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
   inputSchema,
 

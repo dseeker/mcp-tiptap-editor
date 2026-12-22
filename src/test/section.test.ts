@@ -278,4 +278,17 @@ describe('section tool', () => {
     expect(text(B)).toBe('# Other');
     expect(text()).toBe(DOC);
   });
+
+  test('move and duplicate keep the file trailing newline', async () => {
+    const src = '# T\n\n## A\n\na\n\n## B\n\nb\n';
+    for (const args of [
+      { operation: 'move', path: 'B', before: 'A' },
+      { operation: 'duplicate', path: 'A', newTitle: 'A2' }
+    ]) {
+      tiptapClient.cleanup();
+      tiptapClient.createDocument(A, src);
+      await run(args);
+      expect(tiptapClient.getContent(A, 'text').endsWith('\n')).toBe(true);
+    }
+  });
 });

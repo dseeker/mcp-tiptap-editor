@@ -54,7 +54,9 @@ function documentExists(documentId: unknown): documentId is string {
 function checkExpectations(documentId: string, expect: Expect): void {
   const current = tiptapClient.getRevision(documentId);
   if (expect.rev !== undefined && expect.rev !== current) {
-    throw new UserError(`expect failed: document is at rev ${current}, expected ${expect.rev}`);
+    throw new UserError(
+      `expect failed: document is at rev ${current}, expected ${expect.rev}. Nothing applied; retry with expect.rev=${current}`
+    );
   }
   if (
     expect.text !== undefined &&

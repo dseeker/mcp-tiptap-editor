@@ -10,6 +10,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readSync,
   realpathSync,
   writeSync
@@ -65,10 +66,52 @@ function resolveRealLocation(filePath: string): string {
   return pathExists(candidate) ? realpathSync(candidate) : candidate;
 }
 
+const TEXT_FILE = /\.(md|markdown|txt)$/i;
+const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist']);
+const LIST_MAX_FILES = 50;
+const LIST_MAX_DEPTH = 3;
+
+function collectTextFiles(dir: string, root: string, depth: number, out: string[]): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (out.length >= LIST_MAX_FILES) return;
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && TEXT_FILE.test(entry.name)) out.push(path.relative(root, full));
+    else if (entry.isDirectory() && depth < LIST_MAX_DEPTH && !SKIPPED_DIRS.has(entry.name)) {
+      collectTextFiles(full, root, depth + 1, out);
+    }
+  }
+}
+
+/** Loadable text files (.md/.markdown/.txt) under the allowed roots, relative to the root, capped. */
+export function listTextFiles(): string[] {
+  const files: string[] = [];
+  for (const root of getAllowedRoots()) collectTextFiles(root, root, 0, files);
+  return files.sort();
+}
+
+/** Appended to path errors so the caller sees valid file names instead of guessing. */
+export function fileHint(): string {
+  const files = listTextFiles();
+  return files.length > 0
+    ? ` Files here: ${files.slice(0, 10).join(', ')}`
+    : ' No .md/.txt files found.';
+}
+
+function isDirectory(target: string): boolean {
+  try {
+    return lstatSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveSafePath(filePath: string): string {
   const location = resolveRealLocation(filePath);
   const roots = getAllowedRoots();
   if (roots.some((root) => isInsideRoot(location, root))) return location;
+  if (roots.includes(location)) {
+    throw new Error(`Path "${filePath}" is a directory, not a file.${fileHint()}`);
+  }
 
   throw new Error(
     `Path "${filePath}" is outside the allowed roots (${roots.join(', ')}). ` +
@@ -84,6 +127,8 @@ function tooLargeError(size: number): Error {
 
 /** Reads a file through a single no-follow descriptor, rejecting anything over MAX_FILE_BYTES. */
 export function readFileCapped(safePath: string): string {
+  if (isDirectory(safePath))
+    throw new Error(`Path "${safePath}" is a directory, not a file.${fileHint()}`);
   const fd = openSync(safePath, constants.O_RDONLY | NO_FOLLOW);
   try {
     const { size } = fstatSync(fd);
