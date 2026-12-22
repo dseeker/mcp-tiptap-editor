@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Transaction } from '@tiptap/pm/state';
-import { closeHistory, undoDepth } from '@tiptap/pm/history';
+import { closeHistory } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, StepMap } from '@tiptap/pm/transform';
@@ -286,6 +286,8 @@ export interface Range {
   to: Position;
 }
 
+export type RangeLevel = 'word' | 'sentence' | 'paragraph';
+
 export interface TextSelection {
   range: Range;
   text: string;
@@ -548,15 +550,123 @@ function lineAt(doc: Transaction['doc'], pos: number): number {
   return Math.max(1, line);
 }
 
+/** 1-based lines of `after` that differ from `before`; a deletion marks the line now in its place */
+function changedLines(before: string[], after: string[]): number[] {
+  let start = 0;
+  let endA = before.length;
+  let endB = after.length;
+  while (start < endA && start < endB && before[start] === after[start]) start++;
+  while (endA > start && endB > start && before[endA - 1] === after[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const n = endA - start;
+  const m = endB - start;
+  if (n === 0 && m === 0) return [];
+  const at = (j: number) => Math.min(start + j + 1, after.length);
+  // ponytail: LCS table capped; a larger middle is reported whole
+  if (n * m > 4_000_000) return Array.from({ length: m || 1 }, (_, j) => at(j));
+  const width = m + 1;
+  const lcs = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * width + j] =
+        before[start + i] === after[start + j]
+          ? lcs[(i + 1) * width + j + 1] + 1
+          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+    }
+  }
+  const out = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && before[start + i] === after[start + j]) {
+      i++;
+      j++;
+    } else if (j >= m || (i < n && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) {
+      out.add(at(j));
+      i++;
+    } else {
+      out.add(at(j));
+      j++;
+    }
+  }
+  return [...out];
+}
+
+/** Above this many single-line edits, rewrite the affected blocks in one step */
+const BATCH_EDIT_THRESHOLD = 200;
+
+/**
+ * One step per edit is quadratic (each step copies the block list), so build the new blocks and
+ * replace their span once. False (nothing queued) when an edit is not confined to one line.
+ */
+function applyBatch(
+  tr: Transaction,
+  edits: Array<{ from: number; to: number; text: string }>
+): boolean {
+  const doc = tr.doc;
+  const blocks: PMNode[] = [];
+  let spanFrom = -1;
+  let spanTo = -1;
+  let next = 0;
+  let count = 0;
+  let single = true;
+  doc.forEach((node, offset) => {
+    const start = offset + 1;
+    const end = start + node.content.size;
+    if (next >= edits.length) return;
+    if (edits[next].from > end) {
+      if (spanFrom >= 0) blocks.push(node);
+      return;
+    }
+    if (spanFrom < 0) spanFrom = offset;
+    spanTo = offset + node.nodeSize;
+    let content = Fragment.empty;
+    let done = 0;
+    for (; next < edits.length && edits[next].from <= end; next++) {
+      const e = edits[next];
+      if (e.to > end || e.text.includes('\n') || !node.isTextblock) {
+        single = false;
+        next = edits.length;
+        return;
+      }
+      // Same marks insertText would give
+      // (resolved within the block: doc.resolve is linear in the block count)
+      const $from = node.resolve(e.from - start);
+      const marks = e.to === e.from ? $from.marks() : $from.marksAcross(node.resolve(e.to - start));
+      content = content.append(node.content.cut(done, e.from - start));
+      if (e.text) content = content.append(Fragment.from(doc.type.schema.text(e.text, marks)));
+      done = e.to - start;
+    }
+    blocks.push(node.copy(content.append(node.content.cut(done))));
+    count = blocks.length;
+  });
+  if (!single) return false;
+  // blocks collected after the last edited one are outside the span
+  tr.replaceWith(spanFrom, spanTo, blocks.slice(0, count));
+  return true;
+}
+
 /** Changed line span in the new document plus line-count delta */
 function computeLastChange(tr: Transaction): LastChange {
   // Diff old vs new content: O(doc size), independent of step count (mapping each step through
   // the rest was O(steps²) and took seconds for bulk replaces)
   const from = tr.before.content.findDiffStart(tr.doc.content) ?? 0;
-  const to = Math.max(from, tr.before.content.findDiffEnd(tr.doc.content)?.b ?? from);
+  const end = tr.before.content.findDiffEnd(tr.doc.content);
+  // Text repeating its neighbours makes the end diff run past the start: shift by the overlap
+  const overlap = end ? Math.max(0, from - Math.min(end.a, end.b)) : 0;
+  const to = Math.max(from, (end?.b ?? from) + overlap);
+  // `to` is exclusive: when whole lines were added it sits at the start of the following one
+  const $from = tr.doc.resolve(from);
+  const $to = tr.doc.resolve(to);
+  const startsLine = ($pos: typeof $to) => $pos.depth === 0 || $pos.parentOffset === 0;
+  let last = to;
+  if (to > from && startsLine($from) && startsLine($to)) last = Math.max(from, to - 2);
+  else if (to > from && $to.depth === 0) last = to - 1;
   return {
     fromLine: lineAt(tr.doc, from),
-    toLine: lineAt(tr.doc, to),
+    toLine: lineAt(tr.doc, last),
     linesDelta: countLines(tr.doc) - countLines(tr.before)
   };
 }
@@ -570,13 +680,17 @@ export interface DocumentInfo {
 export interface DocumentState {
   editor: DocHandle;
   clipboard: string;
-  /** Undo depth right after creation/setContent; edits beyond it count as changes */
-  baselineUndoDepth: number;
+  /** Text at create/set_content/load; get_changes compares against it */
+  baselineText: string;
   /** Increments on every document-changing transaction (edits, undo, redo) */
   rev: number;
   lastChange: LastChange | null;
   /** Union of changed line spans while change tracking is active */
-  tracking: { fromLine: number; toLine: number } | null;
+  tracking: {
+    fromLine: number;
+    toLine: number;
+    start: { state: DocHandle['state']; rev: number; lastChange: LastChange | null };
+  } | null;
   /** Original doc + accumulated step maps while position mapping is active */
   mapping: { original: PMNode; maps: Mapping } | null;
   /** Makes each tool call exactly one undo step (see historyGroupExtension) */
@@ -684,7 +798,7 @@ class TipTapClient {
     const docState: DocumentState = {
       editor,
       clipboard: '',
-      baselineUndoDepth: undoDepth(editor.state),
+      baselineText: '',
       rev: 0,
       lastChange: null,
       tracking: null,
@@ -704,6 +818,7 @@ class TipTapClient {
     });
 
     this.documents.set(documentId, docState);
+    this.resetBaseline(documentId);
     emitLifecycle('created', documentId);
 
     log.info(`Created document: ${documentId}`);
@@ -721,7 +836,12 @@ class TipTapClient {
   beginChangeTracking(documentId: string): void {
     const state = this.documents.get(documentId);
     if (!state) return;
-    state.tracking = { fromLine: Infinity, toLine: 0 };
+    const { rev, lastChange, editor } = state;
+    state.tracking = {
+      fromLine: Infinity,
+      toLine: 0,
+      start: { state: editor.state, rev, lastChange }
+    };
     state.historyGroup.mode = 'open';
   }
 
@@ -733,7 +853,14 @@ class TipTapClient {
       state.tracking = null;
       state.historyGroup.mode = null;
     }
-    return t && t.fromLine !== Infinity ? t : null;
+    // A call that ends where it began (delete + reinsert) was no edit: rewind rev and history
+    if (state && t && state.rev !== t.start.rev && state.editor.state.doc.eq(t.start.state.doc)) {
+      state.editor.state = t.start.state;
+      state.rev = t.start.rev;
+      state.lastChange = t.start.lastChange;
+      return null;
+    }
+    return t && t.fromLine !== Infinity ? { fromLine: t.fromLine, toLine: t.toLine } : null;
   }
 
   /** Freeze the current doc as the coordinate base for mapPosition/mapLine */
@@ -948,9 +1075,13 @@ class TipTapClient {
     } else {
       editor.setDoc(format === 'text' ? textToDoc(content) : htmlToDoc(content));
     }
-    const docState = this.documents.get(documentId);
-    if (docState) docState.baselineUndoDepth = undoDepth(editor.state);
     log.info(`Updated content for document: ${documentId}`);
+  }
+
+  /** Make the current text the one get_changes compares against */
+  resetBaseline(documentId: string): void {
+    const docState = this.documents.get(documentId);
+    if (docState) docState.baselineText = this.getContent(documentId, 'text') as string;
   }
 
   /** Immutable document tree, for restoreSnapshot (html would lose runs of spaces) */
@@ -1079,7 +1210,11 @@ class TipTapClient {
       }
     }
     const tr = editor.state.tr;
-    for (const e of [...ordered].reverse()) applyReplace(tr, e.from, e.to, e.text);
+    // Mapped mode keeps per-edit steps so positions inside the span stay precise
+    const batch = ordered.length > BATCH_EDIT_THRESHOLD && !this.documents.get(documentId)?.mapping;
+    if (!batch || !applyBatch(tr, ordered)) {
+      for (const e of [...ordered].reverse()) applyReplace(tr, e.from, e.to, e.text);
+    }
     editor.dispatch(tr);
     log.info(`Replaced ${edits.length} ranges in document ${documentId}`);
   }
@@ -1238,36 +1373,73 @@ class TipTapClient {
   }
 
   /**
-   * Expand selection to next boundary (word → line → paragraph)
+   * Grow a selection to the requested level, or else to the next one (word → line → paragraph).
+   * The result always contains the input range.
    */
-  expandSelection(documentId: string, range: Range): Range {
-    const fromOffset = this.lineColumnToPosition(documentId, range.from);
-    const toOffset = this.lineColumnToPosition(documentId, range.to);
-    const text = this.getContent(documentId, 'text');
-    const lines = text.split('\n');
-
-    // If selection is very small (0-1 chars), expand to word
-    if (toOffset - fromOffset <= 1) {
-      return this.selectWordAtPosition(documentId, range.from);
+  expandSelection(documentId: string, range: Range, level?: RangeLevel): Range {
+    const resolve = this.positionResolver(documentId);
+    if (resolve(range.to) < resolve(range.from)) {
+      throw new PositionError('Invalid range: end is before start');
     }
-
-    // If selection is word-sized, expand to line
-    const line = range.from.line;
-    const lineText = lines[line - 1];
-    if (toOffset - fromOffset < lineText.length) {
+    const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    const { from, to } = range;
+    const paragraphs = (): Range => ({
+      from: this.selectParagraphAtLine(documentId, from.line).from,
+      to: this.selectParagraphAtLine(documentId, to.line).to
+    });
+    const words = (): Range => {
+      const endsInWord = /[\w-]/.test(lines[to.line - 1][to.column - 2] ?? '');
+      const last = { line: to.line, column: to.column - 1 };
       return {
-        from: { line, column: 1 },
-        to: { line, column: lineText.length + 1 }
+        from: this.selectWordAtPosition(documentId, from).from,
+        to: endsInWord ? this.selectWordAtPosition(documentId, last).to : to
       };
-    }
+    };
+    const sentences = (): Range => {
+      const { from: first, to: last } = paragraphs();
+      const block = lines.slice(first.line - 1, last.line);
+      const offset = (p: Position) =>
+        block.slice(0, p.line - first.line).reduce((n, l) => n + l.length + 1, 0) + p.column - 1;
+      const position = (index: number): Position => {
+        const before = block.join('\n').slice(0, index).split('\n');
+        return {
+          line: first.line + before.length - 1,
+          column: before[before.length - 1].length + 1
+        };
+      };
+      const text = block.join('\n');
+      let start = 0;
+      let end = text.length;
+      for (const m of text.matchAll(/[.!?]+(?=\s|$)\s*/g)) {
+        const next = m.index + m[0].length;
+        if (next <= offset(from)) start = next;
+        const stop = m.index + m[0].trimEnd().length;
+        if (stop >= offset(to)) {
+          end = stop;
+          break;
+        }
+      }
+      return { from: position(start), to: position(end) };
+    };
+    const line = (): Range => ({
+      from: { line: from.line, column: 1 },
+      to: { line: from.line, column: lines[from.line - 1].length + 1 }
+    });
 
-    // If selection is line-sized, expand to paragraph
-    if (range.from.line === range.to.line) {
-      return this.selectParagraphAtLine(documentId, line);
-    }
+    const sameLine = from.line === to.line;
+    const grow = { word: words, sentence: sentences, paragraph: paragraphs };
+    let target: Range;
+    if (level) target = grow[level]();
+    else if (sameLine && to.column - from.column <= 1) target = words();
+    else if (sameLine && to.column - from.column < lines[from.line - 1].length) target = line();
+    else target = paragraphs();
 
-    // Already paragraph-sized or larger, can't expand further
-    return range;
+    const before = (a: Position, b: Position) =>
+      a.line < b.line || (a.line === b.line && a.column < b.column);
+    return {
+      from: before(target.from, from) ? target.from : from,
+      to: before(to, target.to) ? target.to : to
+    };
   }
 
   /**
@@ -2354,26 +2526,11 @@ class TipTapClient {
   // ============================================================================
 
   /**
-   * Get lines that have changed since a checkpoint
-   * Uses document history to detect changes
-   */
+  /** Line numbers that differ from the text at create/set_content/load */
   getChangedLines(documentId: string): Array<number> {
-    const editor = this.getEditor(documentId);
-    const baseline = this.documents.get(documentId)?.baselineUndoDepth ?? 0;
-
-    // Simple implementation: return all lines if there's any history beyond creation
-    // A more sophisticated version would track exact changed positions
-    if (undoDepth(editor.state) <= baseline) {
-      return []; // No changes
-    }
-
-    // For now, return all line numbers (simplified)
-    // In production, you'd want to track positions from history steps
-    const content = this.getContent(documentId, 'text');
-    const lineCount = content.split('\n').length;
-
-    log.info(`Changed lines detected: all ${lineCount} lines (simplified tracking)`);
-    return Array.from({ length: lineCount }, (_, i) => i + 1);
+    const content = this.getContent(documentId, 'text') as string;
+    const baseline = this.documents.get(documentId)?.baselineText ?? '';
+    return changedLines(baseline.split('\n'), content.split('\n'));
   }
 
   /**

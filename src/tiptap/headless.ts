@@ -65,6 +65,8 @@ export class DocHandle {
   }
 
   dispatch = (tr: Transaction): void => {
+    // Rewriting content with itself is no edit: no rev, no undo step, redo stays
+    if (tr.docChanged && tr.doc.eq(tr.before)) return;
     this.state = this.state.apply(tr);
     this.listener(tr);
   };

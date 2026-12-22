@@ -154,6 +154,21 @@ function scanDocument(documentId: string, matcher: RegExp, budget: { chars: numb
   return matches;
 }
 
+/** Literal search spanning lines, matched like delete_matches; newlines show as \n */
+function scanMultiline(documentId: string, searchText: string, caseSensitive: boolean): Match[] {
+  const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
+  const newlines = searchText.split('\n').length - 1;
+  return tiptapClient
+    .findMatchRanges(documentId, searchText, caseSensitive)
+    .map(({ from, to }) => ({
+      documentId,
+      line: from.line,
+      column: from.column,
+      length: searchText.length + newlines,
+      lineText: lines.slice(from.line - 1, to.line).join('\\n')
+    }));
+}
+
 function sectionResolver(documentId: string): (line: number) => string {
   const toc = tiptapClient.getTableOfContents(documentId);
   return (line) => {
@@ -207,9 +222,11 @@ function runFindText(args: Args): string {
   const budget = { chars: MAX_CHARS_SCANNED };
   const matches: Match[] = [];
   for (const id of documentIds) {
-    matches.push(
-      ...scanDocument(id, matcher, budget).slice(0, MAX_MATCHES_SCANNED - matches.length)
-    );
+    const found =
+      !regex && searchText.includes('\n')
+        ? scanMultiline(id, searchText, caseSensitive)
+        : scanDocument(id, matcher, budget);
+    matches.push(...found.slice(0, MAX_MATCHES_SCANNED - matches.length));
     if (matches.length >= MAX_MATCHES_SCANNED || budget.chars < 0) break;
   }
   const limited = matches.length >= MAX_MATCHES_SCANNED || budget.chars < 0;

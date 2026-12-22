@@ -266,7 +266,7 @@ export const navigateTool = {
   name: 'navigate',
   description: `Structure navigation.
 Read-only except move_block.
-expand_selection: grow range to word|sentence|paragraph (level).
+expand_selection: grow range to word|sentence|paragraph (rangeLevel).
 outline: heading map (line, level, words, hash; hashes show changed sections).
 select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
@@ -494,7 +494,7 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
           const { range } = args;
           if (!range) throw new Error('range is required for expand_selection');
 
-          const expanded = tiptapClient.expandSelection(documentId, range);
+          const expanded = tiptapClient.expandSelection(documentId, range, args.rangeLevel);
 
           return {
             content: [

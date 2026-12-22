@@ -419,7 +419,11 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
         case 'bulk': {
           const text = bulkPreview(documentId, bulkSpec(args), args.maxPreview ?? 3, sectionBounds);
           if (args.dryRun === false && !text.startsWith('0 matches')) {
-            const applied = bulkCommit(documentId, text.split('token: ')[1], sectionBounds);
+            const applied = bulkCommit(
+              documentId,
+              text.slice(text.lastIndexOf('token: ') + 7),
+              sectionBounds
+            );
             return { content: [{ type: 'text', text: applied }] };
           }
           return { content: [{ type: 'text', text }] };

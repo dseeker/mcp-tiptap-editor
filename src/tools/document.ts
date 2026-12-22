@@ -264,6 +264,7 @@ function setContentOp(documentId: string, content: string, format: 'text' | 'htm
     throw new UserError(`Document "${documentId}" not found`);
   }
   tiptapClient.setContent(documentId, content, format);
+  tiptapClient.resetBaseline(documentId);
   return textResult(`Set content of "${documentId}" (${format} format)`);
 }
 
@@ -552,6 +553,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           // New docs start with the file text so undo cannot revert past the load
           if (tiptapClient.listDocuments().includes(documentId)) {
             tiptapClient.setContent(documentId, text, 'text');
+            tiptapClient.resetBaseline(documentId);
           } else {
             tiptapClient.createDocument(documentId, text);
           }
