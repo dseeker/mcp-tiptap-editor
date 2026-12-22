@@ -256,7 +256,7 @@ describe('edit tool', () => {
     test('reports line count', async () => {
       setup('a');
       const r = await run({ operation: 'insert_lines', line: 1, lines: ['x', 'y'] });
-      expect(r.content[0].text).toBe('Inserted 2 lines at line 1');
+      expect(r.content[0].text).toStartWith('Inserted 2 lines at line 1\nL1: x');
     });
 
     test('requires line and lines', async () => {

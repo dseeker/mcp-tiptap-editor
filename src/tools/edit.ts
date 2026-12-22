@@ -123,6 +123,40 @@ function nearestLines(text: string, find: string): string[] {
     .map((c) => `  ${snippet(c.line.trim())}`);
 }
 
+const ECHO_WIDTH = 80;
+
+/** The line(s) an edit left behind (max 3), long ones windowed around where the new text ends */
+function echo(documentId: string, from: Position1, text: string): string {
+  const added = text.replace(/\r\n/g, '\n').split('\n');
+  const endColumn = added[added.length - 1].length + (added.length === 1 ? from.column : 1);
+  const last = from.line + added.length - 1;
+  // of a longer edit: the first two lines and the last
+  const numbers =
+    added.length > 3 ? [from.line, from.line + 1, last] : added.map((_, i) => from.line + i);
+  return numbers
+    .map((n) => {
+      const line = tiptapClient.getLines(documentId, n, n)[0] ?? '';
+      const center = n === last ? endColumn - 1 : n === from.line ? from.column - 1 : 0;
+      const start = Math.max(0, Math.min(center - ECHO_WIDTH / 2, line.length - ECHO_WIDTH));
+      const head = start > 0 ? '...' : '';
+      const tail = start + ECHO_WIDTH < line.length ? '...' : '';
+      return `\nL${n}: ${head}${line.slice(start, start + ECHO_WIDTH)}${tail}`;
+    })
+    .join('');
+}
+
+/** Names the matches (1-based occurrence) that are an entire line */
+function wholeLineNote(text: string, hits: number[], length: number): string {
+  const whole = hits.flatMap((h, i) => {
+    const starts = h === 0 || text[h - 1] === '\n';
+    const ends = /^\r?(\n|$)/.test(text.slice(h + length, h + length + 2));
+    return starts && ends ? [i + 1] : [];
+  });
+  if (whole.length === 0) return '';
+  const verb = whole.length === 1 ? 'is a whole line' : 'are whole lines';
+  return `\noccurrence ${whole.slice(0, 5).join(', ')} ${verb}`;
+}
+
 function describeMatches(text: string, hits: number[], length: number): string {
   return hits
     .slice(0, 5)
@@ -148,7 +182,7 @@ function resolveAnchor(documentId: string, anchor: Anchor): { from: Position1; t
   }
   if (occurrence === undefined && hits.length > 1) {
     throw new Error(
-      `${hits.length} matches; pass occurrence (1-based) or add more context:\n${describeMatches(text, hits, find.length)}`
+      `${hits.length} matches; pass occurrence (1-based) or add more context:\n${describeMatches(text, hits, find.length)}${wholeLineNote(text, hits, find.length)}`
     );
   }
   const n = occurrence ?? 1;
@@ -266,7 +300,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
             content: [
               {
                 type: 'text',
-                text: `Inserted text at ${position.line}:${position.column}`
+                text: `Inserted text at ${position.line}:${position.column}${echo(documentId, position, text)}`
               }
             ]
           };
@@ -296,7 +330,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
             content: [
               {
                 type: 'text',
-                text: `Replaced range from ${range.from.line}:${range.from.column} to ${range.to.line}:${range.to.column}`
+                text: `Replaced range from ${at(range.from)} to ${at(range.to)}${echo(documentId, range.from, text)}`
               }
             ]
           };
@@ -359,7 +393,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
             content: [
               {
                 type: 'text',
-                text: `Inserted ${inserted} lines at line ${line}`
+                text: `Inserted ${inserted} lines at line ${line}${echo(documentId, { line, column: 1 }, lines.join('\n'))}`
               }
             ]
           };
@@ -413,7 +447,8 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
           const { from, to } = resolveAnchor(documentId, args);
           const pos = operation === 'insert_before' ? from : to;
           tiptapClient.insertText(documentId, pos, args.text);
-          return { content: [{ type: 'text', text: `inserted at ${at(pos)}` }] };
+          const result = `inserted at ${at(pos)}${echo(documentId, pos, args.text)}`;
+          return { content: [{ type: 'text', text: result }] };
         }
 
         case 'bulk': {

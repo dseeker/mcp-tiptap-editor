@@ -169,6 +169,12 @@ function onlyHeadingContaining(headings: ParsedHeading[], text: string): ParsedH
   throw new TipTapError(`Heading "${text}" is ambiguous: ${candidates}`);
 }
 
+/** Level and text of every heading, order-free: a move must leave this unchanged */
+export const headingSignature = (...parts: string[][]): string =>
+  JSON.stringify(
+    parts.flatMap((lines) => parseHeadings(lines).map((h) => `${h.level} ${h.text}`)).sort()
+  );
+
 /** Line count without the empty entry that a final newline leaves after `split('\n')`. */
 const contentLineCount = (lines: string[]): number =>
   lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
@@ -243,7 +249,9 @@ export interface TextSelection {
   text: string;
 }
 
-const LINE_NODES = new Set(['paragraph', 'heading']);
+/** The one line model: a top-level paragraph or non-empty heading is one line; nothing else is */
+const isLineNode = (node: PMNode): boolean =>
+  node.type.name === 'paragraph' || (node.type.name === 'heading' && node.childCount > 0);
 
 const STYLE_MARKERS: Record<string, string> = { bold: '**', italic: '*', strike: '~~', code: '`' };
 
@@ -400,7 +408,7 @@ function lineStartPos(doc: PMNode, line: number): number | null {
   let current = 0;
   let found: number | null = null;
   doc.forEach((node, offset) => {
-    if (!LINE_NODES.has(node.type.name)) return;
+    if (!isLineNode(node)) return;
     current += 1;
     if (current === line) found = offset + 1;
   });
@@ -411,9 +419,26 @@ function lineStartPos(doc: PMNode, line: number): number | null {
 function countLines(doc: Transaction['doc']): number {
   let n = 0;
   doc.forEach((node) => {
-    if (LINE_NODES.has(node.type.name)) n += 1;
+    if (isLineNode(node)) n += 1;
   });
   return Math.max(1, n);
+}
+
+const NON_LINE_SPAN = 'span a list, code block or other non-line block; edit each side separately';
+
+/** A range edit must not take the blocks between its lines with it */
+function assertLineSpan(doc: PMNode, ranges: Array<{ from: number; to: number }>): void {
+  const others: Array<{ start: number; end: number }> = [];
+  doc.forEach((node, offset) => {
+    if (!isLineNode(node)) others.push({ start: offset, end: offset + node.nodeSize });
+  });
+  if (others.length === 0) return;
+  for (const { from, to } of ranges) {
+    if (others.some((block) => block.start < to && block.end > from)) {
+      const lines = `${lineAt(doc, from)}-${lineAt(doc, to)}`;
+      throw new PositionError(`Lines ${lines} ${NON_LINE_SPAN}`);
+    }
+  }
 }
 
 /** The one bounds check for line ranges */
@@ -442,10 +467,7 @@ function assertInsertLine(line: number, lineCount: number): void {
 function lineNodes(doc: PMNode): Array<{ node: PMNode; offset: number; index: number }> {
   const lines: Array<{ node: PMNode; offset: number; index: number }> = [];
   doc.forEach((node, offset, index) => {
-    const { name } = node.type;
-    if (name === 'paragraph' || (name === 'heading' && node.childCount > 0)) {
-      lines.push({ node, offset, index });
-    }
+    if (isLineNode(node)) lines.push({ node, offset, index });
   });
   return lines;
 }
@@ -495,7 +517,7 @@ function isLineDeleted(maps: Mapping, node: PMNode, offset: number): boolean {
 function lineAt(doc: Transaction['doc'], pos: number): number {
   let line = 0;
   doc.forEach((node, offset) => {
-    if (LINE_NODES.has(node.type.name) && offset <= pos) line += 1;
+    if (isLineNode(node) && offset <= pos) line += 1;
   });
   return Math.max(1, line);
 }
@@ -611,14 +633,18 @@ function computeLastChange(tr: Transaction): LastChange {
   const $from = tr.doc.resolve(from);
   const $to = tr.doc.resolve(to);
   const startsLine = ($pos: typeof $to) => $pos.depth === 0 || $pos.parentOffset === 0;
-  let last = to;
-  if (to > from && startsLine($from) && startsLine($to)) last = Math.max(from, to - 2);
-  else if (to > from && $to.depth === 0) last = to - 1;
-  return {
-    fromLine: lineAt(tr.doc, from),
-    toLine: lineAt(tr.doc, last),
-    linesDelta: countLines(tr.doc) - countLines(tr.before)
+  const linesDelta = countLines(tr.doc) - countLines(tr.before);
+  // Step back only if the line starting at `to` really is an old one, merely pushed along
+  const isOldLine = () => {
+    const line = lineAt(tr.doc, to);
+    const now = lineNodes(tr.doc)[line - 1]?.node.textContent;
+    return now === lineNodes(tr.before)[line - 1 - linesDelta]?.node.textContent;
   };
+  let last = to;
+  if (to > from && startsLine($from) && startsLine($to)) {
+    if (isOldLine()) last = Math.max(from, to - 2);
+  } else if (to > from && $to.depth === 0) last = to - 1;
+  return { fromLine: lineAt(tr.doc, from), toLine: lineAt(tr.doc, last), linesDelta };
 }
 
 export interface DocumentInfo {
@@ -930,7 +956,6 @@ class TipTapClient {
    * Maps ProseMirror positions (with paragraph structure) to logical plain text line:column
    */
   positionToLineColumn(documentId: string, pos: number): Position {
-    // Convert ProseMirror position to plain text offset first
     const editor = this.getEditor(documentId);
     const doc = editor.state.doc;
 
@@ -940,13 +965,11 @@ class TipTapClient {
       );
     }
 
-    // Get text up to this ProseMirror position
-    const textBefore = doc.textBetween(0, pos, '\n');
-    const textBeforeLines = textBefore.split('\n');
-    const line = textBeforeLines.length;
-    const column = textBeforeLines[textBeforeLines.length - 1].length + 1;
-
-    return { line, column };
+    const line = lineAt(doc, pos);
+    const start = lineStartPos(doc, line);
+    if (start === null) return { line, column: 1 };
+    const length = doc.resolve(start).parent.content.size;
+    return { line, column: Math.min(Math.max(pos - start, 0), length) + 1 };
   }
 
   /**
@@ -964,7 +987,7 @@ class TipTapClient {
     // Same line model as getContent('text'): one line per top-level paragraph/heading
     const starts: number[] = [];
     doc.forEach((node, offset) => {
-      if (LINE_NODES.has(node.type.name)) starts.push(offset + 1);
+      if (isLineNode(node)) starts.push(offset + 1);
     });
     return (position) => {
       if (position.line < 1 || position.line > lines.length) {
@@ -1000,10 +1023,7 @@ class TipTapClient {
         // One line per top-level paragraph / non-empty heading (other blocks are not lines)
         const lines: string[] = [];
         editor.state.doc.forEach((node) => {
-          const name = node.type.name;
-          if (name === 'paragraph' || (name === 'heading' && node.childCount > 0)) {
-            lines.push(node.textContent);
-          }
+          if (isLineNode(node)) lines.push(node.textContent);
         });
         return lines.join('\n');
       }
@@ -1111,6 +1131,7 @@ class TipTapClient {
       throw new PositionError('Invalid range: end is before start');
     }
 
+    assertLineSpan(editor.state.doc, [{ from, to }]);
     editor.dispatch(editor.state.tr.delete(from, to));
     log.info(`Deleted range in document ${documentId}`);
   }
@@ -1142,13 +1163,18 @@ class TipTapClient {
       throw new PositionError('Invalid range: end is before start');
     }
 
+    assertLineSpan(editor.state.doc, [{ from, to }]);
     replaceWithText(editor, from, to, text);
 
     log.info(`Replaced range in document ${documentId}`);
   }
 
   /** Apply many non-overlapping replacements in ONE transaction (one undo step, one rev bump). */
-  replaceRanges(documentId: string, edits: Array<{ range: Range; text: string }>): void {
+  replaceRanges(
+    documentId: string,
+    edits: Array<{ range: Range; text: string }>,
+    dryRun = false
+  ): void {
     if (edits.length === 0) return;
     const editor = this.getEditor(documentId);
     const resolve = this.positionResolver(documentId);
@@ -1168,6 +1194,8 @@ class TipTapClient {
         throw new PositionError('Overlapping edits are not allowed');
       }
     }
+    assertLineSpan(editor.state.doc, ordered);
+    if (dryRun) return;
     const tr = editor.state.tr;
     // Mapped mode keeps per-edit steps so positions inside the span stay precise
     const batch = ordered.length > BATCH_EDIT_THRESHOLD && !this.documents.get(documentId)?.mapping;
@@ -1190,8 +1218,8 @@ class TipTapClient {
     }
 
     const text = this.getTextInRange(documentId, range);
-    docState.clipboard = text;
     this.deleteRange(documentId, range);
+    docState.clipboard = text;
 
     log.info(`Cut text in document ${documentId}`);
     return text;
@@ -1829,9 +1857,7 @@ class TipTapClient {
     const first = block[0];
     const last = block[block.length - 1];
     if (last.index - first.index !== block.length - 1) {
-      throw new PositionError(
-        `Lines ${startLine}-${endLine} span a list, code block or other non-line block; edit each side separately`
-      );
+      throw new PositionError(`Lines ${startLine}-${endLine} ${NON_LINE_SPAN}`);
     }
     return { block, from: first.offset, to: last.offset + last.node.nodeSize };
   }
@@ -1983,11 +2009,27 @@ class TipTapClient {
       throw new PositionError(`targetLine ${targetLine} is inside the block (${start}-${end})`);
     }
     if (target !== start && target !== end + 1) {
+      const docState = this.documents.get(documentId)!;
+      const { rev, lastChange } = docState;
+      const before = docState.editor.state;
       this.moveLines(documentId, start, end, target);
       if (lines[count - 1].trim() !== '') {
         // Where the formerly last line ended up
         const oldLast = end === count ? target + end - start : count - (end - start + 1);
         this.restoreSeparator(documentId, count, oldLast);
+      }
+      const after = this.getContent(documentId, 'text').split('\n');
+      if (headingSignature(after) !== headingSignature(lines)) {
+        docState.editor.state = before;
+        Object.assign(docState, { rev, lastChange });
+        const valid = parseHeadings(lines)
+          .map((h) => h.index + 1)
+          .filter((line) => line <= start || line > end)
+          .concat(count + 1)
+          .sort((a, b) => Math.abs(a - targetLine) - Math.abs(b - targetLine));
+        throw new PositionError(
+          `Moving "${heading.text}" to line ${targetLine} would hide or merge a heading (fence, front matter or setext heading); nearest heading boundary: ${valid[0]}`
+        );
       }
     }
     log.info(`Moved block "${heading.text}" to line ${targetLine}`);

@@ -110,6 +110,22 @@ interface FileEncoding {
 const encodingByDoc = new Map<string, FileEncoding>();
 onDocumentLifecycle((_event, documentId) => encodingByDoc.delete(documentId));
 
+/** Returns a rollback for what the maps above know about a document's file */
+export function captureFileState(documentId: string): () => void {
+  const maps: Array<Map<string, unknown>> = [encodingByDoc, sourceByDoc, recordsByDoc];
+  const records = recordsByDoc.get(documentId);
+  const values = [
+    encodingByDoc.get(documentId),
+    sourceByDoc.get(documentId),
+    records && new Map(records)
+  ];
+  return () =>
+    maps.forEach((map, i) => {
+      if (values[i] === undefined) map.delete(documentId);
+      else map.set(documentId, values[i]);
+    });
+}
+
 /** Strip a UTF-8 BOM and, when every line break is CRLF, normalize to LF (mixed EOLs stay as-is). */
 export function decodeFileText(raw: string): { text: string; encoding: FileEncoding } {
   const bom = raw.startsWith('\uFEFF');
@@ -514,7 +530,7 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
   const sum = (f: (h: Hunk) => number) => hunks.reduce((n, h) => n + f(h), 0);
   const added = sum((h) => h.added);
   const removed = sum((h) => h.removed);
-  if (!dryRun) tiptapClient.replaceRanges(documentId, edits);
+  tiptapClient.replaceRanges(documentId, edits, dryRun);
   const summary = `${hunks.length} hunks (+${added} -${removed} lines)`;
   return dryRun ? `dry run ok: ${summary}` : `applied ${summary}`;
 }
@@ -656,8 +672,8 @@ Characters: ${info.characterCount}`
           const header = `rev ${since} -> ${now}`;
           if (since === now) return textReply(`${header}\nno changes`);
           const old = findSnapshotText(documentId, since);
-          const diff = compactDiff(old, tiptapClient.getContent(documentId, 'text'));
-          return textReply(`${header}\n${diff}`);
+          const text = tiptapClient.getContent(documentId, 'text');
+          return textReply(`${header}\n${old === text ? 'no changes' : compactDiff(old, text)}`);
         }
 
         case 'delete': {

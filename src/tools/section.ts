@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
-import { tiptapClient, parseHeadings } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings, headingSignature } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { requireParams, type RequiredParams } from './validate.js';
@@ -344,6 +344,15 @@ function placement(args: Args): string {
   return args.toDocumentId ? `${where} in '${args.toDocumentId}'` : where;
 }
 
+/** Refuses a reordering that would swallow a heading into a fence or merge two */
+function assertHeadingsKept(after: string[], ...before: string[][]): void {
+  if (headingSignature(after) !== headingSignature(...before)) {
+    throw new UserError(
+      'refused: this would hide or merge a heading (unclosed code fence, <pre> or comment in a section); close it first'
+    );
+  }
+}
+
 function moveAcrossDocuments(args: Args, s: Section) {
   const { documentId, toDocumentId } = args;
   const from = bodyOf(documentId);
@@ -351,6 +360,7 @@ function moveAcrossDocuments(args: Args, s: Section) {
   const { chunk, gap } = cut(from.lines, s);
   const index = insertionIndex(toDocumentId, args);
   const placed = insert(to.lines, index, chunk, gap);
+  assertHeadingsKept(placed.lines, to.lines, chunk);
   const copies = headingsIn(from.lines, s).map(() => null);
   const order = reorder(to.lines, headingNumbers(to.lines), index, copies);
   const skip: [number, number] = [placed.at, placed.at + chunk.length];
@@ -381,11 +391,14 @@ function move(args: Args) {
   const end = Math.min(s.end, lines.length);
   if (index === s.start - 1 || index === end) return reply(moved);
   const rest = without(lines, s, true);
-  const adjusted = index > end ? Math.min(index - (end - s.start + 1), rest.length) : index;
+  // Past the section, shift by what `without` really did (it may add a blank before a setext)
+  const adjusted = index > end ? Math.min(index + rest.length - lines.length, rest.length) : index;
   const block = headingsIn(lines, s);
   const others = headingNumbers(lines).filter((i) => !block.includes(i));
   const order = reorder(lines, others, index, block);
-  const result = relink(lines, insert(rest, adjusted, chunk, gap).lines, order, args);
+  const placed = insert(rest, adjusted, chunk, gap).lines;
+  assertHeadingsKept(placed, lines);
+  const result = relink(lines, placed, order, args);
   save(documentId, result.lines, eol);
   return reply(`${moved}${result.note}`);
 }
@@ -485,6 +498,7 @@ function swap(args: Args) {
     ...x,
     ...all.slice(y[0] + y.length)
   ];
+  assertHeadingsKept(swapped, lines);
   const result = relink(lines, swapped, order, args);
   save(documentId, result.lines, eol);
   return reply(`swapped ${describe(a)} and ${describe(b)}${result.note}`);

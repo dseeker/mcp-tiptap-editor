@@ -75,7 +75,7 @@ describe('anchored edits', () => {
   test('insert_before / insert_after at line start and end', async () => {
     setup('abc\ndef');
     const a = await run({ operation: 'insert_before', find: 'abc', text: '> ' });
-    expect(a.content[0].text).toBe('inserted at 1:1');
+    expect(a.content[0].text).toStartWith('inserted at 1:1\nL1: ');
     await run({ operation: 'insert_after', find: 'def', text: '!' });
     expect(textOf()).toBe('> abc\ndef!');
   });

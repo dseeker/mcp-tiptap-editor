@@ -10,7 +10,7 @@ import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 
 // Import all grouped tools for execution
-import { documentTool } from './document.js';
+import { documentTool, captureFileState } from './document.js';
 import { clipboardTool } from './clipboard.js';
 import { historyTool } from './history.js';
 import { editTool } from './edit.js';
@@ -209,7 +209,7 @@ function captureRollback(documentId: string, steps: Step[]): () => void {
   const targets = steps.map((step) => step.params?.toDocumentId);
   const restores = [...new Set([documentId, ...targets])]
     .filter((id): id is string => typeof id === 'string' && known.has(id))
-    .map((id) => tiptapClient.captureState(id));
+    .flatMap((id) => [tiptapClient.captureState(id), captureFileState(id)]);
   return () => {
     tiptapClient
       .listDocuments()
@@ -227,10 +227,12 @@ function mapPos(documentId: string, p: Pos, assoc: 1 | -1): Pos {
 }
 
 function mapRange(documentId: string, r: { from: Pos; to: Pos }) {
+  const before = (a: Pos, b: Pos) => a.line < b.line || (a.line === b.line && a.column < b.column);
+  if (before(r.to, r.from)) throw new Error('Invalid range: end is before start');
   const from = mapPos(documentId, r.from, 1);
   const to = mapPos(documentId, r.to, -1);
-  const inverted = to.line < from.line || (to.line === from.line && to.column < from.column);
-  return { from, to: inverted ? from : to };
+  // only an inversion caused by the mapping itself is collapsed
+  return { from, to: before(to, from) ? from : to };
 }
 
 function mapLines(documentId: string, startLine: number, endLine: number) {
