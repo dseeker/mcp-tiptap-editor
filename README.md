@@ -560,30 +560,44 @@ Next, in order:
 Server-side sampling rewrites, multi-cursor (covered by mapped batches), raw mark toggles such as sub/superscript, syntax highlighting, collaboration/Yjs, custom extension loading, file watching beyond the hash check.
 
 ### Measuring token savings
-Deterministic replay benchmark, no API cost: `bun scripts/eval/bench.ts [small|medium|large]` (also run on the small fixture by `src/test/bench.test.ts`).
-- 11 tasks on 3 generated fixtures (about 2k, 10k, 40k tokens; token proxy = chars/4). Each task runs through the real tool handlers and the final document must equal a golden computed with plain string operations (the baseline arm is checked the same way).
-- Baseline arm: a model with only built-in Read/Edit/Write. It reads the whole file (input = file size) and emits Edit calls (output = tool name + JSON arguments); the old_string grows until unique. Server arm: output = tool name + JSON arguments of every call, input = result text it must read. Input counts tool results only (not re-sent context), and the baseline re-reads the file per task.
+Deterministic replay benchmark, no API cost: `bun scripts/eval/bench.ts [small|medium|large|xlarge]` (default: first three; `xlarge` is about 80k tokens; also run on the small fixture by `src/test/bench.test.ts`).
+- 11 tasks on generated fixtures (about 2k, 10k, 40k, 80k tokens; token proxy = chars/4). Each task runs through the real tool handlers and the final document must equal a golden computed with plain string operations (the baseline arm is checked the same way).
+- Three arms. **Naive baseline**: built-in Read/Edit/Write only, re-reads the whole file for every task (input = file size) and emits Edit calls (output = tool name + JSON arguments; old_string grows until unique). **Cached baseline**: the client already holds the file, so no per-task Read; it pays one full read per session plus its Edit output and results. **Server**: output = tool name + JSON arguments of every call, input = result text it must read; per session it also pays `tools/list` (about 4.2k tokens) and one `navigate.outline`. Input counts tool results only (not re-sent context).
 - Results, 10k-token document (out / in tokens):
 
-| task | baseline out/in | server out/in | saved (total) | saved (out) | trips base/server |
-|---|---|---|---|---|---|
-| fix a typo | 28 / 9553 | 22 / 17 | 100% | 21% | 2 / 1 |
-| rename term in one section | 32 / 9553 | 45 / 103 | 98% | -41% | 2 / 2 |
-| move a section | 174 / 9562 | 19 / 23 | 100% | 89% | 3 / 1 |
-| copy a section across docs | 76 / 9558 | 27 / 12 | 100% | 64% | 3 / 1 |
-| rewrite one paragraph | 70 / 9553 | 55 / 56 | 99% | 21% | 2 / 2 |
-| reorder a list item | 71 / 9562 | 63 / 56 | 99% | 11% | 3 / 3 |
-| update a table cell | 32 / 9553 | 27 / 18 | 100% | 16% | 2 / 1 |
-| 5 scattered edits | 107 / 9592 | 130 / 37 | 98% | -21% | 6 / 1 |
-| rename heading + fix links | 56 / 9562 | 22 / 26 | 100% | 61% | 3 / 1 |
-| apply a unified diff | 60 / 9562 | 74 / 21 | 99% | -23% | 3 / 1 |
-| revert an experiment | 61 / 9562 | 62 / 82 | 99% | -2% | 3 / 3 |
-| **total** | 767 / 105172 | 546 / 451 | 99% | 29% | 32 / 17 |
-| **median** | | | 99% | 16% | |
+| task | naive out/in | cached out/in | server out/in | saved vs naive (total) | saved vs cached (total) | saved vs cached (out) | trips naive/server |
+|---|---|---|---|---|---|---|---|
+| fix a typo | 28 / 9553 | 28 / 10 | 22 / 17 | 100% | -3% | 21% | 2 / 1 |
+| rename term in one section | 32 / 9553 | 32 / 10 | 45 / 103 | 98% | -252% | -41% | 2 / 2 |
+| move a section | 174 / 9562 | 174 / 19 | 19 / 23 | 100% | 78% | 89% | 3 / 1 |
+| copy a section across docs | 76 / 9558 | 76 / 10 | 27 / 12 | 100% | 55% | 64% | 3 / 1 |
+| rewrite one paragraph | 70 / 9553 | 70 / 10 | 55 / 56 | 99% | -39% | 21% | 2 / 2 |
+| reorder a list item | 71 / 9562 | 71 / 19 | 63 / 56 | 99% | -32% | 11% | 3 / 3 |
+| update a table cell | 32 / 9553 | 32 / 10 | 27 / 18 | 100% | -7% | 16% | 2 / 1 |
+| 5 scattered edits | 107 / 9592 | 107 / 49 | 130 / 37 | 98% | -7% | -21% | 6 / 1 |
+| rename heading + fix links | 56 / 9562 | 56 / 19 | 22 / 26 | 100% | 36% | 61% | 3 / 1 |
+| apply a unified diff | 60 / 9562 | 60 / 19 | 74 / 21 | 99% | -20% | -23% | 3 / 1 |
+| revert an experiment | 61 / 9562 | 61 / 19 | 62 / 82 | 99% | -80% | -2% | 3 / 3 |
+| **total** | 767 / 105172 | 767 / 194 | 546 / 451 | 99% | -4% | 29% | 32 / 17 |
+| **median** | | | | 99% | -7% | 16% | |
 
-- The saved (total) column is dominated by the baseline's full-file read; if the model already holds the file in context from an earlier task, only the output column and the round trips apply. Output-only the server loses on three tasks (bulk rename with dry run, 5 scattered edits, unified diff) and ties on the revert experiment, because the baseline's Edit calls are already tiny there.
-- Fixed per-session cost: `tools/list` is about 4.0k tokens (zod-to-json-schema of the registry; `scripts/eval/measure-tools-list.mjs` measures the built server). At the 10k size that is paid back within the first task; at 2k within two.
-- Still open: the real-model arms (temperature 0, 5 runs per task, success = golden match, usage from the API) and a server-with-new-features arm.
+Session view (the 11 tasks in sequence on the same doc, cumulative in+out tokens, 10k doc):
+
+| arm | tokens | server saves |
+|---|---|---|
+| naive baseline (re-read each task) | 105939 | 95% |
+| cached baseline (one read) | 10512 | 45% |
+| cached baseline, context evicted after 5 tasks (one re-read) | 20063 | 71% |
+| server (tools/list 4181 + one outline 614 + tasks) | 5792 | |
+
+Session totals by doc size (naive / cached / cached+evicted / server): 2k 24814 / 3137 / 5313 / 5400; 10k 105939 / 10512 / 20063 / 5792; 40k 411554 / 38297 / 75631 / 7299; 80k 820141 / 75434 / 149913 / 9339.
+- Honest caveats:
+  - The old single headline (about 99% total) is the naive arm only; it is dominated by re-reading the file for every task. Against a client that already caches the file it is 45% fewer tokens at 10k, 81% at 40k, 88% at 80k.
+  - Cached baseline wins on 8 of 11 tasks on total tokens at 10k (typo, bulk rename with dry run, paragraph rewrite, list reorder, table cell, 5 scattered edits, unified diff, revert): its Edit call is tiny and the server pays extra result text or longer arguments. Output-only the server also loses on bulk rename, 5 scattered edits, unified diff and ties on revert. Server wins on move a section (78%), copy across docs (55%) and rename heading + fix links (36%).
+  - At 2k tokens the server does not pay off against a cached client: 5400 vs 3137 tokens over the 11 tasks, never breaks even, and only about ties when the cached client has to re-read once (5313). From about 10k tokens the fixed server cost (tools/list + outline, about 4.8k) is below the single full read, so it breaks even immediately; the crossover lies near 5k tokens (estimate from the fixed costs, not measured).
+  - The server's win over a cached client comes from output tokens on moves, copies and rewrites of large sections, and from not re-reading after context loss (the evicted scenario). It stays flat as the document grows (about 5.8k to 9.3k), while the cached read grows linearly.
+  - Fixed per-session cost: `tools/list` is about 4.2k tokens (`scripts/eval/measure-tools-list.mjs` measures the built server).
+- Still open: the real-model arms (temperature 0, 5 runs per task, success = golden match, usage from the API), re-sent context cost per turn, and a server-with-new-features arm.
 
 ### Phase 0 - Housekeeping (done or in progress)
 - [x] P0/P1 items above, 424 tests, about 93% line coverage, CI runs format, `tsc`, lint, tests

@@ -20,8 +20,15 @@ vm.runInNewContext = (code, sandbox, options) =>
     typeof options === 'object' ? { ...options, timeout: undefined } : options
   );
 
-export type Size = 'small' | 'medium' | 'large';
-export const SIZE_TOKENS: Record<Size, number> = { small: 2_000, medium: 10_000, large: 40_000 };
+export type Size = 'small' | 'medium' | 'large' | 'xlarge';
+export const SIZE_TOKENS: Record<Size, number> = {
+  small: 2_000,
+  medium: 10_000,
+  large: 40_000,
+  xlarge: 80_000
+};
+const DEFAULT_SIZES: Size[] = ['small', 'medium', 'large'];
+const EVICT_AFTER = 5;
 
 const DOC = 'doc';
 const TARGET = 'target';
@@ -175,6 +182,7 @@ interface Cost {
 class Baseline implements Cost {
   outChars = 0;
   inChars = 0;
+  readChars = 0;
   trips = 0;
   files: Record<string, string>;
   constructor(files: Record<string, string>) {
@@ -188,6 +196,7 @@ class Baseline implements Cost {
   }
 
   read(path: string) {
+    this.readChars += this.files[path].length;
     this.call('Read', { file_path: path }, this.files[path]);
   }
 
@@ -508,6 +517,8 @@ export interface Row {
   baseOut: number;
   baseIn: number;
   baseTrips: number;
+  /** part of baseIn that is full-file Read results (a cached client skips these) */
+  baseReadIn: number;
   srvOut: number;
   srvIn: number;
   srvTrips: number;
@@ -540,6 +551,7 @@ async function runTask(task: Task, size: Size, text: string): Promise<Row> {
     baseOut: tokens(base.outChars),
     baseIn: tokens(base.inChars),
     baseTrips: base.trips,
+    baseReadIn: tokens(base.readChars),
     srvOut: tokens(server.outChars),
     srvIn: tokens(server.inChars),
     srvTrips: server.trips,
@@ -570,6 +582,9 @@ export function toolsListTokens(): number {
 
 const total = (r: Row) => r.baseOut + r.baseIn;
 const srvTotal = (r: Row) => r.srvOut + r.srvIn;
+const cachedIn = (r: Row) => r.baseIn - r.baseReadIn;
+const cachedTotal = (r: Row) => r.baseOut + cachedIn(r);
+const sum = (rows: Row[], f: (r: Row) => number) => rows.reduce((a, r) => a + f(r), 0);
 const pct = (base: number, srv: number) => `${Math.round((1 - srv / base) * 100)}%`;
 
 function median(values: number[]): number {
@@ -580,44 +595,114 @@ function median(values: number[]): number {
 
 export function markdownTable(rows: Row[]): string {
   const header =
-    '| task | baseline out/in | server out/in | saved (total) | saved (out) | trips base/server |\n' +
-    '|---|---|---|---|---|---|';
+    '| task | naive out/in | cached out/in | server out/in | saved vs naive (total) | saved vs cached (total) | saved vs cached (out) | trips naive/server |\n' +
+    '|---|---|---|---|---|---|---|---|';
   const body = rows.map(
     (r) =>
-      `| ${r.task} | ${r.baseOut} / ${r.baseIn} | ${r.srvOut} / ${r.srvIn} | ${pct(total(r), srvTotal(r))} | ${pct(r.baseOut, r.srvOut)} | ${r.baseTrips} / ${r.srvTrips} |`
+      `| ${r.task} | ${r.baseOut} / ${r.baseIn} | ${r.baseOut} / ${cachedIn(r)} | ${r.srvOut} / ${r.srvIn} | ${pct(total(r), srvTotal(r))} | ${pct(cachedTotal(r), srvTotal(r))} | ${pct(r.baseOut, r.srvOut)} | ${r.baseTrips} / ${r.srvTrips} |`
   );
-  const sum = (f: (r: Row) => number) => rows.reduce((a, r) => a + f(r), 0);
-  const totals = `| **total** | ${sum((r) => r.baseOut)} / ${sum((r) => r.baseIn)} | ${sum((r) => r.srvOut)} / ${sum((r) => r.srvIn)} | ${pct(sum(total), sum(srvTotal))} | ${pct(
-    sum((r) => r.baseOut),
-    sum((r) => r.srvOut)
-  )} | ${sum((r) => r.baseTrips)} / ${sum((r) => r.srvTrips)} |`;
-  const med = `| **median** | | | ${Math.round(median(rows.map((r) => 1 - srvTotal(r) / total(r))) * 100)}% | ${Math.round(median(rows.map((r) => 1 - r.srvOut / r.baseOut)) * 100)}% | |`;
+  const totals = `| **total** | ${sum(rows, (r) => r.baseOut)} / ${sum(rows, (r) => r.baseIn)} | ${sum(rows, (r) => r.baseOut)} / ${sum(rows, cachedIn)} | ${sum(rows, (r) => r.srvOut)} / ${sum(rows, (r) => r.srvIn)} | ${pct(sum(rows, total), sum(rows, srvTotal))} | ${pct(sum(rows, cachedTotal), sum(rows, srvTotal))} | ${pct(
+    sum(rows, (r) => r.baseOut),
+    sum(rows, (r) => r.srvOut)
+  )} | ${sum(rows, (r) => r.baseTrips)} / ${sum(rows, (r) => r.srvTrips)} |`;
+  const med = `| **median** | | | | ${Math.round(median(rows.map((r) => 1 - srvTotal(r) / total(r))) * 100)}% | ${Math.round(median(rows.map((r) => 1 - srvTotal(r) / cachedTotal(r))) * 100)}% | ${Math.round(median(rows.map((r) => 1 - r.srvOut / r.baseOut)) * 100)}% | |`;
   return [header, ...body, totals, med].join('\n');
 }
 
-function breakEven(rows: Row[], listTokens: number): string {
-  const perTask = (rows.reduce((a, r) => a + total(r) - srvTotal(r), 0) / rows.length) | 0;
-  const losers = rows.filter((r) => srvTotal(r) >= total(r)).map((r) => r.task);
-  const n = perTask > 0 ? Math.ceil(listTokens / perTask) : Infinity;
-  return (
-    `tools/list: ~${listTokens} tokens fixed per session. Mean saving ${perTask} tokens/task ` +
-    `=> server wins on total tokens after ${n} task(s) per session.` +
-    (losers.length ? ` Server does NOT win on: ${losers.join(', ')}.` : '')
-  );
+export interface SessionFacts {
+  fileTokens: number;
+  outlineTokens: number;
+  listTokens: number;
+}
+
+export interface Session {
+  naive: number;
+  cached: number;
+  cachedEvicted: number;
+  server: number;
+  /** first task count at which server cumulative <= cached cumulative (null = never) */
+  breakEvenTasks: number | null;
+}
+
+const READ_CALL_TOKENS = tokens('Read'.length + JSON.stringify({ file_path: FILE }).length);
+
+/** Cumulative in+out tokens for the task sequence on one doc; fixed costs are added once. */
+export function sessionTotals(rows: Row[], facts: SessionFacts): Session {
+  const fullRead = facts.fileTokens + READ_CALL_TOKENS;
+  const cachedStart = fullRead;
+  const serverStart = facts.listTokens + facts.outlineTokens;
+  let cached = cachedStart;
+  let server = serverStart;
+  let breakEvenTasks: number | null = server <= cached ? 0 : null;
+  rows.forEach((r, i) => {
+    cached += cachedTotal(r);
+    server += srvTotal(r);
+    if (breakEvenTasks === null && server <= cached) breakEvenTasks = i + 1;
+  });
+  return {
+    naive: sum(rows, total),
+    cached,
+    cachedEvicted: cached + (rows.length > EVICT_AFTER ? fullRead : 0),
+    server,
+    breakEvenTasks
+  };
+}
+
+async function measureOutline(text: string): Promise<number> {
+  tiptapClient.cleanup();
+  tiptapClient.createDocument(DOC, text);
+  const server = new Server();
+  await server.call('navigate', { operation: 'outline' });
+  return tokens(server.outChars + server.inChars);
+}
+
+function sessionLines(rows: Row[], facts: SessionFacts): string {
+  const s = sessionTotals(rows, facts);
+  const be =
+    s.breakEvenTasks === null
+      ? `never within ${rows.length} tasks`
+      : s.breakEvenTasks === 0
+        ? 'immediately (fixed server cost is below the one full read)'
+        : `${s.breakEvenTasks} task(s)`;
+  return [
+    '| arm | cumulative tokens (in+out), 11 tasks | vs server |',
+    '|---|---|---|',
+    `| naive baseline (re-read each task) | ${s.naive} | server ${pct(s.naive, s.server)} fewer |`,
+    `| cached baseline (one read) | ${s.cached} | server ${pct(s.cached, s.server)} fewer |`,
+    `| cached baseline, context evicted after ${EVICT_AFTER} tasks (one re-read) | ${s.cachedEvicted} | server ${pct(s.cachedEvicted, s.server)} fewer |`,
+    `| server (tools/list ${facts.listTokens} + one outline ${facts.outlineTokens} + tasks) | ${s.server} | |`,
+    '',
+    `Break-even vs cached baseline: ${be}.`
+  ].join('\n');
+}
+
+function cachedLosers(rows: Row[]): string {
+  const losers = rows.filter((r) => srvTotal(r) >= cachedTotal(r)).map((r) => r.task);
+  return losers.length
+    ? `Cached baseline beats (or ties) the server on total tokens for: ${losers.join(', ')}.`
+    : 'Server beats the cached baseline on every task.';
 }
 
 async function main() {
   const args = process.argv.slice(2) as Size[];
-  const sizes = args.length ? args : (['small', 'medium', 'large'] as Size[]);
+  const sizes = args.length ? args : DEFAULT_SIZES;
   const rows = await runBench(sizes);
   const listTokens = toolsListTokens();
   for (const size of sizes) {
     const part = rows.filter((r) => r.size === size);
-    const fixtureTokens = tokens(buildFixture(size).length);
-    console.log(`\n### ${size} doc (~${fixtureTokens} tokens)\n`);
+    const text = buildFixture(size);
+    const facts = {
+      fileTokens: tokens(text.length),
+      outlineTokens: await measureOutline(text),
+      listTokens
+    };
+    console.log(`\n### ${size} doc (~${facts.fileTokens} tokens)\n`);
     console.log(markdownTable(part));
-    console.log(`\n${breakEven(part, listTokens)}`);
+    console.log(`\n${cachedLosers(part)}`);
+    console.log(`\n#### session view (${size})\n`);
+    console.log(sessionLines(part, facts));
   }
+  tiptapClient.cleanup();
   const wrong = rows.filter((r) => !r.correct);
   if (wrong.length) {
     console.error(`\nGOLDEN MISMATCH: ${wrong.map((r) => `${r.task}@${r.size}`).join(', ')}`);
