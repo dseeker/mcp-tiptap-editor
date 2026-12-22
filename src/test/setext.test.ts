@@ -186,13 +186,13 @@ describe('setext consumers', () => {
       call(sectionTool, { operation, ...args });
     expect(await section('get', { path: 'Usage', bodyOnly: true })).toBe('\nuse  it \n');
     await section('replace_body', { path: 'Setup', text: 'new' });
-    expect(text()).toContain('Setup\n-----\nnew\n\nUsage\n-----\n');
+    expect(text()).toContain('Setup\n-----\n\nnew\n\nUsage\n-----\n');
     await section('rename', { path: 'Usage', newTitle: 'How to' });
     expect(text()).toContain('\nHow to\n-----\n\nuse  it \n');
     await section('rename', { path: 'How to', newTitle: '- odd' });
     expect(text()).toContain('\n## - odd\n\nuse  it \n');
     await section('duplicate', { path: 'Setup', newTitle: 'Copy' });
-    expect(text()).toContain('Setup\n-----\nnew\n\nCopy\n-----\nnew\n');
+    expect(text()).toContain('Setup\n-----\n\nnew\n\nCopy\n-----\n\nnew\n');
   });
 
   test('edit within excludes the underline', async () => {

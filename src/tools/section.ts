@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
-import { tiptapClient, parseHeadings, createFenceTracker } from '../tiptap/client.js';
+import { tiptapClient, parseHeadings, createOpaqueTracker } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
 import { requireParams, type RequiredParams } from './validate.js';
 
@@ -59,11 +59,15 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 const norm = (s: string) => s.trim().toLowerCase();
 const linesOf = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
-/** Writes lines back, keeping the file's trailing newline (joinChunks trims it). */
-function save(id: string, lines: string[]): void {
-  const hadFinalNewline = tiptapClient.getContent(id, 'text').endsWith('\n');
-  const needsFinalNewline = hadFinalNewline && lines[lines.length - 1] !== '';
-  tiptapClient.setContent(id, [...lines, ...(needsFinalNewline ? [''] : [])].join('\n'), 'text');
+/** Lines without the final newline, which is tracked apart so blank tail lines stay real lines. */
+function bodyOf(id: string): { lines: string[]; eol: boolean } {
+  const raw = tiptapClient.getContent(id, 'text');
+  const eol = raw.endsWith('\n');
+  return { lines: raw === '' ? [] : (eol ? raw.slice(0, -1) : raw).split('\n'), eol };
+}
+function save(id: string, lines: string[], eol: boolean): void {
+  const end = eol && lines.length > 0 ? '\n' : '';
+  tiptapClient.setContent(id, lines.join('\n') + end, 'text');
 }
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
@@ -78,7 +82,7 @@ function ancestorsMatch(toc: Heading[], index: number, parents: string[]): boole
   return true;
 }
 
-function matchPath(toc: Heading[], path: string): number[] {
+function matchExact(toc: Heading[], path: string): number[] {
   const parts = path.split('>').map(norm);
   const last = parts.pop();
   const hits = toc.flatMap((h, i) =>
@@ -87,6 +91,14 @@ function matchPath(toc: Heading[], path: string): number[] {
   if (hits.length > 0 || parts.length === 0) return hits;
   // The heading text itself may contain '>' (e.g. "Use <T>"): retry as a literal heading.
   return toc.flatMap((h, i) => (norm(h.text) === norm(path) ? [i] : []));
+}
+
+/** Exact matches, else 'Title#2' picks the second heading matching 'Title'. */
+function matchPath(toc: Heading[], path: string): number[] {
+  const hits = matchExact(toc, path);
+  const ordinal = /^(.*)#(\d+)\s*$/.exec(path);
+  if (hits.length > 0 || !ordinal) return hits;
+  return matchExact(toc, ordinal[1]).slice(Number(ordinal[2]) - 1, Number(ordinal[2]));
 }
 
 function nearestHeadings(toc: Heading[], path: string): string {
@@ -119,7 +131,7 @@ function resolve(documentId: string, path: string): Section {
   if (hits.length > 1) {
     const list = hits.map((i) => `  L${toc[i].line} ${toc[i].text}`).join('\n');
     throw new UserError(
-      `${hits.length} headings match "${path}"; use 'Parent > Child' to disambiguate:\n${list}`
+      `${hits.length} headings match "${path}"; use 'Parent > Child' or '${path}#2' (2nd match) to disambiguate:\n${list}`
     );
   }
   const heading = toc[hits[0]];
@@ -134,37 +146,80 @@ function resolve(documentId: string, path: string): Section {
   };
 }
 
-const sectionLines = (id: string, s: Section) => linesOf(id).slice(s.start - 1, s.end);
 const describe = (s: Section) => `'${s.heading}'`;
 
-/** Line at which text inserted before/after `ref` (or at the end) lands, in original numbering. */
-function insertionLine(
+/** 0-based index at which text inserted before/after `ref` (or at the end) lands. */
+function insertionIndex(
   documentId: string,
   args: { before?: string; after?: string; atEnd?: boolean }
 ): number {
-  if (args.before) return resolve(documentId, args.before).start;
-  if (args.after) return resolve(documentId, args.after).end + 1;
-  if (args.atEnd) {
-    const lines = linesOf(documentId);
-    return lines[lines.length - 1] === '' ? lines.length : lines.length + 1;
-  }
+  if (args.before) return resolve(documentId, args.before).start - 1;
+  const length = bodyOf(documentId).lines.length;
+  if (args.after) return Math.min(resolve(documentId, args.after).end, length);
+  if (args.atEnd) return length;
   throw new UserError('specify before, after or atEnd');
 }
 
+const isBlank = (line: string) => line.trim() === '';
 const trimBlankEnd = (lines: string[]) => {
   let end = lines.length;
-  while (end > 0 && lines[end - 1].trim() === '') end--;
+  while (end > 0 && isBlank(lines[end - 1])) end--;
   return lines.slice(0, end);
 };
+const blankTail = (lines: string[]) => lines.slice(trimBlankEnd(lines).length);
+const leadingBlanks = (lines: string[]) => {
+  const first = lines.findIndex((l) => !isBlank(l));
+  return lines.slice(0, first < 0 ? lines.length : first);
+};
 
-/** Joins line groups with exactly one blank line between non-empty groups (no doubled blanks). */
-function joinChunks(...parts: string[][]): string[] {
-  const kept = parts.map(trimBlankEnd).filter((p) => p.length > 0);
-  return kept.flatMap((p, i) => (i === 0 ? p : ['', ...p]));
+const startsWithSetext = (lines: string[]) => {
+  const [h] = parseHeadings(lines);
+  return h?.index === 0 && h.endIndex > 0;
+};
+
+/** Concatenates line groups; text directly above a setext heading would become part of it. */
+function stitch(...parts: string[][]): string[] {
+  return parts.reduce<string[]>((out, part) => {
+    const merges = out.length > 0 && !isBlank(out[out.length - 1]) && startsWithSetext(part);
+    return out.concat(merges ? [''] : [], part);
+  }, []);
 }
 
-function insertAt(lines: string[], line: number, chunk: string[]): string[] {
-  return joinChunks(lines.slice(0, line - 1), chunk, lines.slice(line - 1));
+/** A section's own lines and the blank run that separates it from its neighbour. */
+function cut(lines: string[], s: Section): { chunk: string[]; gap: string[] } {
+  const all = lines.slice(s.start - 1, s.end);
+  const chunk = trimBlankEnd(all);
+  // The last section's blank tail belongs to the file, so look at what precedes it
+  const last = s.end >= lines.length;
+  return { chunk, gap: last ? blankTail(lines.slice(0, s.start - 1)) : all.slice(chunk.length) };
+}
+
+/** Joins moved line groups, adding a blank line only where two non-blank lines would touch. */
+function spaced(...parts: string[][]): string[] {
+  return parts.reduce<string[]>((out, part) => {
+    if (out.length === 0 || part.length === 0) return out.concat(part);
+    const touching = !isBlank(out[out.length - 1]) && !isBlank(part[0]);
+    return out.concat(touching ? [''] : [], part);
+  }, []);
+}
+
+/** Removes a section; `keepTail` leaves the file's trailing blank lines when it was the last one. */
+function without(lines: string[], s: Section, keepTail: boolean): string[] {
+  const head = lines.slice(0, s.start - 1);
+  const rest = lines.slice(s.end);
+  if (rest.length > 0 || !keepTail) return stitch(head, rest);
+  return [...trimBlankEnd(head), ...blankTail(lines.slice(s.start - 1, s.end))];
+}
+
+/** Inserts a section at `index`; `at` is where its first line ends up. */
+function insert(lines: string[], index: number, chunk: string[], gap: string[]) {
+  const atEnd = index >= lines.length;
+  const head = atEnd ? trimBlankEnd(lines) : lines.slice(0, index);
+  const separator = gap.length > 0 ? gap : [''];
+  // Appending repeats the section's own blank run; elsewhere the blanks above `index` stay as they are
+  const before = atEnd && head.length > 0 ? [...head, ...separator, ...chunk] : spaced(head, chunk);
+  const after = atEnd ? blankTail(lines) : [...separator, ...lines.slice(index)];
+  return { lines: [...before, ...after], at: before.length - chunk.length };
 }
 
 export function sectionText(documentId: string, path: string, bodyOnly = false): string {
@@ -180,23 +235,85 @@ function get(args: Args) {
   return reply(body);
 }
 
+/** The new body between the old body's leading and trailing blank runs. */
+function reframed(old: string[], text: string): string[] {
+  const lines = text.split('\n');
+  const body = trimBlankEnd(lines.slice(leadingBlanks(lines).length));
+  const lead = old.every(isBlank) ? [] : leadingBlanks(old);
+  const trail = blankTail(old);
+  return body.length > 0 ? [...lead, ...body, ...trail] : trail;
+}
+
 function replaceBody(args: Args) {
   const s = resolve(args.documentId, args.path);
-  const lines = linesOf(args.documentId);
-  const body = args.text === '' ? [] : args.text.replace(/\n+$/, '').split('\n');
-  const rest = lines.slice(s.end);
-  // Text directly above a setext heading would become part of it
-  const next = parseHeadings(rest)[0];
-  const gap = body.length > 0 && next?.index === 0 && next.endIndex > 0 ? [''] : [];
-  save(args.documentId, [...lines.slice(0, s.headingEnd), ...body, ...gap, ...rest]);
-  return reply(`replaced body of ${describe(s)} (${body.length} lines)`);
+  const { lines, eol } = bodyOf(args.documentId);
+  const body = reframed(lines.slice(s.headingEnd, s.end), args.text);
+  save(args.documentId, stitch(lines.slice(0, s.headingEnd), body, lines.slice(s.end)), eol);
+  const count = trimBlankEnd(body.slice(leadingBlanks(body).length)).length;
+  return reply(`replaced body of ${describe(s)} (${count} lines)`);
+}
+
+/** Old heading numbers inside section `s`. */
+function headingsIn(lines: string[], s: Section): number[] {
+  return parseHeadings(lines).flatMap((h, i) =>
+    h.index >= s.start - 1 && h.index < s.end ? [i] : []
+  );
+}
+
+/** Heading order after placing `block` in front of the first remaining heading at or past `index`. */
+function reorder(
+  lines: string[],
+  rest: number[],
+  index: number,
+  block: (number | null)[]
+): (number | null)[] {
+  const headings = parseHeadings(lines);
+  const at = rest.filter((i) => headings[i].index < index).length;
+  return [...rest.slice(0, at), ...block, ...rest.slice(at)];
+}
+
+const headingNumbers = (lines: string[]) => parseHeadings(lines).map((_, i) => i);
+
+/**
+ * Keeps #anchors on the same heading after headings were reordered. `order[n]` is the old number
+ * of the n-th new heading (null: a copy). Links to vanished headings are only counted.
+ */
+function relink(
+  before: string[],
+  after: string[],
+  order: (number | null)[],
+  args: Args,
+  skip?: [number, number]
+): { lines: string[]; note: string } {
+  const old = slugs(parseHeadings(before).map((h) => h.text));
+  const next = slugs(parseHeadings(after).map((h) => h.text));
+  if (args.fixLinks === false || next.length !== order.length) return { lines: after, note: '' };
+  const renames = new Map<string, string>();
+  order.forEach((o, n) => o !== null && old[o] !== next[n] && renames.set(old[o], next[n]));
+  const kept = new Set(order);
+  const gone = new Map(old.flatMap((slug, i) => (kept.has(i) ? [] : [[slug, slug] as const])));
+  const [, dead] = rewriteLinks(after, gone, skip);
+  const [lines, updated] = rewriteLinks(after, renames, skip);
+  const note =
+    (updated > 0 ? `; ${updated} links updated` : '') +
+    (dead > 0 ? `; ${dead} link(s) point to deleted headings` : '');
+  return { lines, note };
+}
+
+/** The document without section `s`, anchors adjusted. */
+function removal(lines: string[], s: Section, args: Args, keepTail: boolean) {
+  const block = new Set(headingsIn(lines, s));
+  const order = headingNumbers(lines).filter((i) => !block.has(i));
+  return relink(lines, without(lines, s, keepTail), order, args);
 }
 
 function remove(args: Args) {
   const s = resolve(args.documentId, args.path);
-  const lines = linesOf(args.documentId);
-  save(args.documentId, [...lines.slice(0, s.start - 1), ...lines.slice(s.end)]);
-  return reply(`deleted ${describe(s)} (${s.end - s.start + 1} lines)`);
+  const { lines, eol } = bodyOf(args.documentId);
+  const result = removal(lines, s, args, false);
+  save(args.documentId, result.lines, eol);
+  const count = Math.min(s.end, lines.length) - s.start + 1;
+  return reply(`deleted ${describe(s)} (${count} lines)${result.note}`);
 }
 
 function assertNotInside(documentId: string, s: Section, args: Args) {
@@ -219,34 +336,52 @@ function placement(args: Args): string {
 
 function moveAcrossDocuments(args: Args, s: Section) {
   const { documentId, toDocumentId } = args;
-  const before = { from: linesOf(documentId), to: linesOf(toDocumentId) };
-  const chunk = before.from.slice(s.start - 1, s.end);
-  const line = insertionLine(toDocumentId, args);
+  const from = bodyOf(documentId);
+  const to = bodyOf(toDocumentId);
+  const { chunk, gap } = cut(from.lines, s);
+  const index = insertionIndex(toDocumentId, args);
+  const placed = insert(to.lines, index, chunk, gap);
+  const copies = headingsIn(from.lines, s).map(() => null);
+  const order = reorder(to.lines, headingNumbers(to.lines), index, copies);
+  const skip: [number, number] = [placed.at, placed.at + chunk.length];
+  const target = relink(to.lines, placed.lines, order, args, skip);
+  const source = removal(from.lines, s, args, true);
   try {
-    save(toDocumentId, insertAt(before.to, line, chunk));
-    save(documentId, joinChunks(before.from.slice(0, s.start - 1), before.from.slice(s.end)));
+    save(toDocumentId, target.lines, to.eol);
+    save(documentId, source.lines, from.eol);
   } catch (error) {
-    save(toDocumentId, before.to);
-    save(documentId, before.from);
+    save(toDocumentId, to.lines, to.eol);
+    save(documentId, from.lines, from.eol);
     throw error;
   }
-  return reply(`moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}`);
+  return reply(
+    `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}${source.note}${target.note}`
+  );
 }
 
 function move(args: Args) {
   const { documentId, toDocumentId } = args;
   const s = resolve(documentId, args.path);
   if (toDocumentId && toDocumentId !== documentId) return moveAcrossDocuments(args, s);
-  const line = insertionLine(documentId, args);
+  const index = insertionIndex(documentId, args);
   assertNotInside(documentId, s, args);
-  const lines = linesOf(documentId);
-  const count = s.end - s.start + 1;
-  const chunk = lines.slice(s.start - 1, s.end);
-  const rest = [...lines.slice(0, s.start - 1), ...lines.slice(s.end)];
-  const adjusted = line > s.end ? line - count : line;
-  save(documentId, insertAt(rest, adjusted, chunk));
-  return reply(`moved ${describe(s)} (${count} lines) -> ${placement(args)}`);
+  const { lines, eol } = bodyOf(documentId);
+  const { chunk, gap } = cut(lines, s);
+  const moved = `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}`;
+  const end = Math.min(s.end, lines.length);
+  if (index === s.start - 1 || index === end) return reply(moved);
+  const rest = without(lines, s, true);
+  const adjusted = index > end ? Math.min(index - (end - s.start + 1), rest.length) : index;
+  const block = headingsIn(lines, s);
+  const others = headingNumbers(lines).filter((i) => !block.includes(i));
+  const order = reorder(lines, others, index, block);
+  const result = relink(lines, insert(rest, adjusted, chunk, gap).lines, order, args);
+  save(documentId, result.lines, eol);
+  return reply(`${moved}${result.note}`);
 }
+
+/** Drops '## ' markers a caller typed in front of a title. */
+const cleanTitle = (title: string) => title.replace(/^\s{0,3}#{1,6}\s+/, '');
 
 /** Heading lines with a new title; setext keeps its underline unless the title cannot be setext text. */
 function retitledHeading(lines: string[], s: Section, newTitle: string): string[] {
@@ -255,27 +390,61 @@ function retitledHeading(lines: string[], s: Section, newTitle: string): string[
   const [parsed] = parseHeadings(setext);
   if (s.headingEnd > s.start && parsed?.index === 0 && parsed.endIndex === 1) return setext;
   const indent = /^ {0,3}(?=#)/.exec(lines[s.start - 1])?.[0] ?? '';
-  return [`${indent}${'#'.repeat(s.level)} ${newTitle}${eol}`];
+  // A trailing ' #' would be read as a closing sequence, so add a real one
+  const closing = /\s#+\s*$/.test(newTitle) ? ' #' : '';
+  return [`${indent}${'#'.repeat(s.level)} ${newTitle}${closing}${eol}`];
+}
+
+const parentOf = (toc: Heading[], index: number) =>
+  toc
+    .slice(0, index)
+    .map((h) => h.level < toc[index].level)
+    .lastIndexOf(true);
+
+/** A same-titled sibling would leave both sections unaddressable by path. */
+function assertUniqueSibling(lines: string[], at: number) {
+  const toc = parseHeadings(lines).map((h) => ({ ...h, line: h.index, endLine: h.endIndex }));
+  const added = toc.findIndex((h) => h.index === at);
+  const clash = toc.some(
+    (h, i) =>
+      i !== added &&
+      norm(h.text) === norm(toc[added].text) &&
+      parentOf(toc, i) === parentOf(toc, added)
+  );
+  if (clash) throw new UserError(`a sibling heading '${toc[added].text}' already exists`);
 }
 
 function duplicate(args: Args) {
   const { documentId, toDocumentId } = args;
   const s = resolve(documentId, args.path);
-  const chunk = sectionLines(documentId, s);
-  if (args.newTitle) {
+  const source = bodyOf(documentId);
+  const { chunk, gap } = cut(source.lines, s);
+  const title = args.newTitle && cleanTitle(args.newTitle);
+  if (title) {
     const headingLines = s.headingEnd - s.start + 1;
-    chunk.splice(0, headingLines, ...retitledHeading(linesOf(documentId), s, args.newTitle));
+    chunk.splice(0, headingLines, ...retitledHeading(source.lines, s, title));
   }
   const target = toDocumentId ?? documentId;
   const sameDoc = target === documentId;
-  if (sameDoc && !args.newTitle) {
+  if (sameDoc && !title) {
     throw new UserError('duplicate within the same document requires newTitle');
   }
-  const place = sameDoc && !args.before && !args.after && !args.atEnd ? { after: args.path } : args;
-  const line = insertionLine(target, place);
-  save(target, insertAt(linesOf(target), line, chunk));
+  const anywhere = args.before || args.after || args.atEnd;
+  const place = anywhere ? args : sameDoc ? { after: args.path } : { atEnd: true };
+  const index = insertionIndex(target, place);
+  const { lines, eol } = bodyOf(target);
+  const placed = insert(lines, index, chunk, gap);
+  if (title) assertUniqueSibling(placed.lines, placed.at);
+  const copies = headingsIn(source.lines, s).map(() => null);
+  const order = reorder(lines, headingNumbers(lines), index, copies);
+  const skip: [number, number] | undefined = sameDoc
+    ? undefined
+    : [placed.at, placed.at + chunk.length];
+  const result = relink(lines, placed.lines, order, args, skip);
+  save(target, result.lines, eol);
+  const range = `L${placed.at + 1}-${placed.at + chunk.length}`;
   return reply(
-    `duplicated ${describe(s)} (${chunk.length} lines) -> ${sameDoc ? '' : `'${target}' `}L${line}-${line + chunk.length - 1}`
+    `duplicated ${describe(s)} (${chunk.length} lines) -> ${sameDoc ? '' : `'${target}' `}${range}${result.note}`
   );
 }
 
@@ -285,21 +454,34 @@ function swap(args: Args) {
   const b = resolve(documentId, args.with);
   const [first, second] = a.start < b.start ? [a, b] : [b, a];
   if (first.end >= second.start) throw new UserError('cannot swap nested or identical sections');
-  const lines = linesOf(documentId);
-  save(
-    documentId,
-    joinChunks(
-      lines.slice(0, first.start - 1),
-      lines.slice(second.start - 1, second.end),
-      lines.slice(first.end, second.start - 1),
-      lines.slice(first.start - 1, first.end),
-      lines.slice(second.end)
-    )
+  const { lines, eol } = bodyOf(documentId);
+  const one = trimBlankEnd(lines.slice(first.start - 1, first.end));
+  const two = trimBlankEnd(lines.slice(second.start - 1, second.end));
+  // Only the section contents trade places; every blank run stays where it is
+  const swapped = spaced(
+    lines.slice(0, first.start - 1),
+    two,
+    lines.slice(first.start - 1 + one.length, second.start - 1),
+    one,
+    lines.slice(second.start - 1 + two.length)
   );
-  return reply(`swapped ${describe(a)} and ${describe(b)}`);
+  const x = headingsIn(lines, first);
+  const y = headingsIn(lines, second);
+  const all = headingNumbers(lines);
+  const order = [
+    ...all.slice(0, x[0]),
+    ...y,
+    ...all.slice(x[0] + x.length, y[0]),
+    ...x,
+    ...all.slice(y[0] + y.length)
+  ];
+  const result = relink(lines, swapped, order, args);
+  save(documentId, result.lines, eol);
+  return reply(`swapped ${describe(a)} and ${describe(b)}${result.note}`);
 }
 
-const ANCHOR_LINK = /\]\(#([^)\s]*)\)/g;
+/** `](#slug)`, optionally `<#slug>` and a quoted title; groups: '<', slug, the rest. */
+const ANCHOR_LINK = /\]\((<?)#([^)\s>]*)(>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*)\)/g;
 const REF_DEFINITION = /^(\s{0,3}\[[^\]]+\]:\s*)#(\S+)/;
 
 function rewriteLine(line: string, renames: Map<string, string>, hit: () => void): string {
@@ -315,7 +497,9 @@ function rewriteLine(line: string, renames: Map<string, string>, hit: () => void
   return parts
     .map((part, i) =>
       i % 3 === 0
-        ? part.replace(ANCHOR_LINK, (m, slug: string) => swap(m, slug, (n) => `](#${n})`))
+        ? part.replace(ANCHOR_LINK, (m, open: string, slug: string, tail: string) =>
+            swap(m, slug, (n) => `](${open}#${n}${tail})`)
+          )
         : i % 3 === 1
           ? part
           : ''
@@ -323,20 +507,26 @@ function rewriteLine(line: string, renames: Map<string, string>, hit: () => void
     .join('');
 }
 
-function rewriteLinks(lines: string[], renames: Map<string, string>): [string[], number] {
+/** `skip` is a [from, to) line range whose links belong to another document. */
+function rewriteLinks(
+  lines: string[],
+  renames: Map<string, string>,
+  [from, to]: [number, number] = [0, 0]
+): [string[], number] {
   let count = 0;
-  const fence = createFenceTracker();
-  const out = lines.map((line) =>
-    fence.isCode(line) ? line : rewriteLine(line, renames, () => count++)
+  const opaque = createOpaqueTracker();
+  const out = lines.map((line, i) =>
+    opaque.isCode(line) || (i >= from && i < to) ? line : rewriteLine(line, renames, () => count++)
   );
   return [out, count];
 }
 
 function rename(args: Args) {
-  const { documentId, newTitle } = args;
-  if (/[\r\n]/.test(newTitle)) throw new UserError('newTitle must be a single line');
+  const { documentId } = args;
+  if (/[\r\n]/.test(args.newTitle)) throw new UserError('newTitle must be a single line');
+  const newTitle = cleanTitle(args.newTitle);
   const s = resolve(documentId, args.path);
-  const lines = linesOf(documentId);
+  const { lines, eol } = bodyOf(documentId);
   const headings = parseHeadings(lines);
   const target = headings.findIndex((h) => h.index === s.start - 1);
   const before = slugs(headings.map((h) => h.text));
@@ -353,15 +543,24 @@ function rename(args: Args) {
     before.forEach((slug, i) => slug !== after[i] && map.set(slug, after[i]));
     [result, links] = rewriteLinks(renamed, map);
   }
-  save(documentId, result);
+  save(documentId, result, eol);
   return reply(`renamed '${s.heading}' -> '${newTitle}' (${links} links updated)`);
 }
 
+/** Appends `next` with at least one blank line between, leaving both texts as they are. */
+function appendText(text: string, next: string): string {
+  if (next === '') return text;
+  if (text === '') return next;
+  const newlines = text.length - text.replace(/\n+$/, '').length;
+  return text + '\n'.repeat(Math.max(0, 2 - newlines)) + next;
+}
+
 function concat(args: Args) {
-  const trimEnd = (lines: string[]) => lines.join('\n').replace(/\n+$/, '');
-  const parts = [trimEnd(linesOf(args.documentId))];
-  for (const id of args.fromDocumentIds) parts.push(trimEnd(linesOf(id)));
-  tiptapClient.setContent(args.documentId, parts.join('\n\n'), 'text');
+  const textOf = (id: string) => tiptapClient.getContent(id, 'text');
+  const target = textOf(args.documentId);
+  let result = args.fromDocumentIds.map(textOf).reduce(appendText, target);
+  if (target.endsWith('\n') && !result.endsWith('\n')) result += '\n';
+  tiptapClient.setContent(args.documentId, result, 'text');
   return reply(`appended ${args.fromDocumentIds.length} document(s) to '${args.documentId}'`);
 }
 
@@ -375,6 +574,18 @@ function assertCanCreate(ids: string[]) {
   }
 }
 
+/** 'L1-2, L7' for the non-blank lines from `from` on that are in none of the parts. */
+function uncovered(lines: string[], from: number, covered: Set<number>): string {
+  const ranges: [number, number][] = [];
+  lines.forEach((line, i) => {
+    if (i < from || covered.has(i) || isBlank(line)) return;
+    const last = ranges[ranges.length - 1];
+    if (last && lines.slice(last[1], i).every((l, k) => !covered.has(last[1] + k))) last[1] = i + 1;
+    else ranges.push([i + 1, i + 1]);
+  });
+  return ranges.map(([a, b]) => (a === b ? `L${a}` : `L${a}-${b}`)).join(', ');
+}
+
 function splitByHeading(args: Args) {
   const { documentId } = args;
   const level = args.level ?? 1;
@@ -386,11 +597,13 @@ function splitByHeading(args: Args) {
   const ids = starts.map((_, n) => `${prefix}-${n + 1}`);
   assertCanCreate(ids);
   const created: string[] = [];
+  const covered = new Set<number>();
   try {
     starts.forEach((h, n) => {
       const next = toc.slice(toc.indexOf(h) + 1).find((x) => x.level <= level);
       const end = next ? next.line - 1 : lines.length;
       tiptapClient.createDocument(ids[n], lines.slice(h.line - 1, end).join('\n'));
+      for (let i = h.line - 1; i < end; i++) covered.add(i);
       created.push(ids[n]);
     });
   } catch (error) {
@@ -399,7 +612,9 @@ function splitByHeading(args: Args) {
   }
   const skipped = trimBlankEnd(lines.slice(0, starts[0].line - 1)).length;
   const note = skipped > 0 ? `; skipped ${skipped} preamble line(s) before the first heading` : '';
-  return reply(`created ${created.length} documents: ${created.join(', ')}${note}`);
+  const missed = uncovered(lines, starts[0].line - 1, covered);
+  const rest = missed ? `; not copied: ${missed}` : '';
+  return reply(`created ${created.length} documents: ${created.join(', ')}${note}${rest}`);
 }
 
 const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
@@ -417,8 +632,8 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 export const sectionTool = {
   name: 'section',
   description: `Move/copy/replace whole sections by heading path ('Parent > Child', case-insensitive) without sending their text.
-move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original; newTitle required in the same doc, child headings keep their titles.
-rename: one call, also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
+move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original (else atEnd); newTitle required in the same doc, child headings keep their titles.
+rename: also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
   inputSchema,
 
