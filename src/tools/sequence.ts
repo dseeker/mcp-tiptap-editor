@@ -10,7 +10,13 @@ import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 
 // Import all grouped tools for execution
-import { documentTool, captureFileState, boundPath, isBoundTarget } from './document.js';
+import {
+  documentTool,
+  autosaveEnabled,
+  captureFileState,
+  boundPath,
+  isBoundTarget
+} from './document.js';
 import { clipboardTool } from './clipboard.js';
 import { historyTool } from './history.js';
 import { editTool } from './edit.js';
@@ -351,21 +357,34 @@ function staleCommitStep(documentId: string, steps: Step[]): number {
   return steps.findIndex(isCommit) + 1;
 }
 
+/** Whether the document is file-bound after this step, given whether it was before */
+function boundAfter(bound: boolean, { tool, operation, params = {} }: Step): boolean {
+  if (tool !== 'document' || !autosaveEnabled()) return bound;
+  const isText = (params.format ?? 'text') === 'text';
+  if (operation === 'load_from_file') return true;
+  if (operation === 'save_to_file') return bound || isText;
+  return operation === 'set_content' ? bound && isText : bound;
+}
+
+const DISCARDING = new Set(['document.delete', 'document.load_from_file']);
+
 /** A bound document is saved once, at the end: these would drop its edits before that */
 function assertSavable(documentId: string, steps: Step[]): void {
-  if (!boundPath(documentId)) return;
-  const firstEdit = steps.findIndex((step) => isMutating(documentId, step));
-  const i = steps.findIndex(
-    ({ tool, operation }, n) =>
-      firstEdit >= 0 &&
-      n > firstEdit &&
-      tool === 'document' &&
-      (operation === 'delete' || operation === 'load_from_file')
-  );
-  if (i < 0) return;
-  throw new UserError(
-    `step ${i + 1} (document.${steps[i].operation}) rejected, nothing applied: it would discard unsaved edits of a file-bound document; use a separate call`
-  );
+  let bound = boundPath(documentId) !== undefined;
+  let unsaved = false;
+  steps.forEach((step, i) => {
+    const name = `${step.tool}.${step.operation}`;
+    if (unsaved && DISCARDING.has(name)) {
+      throw new UserError(
+        `step ${i + 1} (${name}) rejected, nothing applied: it would discard unsaved edits of a file-bound document; use a separate call`
+      );
+    }
+    const next = boundAfter(bound, step);
+    // loading, and the save that binds, leave the document equal to its file
+    const inSync = name === 'document.load_from_file' || (next && !bound);
+    unsaved = next && !inSync && (unsaved || isMutating(documentId, step));
+    bound = next;
+  });
 }
 
 /** The end-of-sequence auto-save does this; writing now would survive a later failure */
@@ -428,6 +447,7 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
     const rollback = atomic ? captureRollback(documentId, operations) : null;
     const results: Array<{ step: number; tool: string; operation: string; result: string }> = [];
     const unmapped = new Set<string>();
+    const written: string[] = []; // files a rollback does not restore
 
     const runStep = async (i: number) => {
       const op = operations[i];
@@ -440,13 +460,17 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
         if (m) stepParams = m;
         else unmapped.add(`${op.tool}.${op.operation}`);
       }
-      const result = isDeferredSave(documentId, { ...op, params: stepParams })
+      const deferred = isDeferredSave(documentId, { ...op, params: stepParams });
+      const result = deferred
         ? { content: [{ text: `"${documentId}" is saved when the sequence ends` }] }
         : await toolGroup.handler({
             ...stepParams,
             documentId,
             operation: op.operation
           } as never);
+      if (!deferred && op.tool === 'document' && op.operation === 'save_to_file') {
+        written.push(String(stepParams.filePath));
+      }
       results.push({
         step: i + 1,
         tool: op.tool,
@@ -462,8 +486,9 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
       rollback?.();
       const failed = results.length + 1;
       if (atomic) {
+        const kept = written.length ? `; still written: ${written.join(', ')}` : '';
         throw new UserError(
-          `Sequence rolled back at step ${failed}: ${errorMessage(error)} (clipboard not restored; rev advanced)`
+          `Sequence rolled back at step ${failed}: ${errorMessage(error)} (clipboard not restored; rev advanced${kept})`
         );
       }
       const completedSteps =
@@ -480,7 +505,9 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
 
     const lines = mapped
       ? results.map((r) =>
-          READ_OPS.test(r.operation) ? `${r.step} ok: ${r.result}` : `${r.step} ok`
+          READ_OPS.test(r.operation) || r.result.includes('not auto-saved')
+            ? `${r.step} ok: ${r.result}`
+            : `${r.step} ok`
         )
       : results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`);
     const note = unmapped.size ? `\nunmapped: ${[...unmapped].join(', ')}` : '';

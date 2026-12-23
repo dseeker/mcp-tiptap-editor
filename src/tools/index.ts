@@ -5,6 +5,7 @@ import { confirmWithUser, type Confirmation } from '../elicitation.js';
 import log from '../utils/logger.js';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import {
+  acquireLock,
   adaptArgs,
   boundPath,
   captureFileState,
@@ -109,14 +110,24 @@ const documentState = (documentId: string): string | null =>
     ? `${tiptapClient.getRevision(documentId)}:${tiptapClient.getContentHash(documentId)}`
     : null;
 
-/** Asks the user; other calls may run meanwhile, so an answer about an outdated document is void */
+interface Lock {
+  release: () => void;
+}
+
+/** Asks the user; other calls run meanwhile, so an answer about an outdated document is void */
 async function confirmUnchanged(
   documentId: string,
   confirmation: Confirmation,
-  refresh: () => void
+  refresh: () => void,
+  lock: Lock
 ): Promise<void> {
   const asked = documentState(documentId);
-  await confirmWithUser(confirmation);
+  lock.release();
+  try {
+    await confirmWithUser(confirmation);
+  } finally {
+    lock.release = await acquireLock();
+  }
   refresh();
   if (documentState(documentId) === asked) return;
   confirmation.onRefused();
@@ -172,12 +183,21 @@ function autosaveScope(args: Record<string, unknown>) {
   return {
     save: () => saveBound(ids().filter((id) => open.find((d) => d.id === id)?.before !== tree(id))),
     rollback: (): boolean => {
-      const added = ids().filter((id) => !open.some((d) => d.id === id) && boundPath(id));
-      const changed = open.filter((d) => documentExists(d.id) && d.before !== tree(d.id));
-      if (!open.some((d) => d.bound) && added.length === 0) return false;
+      // bound during the call: the file is the only state known to be saved
+      const newlyBound = ids().filter(
+        (id) => boundPath(id) && !open.some((d) => d.id === id && d.bound)
+      );
+      const changed = open.filter(
+        (d) => !newlyBound.includes(d.id) && documentExists(d.id) && d.before !== tree(d.id)
+      );
+      if (!open.some((d) => d.bound) && newlyBound.length === 0) return false;
       changed.forEach((d) => d.restore.forEach((restore) => restore()));
-      added.forEach(discardUnsaved);
-      return changed.length > 0;
+      const discarded = newlyBound.filter((id) => {
+        const edited = tree(id);
+        discardUnsaved(id);
+        return !edited.eq(tree(id)) && open.some((d) => d.id === id);
+      });
+      return changed.length + discarded.length > 0;
     }
   };
 }
@@ -200,7 +220,8 @@ export function wrapHandler(
   const run = async (
     rawArgs: Record<string, unknown>,
     notes: string[],
-    rest: unknown[]
+    rest: unknown[],
+    lock: Lock
   ): Promise<unknown> => {
     const refresh = () => refreshAll(adaptArgs(rawArgs), notes);
     refresh();
@@ -209,7 +230,10 @@ export function wrapHandler(
     const documentId = args.documentId as string;
     const tracked = checkPreconditions(documentId, expect as Expect);
     const pending = confirmation?.(args as never);
-    if (pending) await confirmUnchanged(documentId, pending, refresh);
+    if (pending) {
+      await confirmUnchanged(documentId, pending, refresh, lock);
+      checkPreconditions(documentId, expect as Expect);
+    }
     const before = tracked ? tiptapClient.getRevision(documentId) : 0;
     const linesBefore = tracked ? tiptapClient.getLineCount(documentId) : 0;
     const textBefore = tracked ? textAtCurrentRev(documentId) : '';
@@ -259,7 +283,7 @@ export function wrapHandler(
       const message = error instanceof Error ? error.message : String(error);
       const lines = [
         message,
-        rolledBack && '[call failed: changes rolled back, no file written]',
+        rolledBack && '[call failed: changes rolled back, not auto-saved]',
         footer
       ];
       throw new UserError(lines.filter(Boolean).join('\n'));
@@ -271,12 +295,15 @@ export function wrapHandler(
 
   return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
     const notes: string[] = [];
+    const lock: Lock = { release: await acquireLock() };
     try {
-      return appendNotes(await run(rawArgs ?? {}, notes, rest), notes);
+      return appendNotes(await run(rawArgs ?? {}, notes, rest, lock), notes);
     } catch (error) {
       if (!notes.length) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new UserError([message, ...notes].join('\n'));
+    } finally {
+      lock.release();
     }
   };
 }

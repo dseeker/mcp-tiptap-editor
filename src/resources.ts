@@ -3,6 +3,7 @@ import type { FastMCP } from 'fastmcp';
 import { tiptapClient } from './tiptap/client.js';
 import { buildOutline } from './tools/navigate.js';
 import { sectionText } from './tools/section.js';
+import { acquireLock, refreshForResource } from './tools/document.js';
 
 const DOC_URI = 'tiptap://doc/{documentId}';
 const MAX_CHARS = 20_000;
@@ -42,6 +43,17 @@ const pathArg = {
   required: true
 };
 
+/** Reads like a tool call does: between other calls, after picking up external file changes */
+async function fresh(documentId: string, read: (id: string) => string): Promise<{ text: string }> {
+  const release = await acquireLock();
+  try {
+    if (tiptapClient.listDocuments().includes(documentId)) refreshForResource(documentId);
+    return { text: read(documentId) };
+  } finally {
+    release();
+  }
+}
+
 export function registerResources(server: FastMCP): void {
   server.addResource({
     uri: 'tiptap://documents',
@@ -58,9 +70,8 @@ export function registerResources(server: FastMCP): void {
     description: 'Body of one section, without its heading line',
     mimeType: 'text/markdown',
     arguments: [documentIdArg, pathArg],
-    load: async (args: TemplateArgs) => ({
-      text: capped(sectionText(asText(args.documentId), asText(args.path), true))
-    })
+    load: (args: TemplateArgs) =>
+      fresh(asText(args.documentId), (id) => capped(sectionText(id, asText(args.path), true)))
   });
   server.addResourceTemplate({
     uriTemplate: `${DOC_URI}/outline`,
@@ -68,7 +79,7 @@ export function registerResources(server: FastMCP): void {
     description: 'Heading map with line numbers, word counts and hashes',
     mimeType: 'text/plain',
     arguments: [documentIdArg],
-    load: async (args: TemplateArgs) => ({ text: buildOutline(asText(args.documentId)) })
+    load: (args: TemplateArgs) => fresh(asText(args.documentId), buildOutline)
   });
   server.addResourceTemplate({
     uriTemplate: DOC_URI,
@@ -76,8 +87,7 @@ export function registerResources(server: FastMCP): void {
     description: 'Full text of an open document',
     mimeType: 'text/markdown',
     arguments: [documentIdArg],
-    load: async (args: TemplateArgs) => ({
-      text: capped(tiptapClient.getContent(asText(args.documentId), 'text'))
-    })
+    load: (args: TemplateArgs) =>
+      fresh(asText(args.documentId), (id) => capped(tiptapClient.getContent(id, 'text')))
   });
 }

@@ -11,7 +11,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
-import { clearRevHistory, findSnapshotText } from './rev-history.js';
+import { clearRevHistory, findSnapshotText, recordSnapshot } from './rev-history.js';
 import { requireParams, type RequiredParams } from './validate.js';
 import {
   assertWritableTarget,
@@ -165,6 +165,19 @@ function assertUnchangedOnDisk(documentId: string, safePath: string): void {
 
 // Auto-save (write-through). wrapHandler drives it: refresh before a call, commit or roll back after.
 
+let lockTail: Promise<void> = Promise.resolve();
+
+/**
+ * Waits for exclusive use of the documents and returns the release. Calls run concurrently, and a
+ * rollback or save must never see another call's half-done edits.
+ */
+export function acquireLock(): Promise<() => void> {
+  const previous = lockTail;
+  let release!: () => void;
+  lockTail = new Promise<void>((resolve) => (release = resolve));
+  return previous.then(() => release);
+}
+
 export const autosaveEnabled = (): boolean =>
   process.env.TIPTAP_AUTOSAVE?.trim().toLowerCase() !== 'off';
 
@@ -203,13 +216,31 @@ function externalContent(documentId: string, safePath: string): string | null {
 
 function reloadFrom(documentId: string, safePath: string, raw: string): void {
   const { text, encoding } = decodeFileText(raw);
+  // so `changes` can still diff against the rev the caller saw last
+  const rev = tiptapClient.getRevision(documentId);
+  recordSnapshot(documentId, rev, tiptapClient.getContent(documentId, 'text'));
   tiptapClient.reloadDocument(documentId, text);
   encodingByDoc.set(documentId, encoding);
   recordFile(documentId, safePath);
 }
 
+/** Reload notes from resource reads, which the next tool call still has to report */
+const unreported = new Map<string, string>();
+onDocumentLifecycle((_event, documentId) => unreported.delete(documentId));
+
+export function refreshForResource(documentId: string): void {
+  const note = refreshFromDisk(documentId);
+  if (note) unreported.set(documentId, note);
+}
+
 /** Picks up external changes to a bound file; returns what to tell the caller, or null */
 export function refreshFromDisk(documentId: string): string | null {
+  const earlier = unreported.get(documentId) ?? null;
+  unreported.delete(documentId);
+  return reloadIfChanged(documentId) ?? earlier;
+}
+
+function reloadIfChanged(documentId: string): string | null {
   const safePath = boundPath(documentId);
   if (!safePath) return null;
   try {
@@ -254,11 +285,24 @@ function pendingSave(documentId: string): PendingSave | null {
   return { documentId, path: safePath, content, previous };
 }
 
+/** Two documents bound to one file would overwrite each other's edits */
+function assertOneSavePerFile(pending: PendingSave[]): void {
+  for (const save of pending) {
+    const other = pending.find((p) => p.path === save.path && p.content !== save.content);
+    if (other) {
+      throw new Error(
+        `"${save.documentId}" and "${other.documentId}" are both bound to ${save.path}`
+      );
+    }
+  }
+}
+
 /** One atomic write per changed bound document; all or none */
 export function saveBound(documentIds: string[]): void {
   const written: PendingSave[] = [];
   try {
     const pending = documentIds.map(pendingSave).filter((p): p is PendingSave => p !== null);
+    assertOneSavePerFile(pending);
     for (const save of pending) {
       saveFileContent(save.path, save.content, true);
       written.push(save);
@@ -401,9 +445,15 @@ function setContentOp(documentId: string, content: string, format: 'text' | 'htm
   if (!tiptapClient.listDocuments().includes(documentId)) {
     throw new UserError(`Document "${documentId}" not found`);
   }
+  const bound = format === 'text' ? undefined : boundPath(documentId);
   tiptapClient.setContent(documentId, content, format);
   tiptapClient.resetBaseline(documentId);
-  return textResult(`Set content of "${documentId}" (${format} format)`);
+  // the text auto-save would strip the markup and links from the file
+  if (bound) boundByDoc.delete(documentId);
+  const note = bound
+    ? `; not auto-saved any more: ${bound} is unchanged (save_to_file with format "${format}" and overwrite: true writes it)`
+    : '';
+  return textResult(`Set content of "${documentId}" (${format} format)${note}`);
 }
 
 function textResult(text: string) {
@@ -661,7 +711,7 @@ export const documentTool = {
   name: 'document',
   description: `Documents and file I/O.
 Loaded/saved files auto-save on edit and reload if changed (TIPTAP_AUTOSAVE=off).
-load_from_file: max 5 MiB. list_files: .md/.txt/.html/.json files under the allowed roots (list = open docs).
+load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json files under the allowed roots (list = open docs).
 save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/; refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; page with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.
@@ -689,6 +739,13 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           const content = loadFileContent(filePath);
 
           const { text, encoding } = decodeFileText(content);
+          const previousFile =
+            boundByDoc.get(documentId) ?? sourceByDoc.get(documentId)?.path ?? null;
+          // checkpoints of another file must not be revertible into (and saved to) this one
+          if (previousFile !== resolveSafePath(filePath)) {
+            clearCheckpoints(documentId);
+            clearRevHistory(documentId);
+          }
           // New docs start with the file text so undo cannot revert past the load
           if (tiptapClient.listDocuments().includes(documentId)) {
             // auto-save: an undo past the load would write the old text into this file

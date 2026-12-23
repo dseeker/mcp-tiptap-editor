@@ -31,7 +31,7 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ROOTS_ENV = 'TIPTAP_ALLOWED_ROOTS';
 const ALLOWED_EXTENSIONS_ENV = 'TIPTAP_ALLOWED_EXTENSIONS';
 /** The formats save_to_file produces: text/markdown, html and json */
-const DEFAULT_EXTENSIONS = ['.md', '.markdown', '.txt', '.html', '.htm', '.json'];
+const DEFAULT_EXTENSIONS = ['.md', '.mdx', '.markdown', '.txt', '.html', '.htm', '.json'];
 
 function canonicalize(target: string): string {
   return existsSync(target) ? realpathSync(target) : path.resolve(target);

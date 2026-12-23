@@ -106,7 +106,7 @@ All grouped tools follow this pattern. The tool name is the MCP tool you call; t
 <summary><b>document</b> - Document Management (12 operations)</summary>
 
 - **load_from_file**: Load document from filesystem (`documentId` defaults to the file name)
-- **list_files**: List loadable `.md`/`.markdown`/`.txt`/`.html`/`.htm`/`.json` files under the allowed roots
+- **list_files**: List loadable `.md`/`.mdx`/`.markdown`/`.txt`/`.html`/`.htm`/`.json` files under the allowed roots
 - **save_to_file**: Save document to filesystem. Text round-trips byte-exact: indentation, space runs, tabs and trailing spaces are kept (one paragraph per line, no HTML parsing). A UTF-8 BOM is stripped on load and a CRLF file (every break `\r\n`) is normalized to `\n` in memory; both are restored on text save. Mixed line endings are kept as-is (stray `\r` stays in the line). A final newline is kept as a trailing empty line, so its presence or absence round-trips.
 - **get_content**: Retrieve content (text/html/json format)
 - **get_info**: Get statistics (lines, words, characters)
@@ -416,7 +416,7 @@ Before each call the bound file is checked by modification time and size. If it 
 |---|---|---|
 | `TIPTAP_AUTOSAVE` | on | `off`: nothing is written or reloaded except by `save_to_file` / `load_from_file` |
 | `TIPTAP_ALLOWED_ROOTS` | working directory | directories files may be read and written in (path-list separator) |
-| `TIPTAP_ALLOWED_EXTENSIONS` | none | writable extensions beyond `.md .markdown .txt .html .htm .json` |
+| `TIPTAP_ALLOWED_EXTENSIONS` | none | writable extensions beyond `.md .mdx .markdown .txt .html .htm .json` |
 | `TIPTAP_MAX_DOCUMENTS` | 50 | open documents |
 | `TIPTAP_MAX_DOCUMENT_BYTES` | 5 MiB | size of one document |
 | `TIPTAP_MAX_CHECKPOINT_BYTES` | 100 MiB | checkpoint memory |

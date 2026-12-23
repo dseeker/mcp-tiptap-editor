@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { toolRegistry, wrapHandler } from '../tools/index';
 import { tiptapClient } from '../tiptap/client';
 import * as safePath from '../utils/safe-path';
+import { registerResources } from '../resources';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const dir = join(ROOT, 'src/test/tmp-autosave');
@@ -350,4 +351,123 @@ describe('stdio e2e', () => {
     },
     30000
   );
+});
+
+describe('auto-save review regressions', () => {
+  beforeEach(async () => {
+    delete process.env.TIPTAP_AUTOSAVE;
+    setup();
+    await load();
+  });
+  afterEach(teardown);
+
+  const doc = (operation: string, extra: Record<string, unknown> = {}) =>
+    call('document', { operation, documentId: 'a', ...extra });
+
+  test('a failing call does not roll back a concurrent edit', async () => {
+    const [failed, ok] = await Promise.allSettled([
+      call('edit', { operation: 'delete_lines', documentId: 'a', startLine: 99, endLine: 99 }),
+      insert('KEEP')
+    ]);
+    expect([failed.status, ok.status]).toEqual(['rejected', 'fulfilled']);
+    expect(text()).toBe('KEEP' + ORIGINAL);
+    expect(read()).toBe('KEEP' + ORIGINAL);
+  });
+
+  test('loading another file drops the checkpoints of the previous one', async () => {
+    writeFileSync(other, 'BBB\n');
+    await history('checkpoint', { name: 'c' });
+    await load('a', other);
+    await expect(history('revert', { name: 'c' })).rejects.toThrow('Unknown checkpoint');
+    expect(read(other)).toBe('BBB\n');
+  });
+
+  test('reloading the same file keeps its checkpoints', async () => {
+    await history('checkpoint', { name: 'c' });
+    await load();
+    expect(await history('list_checkpoints')).toContain('c');
+  });
+
+  test.each(['single', 'mapped'])('set_content html unbinds and says so (%s)', async (how) => {
+    const content = '<p><a href="u">link</a></p>';
+    const params = { content, format: 'html' };
+    const out =
+      how === 'single'
+        ? await doc('set_content', params)
+        : await sequence([step('document', 'set_content', params)], { mode: 'mapped' });
+    expect(out).toContain('not auto-saved');
+    expect(read()).toBe(ORIGINAL);
+  });
+
+  test('two documents on one file cannot overwrite each other', async () => {
+    writeFileSync(file, '# A\n\nbody\n\n# B\n\nb\n');
+    await load();
+    await load('a2');
+    const move = call('section', {
+      operation: 'move',
+      documentId: 'a',
+      toDocumentId: 'a2',
+      path: 'A',
+      atEnd: true
+    });
+    await expect(move).rejects.toThrow('both bound');
+    expect(read()).toBe('# A\n\nbody\n\n# B\n\nb\n');
+    expect(text()).toBe(read());
+  });
+
+  test('a document loaded mid-sequence may not drop its edits', async () => {
+    tiptapClient.deleteDocument('a');
+    const steps = [step('document', 'load_from_file', { filePath: file }), insertStep];
+    await expect(sequence([...steps, step('document', 'delete')])).rejects.toThrow(
+      'rejected, nothing applied'
+    );
+    expect(tiptapClient.listDocuments()).toEqual([]);
+  });
+
+  test('a document bound mid-sequence matches its file after a failure', async () => {
+    await call('document', { operation: 'create', documentId: 'n', content: 'new' });
+    const save = step('document', 'save_to_file', { filePath: other });
+    const run = call('execute_sequence', {
+      documentId: 'n',
+      operations: [save, insertStep, badStep]
+    });
+    await expect(run).rejects.toThrow('changes rolled back');
+    expect(text('n')).toBe('new');
+    expect(read(other)).toBe('new');
+  });
+
+  test('an atomic rollback names the copies it leaves written', async () => {
+    const save = step('document', 'save_to_file', { filePath: other });
+    const run = sequence([insertStep, save, badStep], { atomic: true });
+    await expect(run).rejects.toThrow(`still written: ${other}`);
+    expect(read()).toBe(ORIGINAL);
+  });
+
+  test('.mdx files are auto-saved', async () => {
+    const mdx = join(dir, 'c.mdx');
+    writeFileSync(mdx, 'one\n');
+    expect(await load('m', mdx)).not.toContain('not auto-saved');
+    await insert('X', 'm');
+    expect(read(mdx)).toBe('Xone\n');
+  });
+
+  test('changes still works for the last rev after an external reload', async () => {
+    const rev = /\[rev (\d+)/.exec(await insert('X'))![1];
+    writeFileSync(file, 'NEW EXTERNAL\n');
+    const out = await doc('changes', { sinceRev: Number(rev) });
+    expect(out).toContain('+L1 NEW EXTERNAL');
+  });
+
+  test('resources reload an externally changed file, and the next call says so', async () => {
+    const loads: Array<(args: unknown) => Promise<{ text: string }>> = [];
+    registerResources({
+      addResource: () => {},
+      addResourceTemplate: (t: { load: (typeof loads)[number] }) => loads.push(t.load)
+    } as never);
+    writeFileSync(file, '# H\nNEW EXTERNAL\n');
+    const results = await Promise.all(loads.map((l) => l({ documentId: 'a', path: 'H' })));
+    results.forEach((r) => expect(r.text).not.toContain('one'));
+    expect(results[2].text).toContain('NEW EXTERNAL');
+    expect(await doc('get_content')).toContain('[reloaded "a"');
+  });
 });
