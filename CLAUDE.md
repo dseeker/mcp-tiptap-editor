@@ -84,7 +84,7 @@ npm start      # Standard run
 
 ## Environment Configuration
 
-No environment variables required for local operation. The server runs entirely locally via STDIO.
+No environment variables are required; optional ones are listed in README "Configuration and limits". The server runs entirely locally via STDIO.
 
 ## Testing Strategy
 
@@ -154,13 +154,13 @@ All tool handlers catch errors and return user-friendly messages.
 ## Important Notes
 
 - **STDIO only**: stdout carries JSON-RPC. Never write to stdout (`console.log`); use stderr.
-- **Stateful**: documents live in memory until deleted. Disk access only via `document.load`/`save`.
-- **Line model**: content is one paragraph per line. Markdown is plain text, not real TipTap nodes (see ROADMAP in README).
-- **Single process**: shared in-memory Map, no locking, no limits on doc count/size yet.
+- **Stateful**: documents live in memory until deleted. File-bound documents (loaded, or saved as text) are auto-saved after each mutating call and reloaded if the file changed (`TIPTAP_AUTOSAVE=off` disables); see README.
+- **Line model**: content is one paragraph per line. Markdown is plain text, not real TipTap nodes (see HANDOFF.md).
+- **Single process**: shared in-memory Map; tool calls are serialised; document count and size are limited (README).
 
 ## Roadmap
 
-Single source of truth: README "Roadmap" section (phases P0-P3). Update it there, not here.
+Single source of truth: `HANDOFF.md` (open tasks and decisions). The README carries only a short summary. `CHANGELOG.md` is written by semantic-release; do not edit it.
 
 # Important Instruction Reminders
 
