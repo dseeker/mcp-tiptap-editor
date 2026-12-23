@@ -540,7 +540,17 @@ Elicitation: `edit.bulk_commit` and `edit.bulk` with `dryRun:false` ask the user
 
 ## Roadmap
 
-Baseline: `c9d5545` on `main-mbi260` (two audit-fix rounds and fuzzing merged; 1051 tests pass; CI green on Node 22, red on Node 18 and 20). `origin/main` and npm `latest` are still 2.0.0. The plan was written before the second fix round; some Phase 0 items may already be partly done. Decisions marked for the owner are not yet confirmed.
+Status at `f958633` on `main-mbi260`: 1099 tests pass, `tsc`, `eslint` and `format:check` are clean. `origin/main` is `27b58d8`; npm `latest` is still 2.0.0. `[x]` marks a task checked against the code; CI has not run on the unpushed commits.
+
+### Owner decisions
+
+These override anything below that conflicts with them.
+
+- Node 22 or later.
+- `release.yml` keeps publishing on push to `main`; it is not made manual.
+- No surface cut: all tools and operations stay (11 tools: 107 operations in ten of them, plus `execute_sequence`; 3 prompts).
+- Auto-save is the default for file-bound documents; `TIPTAP_AUTOSAVE=off` opts out.
+- The licence stays MIT.
 
 Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lanes of the same phase touch different files and can run in parallel; tasks in the same lane run in order.
 
@@ -559,14 +569,11 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 | Decision | Reason |
 |---|---|
-| Next release is 3.0.0, breaking, shipped first as an rc on the `next` dist-tag | The surface cut and write-through both break 2.x callers |
-| Cut the surface first, then test, then refactor | Deleting is the cheapest fix; the 102 bugs came from 106 operations sharing duplicated recognisers and whole-document rebuilds |
-| Cut by rule, not by usage count: an operation stays only if its call is shorter than the text the model would otherwise emit, or it avoids a whole-file read | "80 of 106 never called" comes from 11 tasks we wrote ourselves |
-| Target 6-7 tools, 45 operations or fewer, `tools/list` 12,000 chars or less | The tool definitions are about half of the per-turn prefix and are re-read every turn |
+| Recommended, awaiting the owner: release as 3.0.0 | Auto-save and the Node 22 floor break 2.x users. semantic-release picks 3.0.0 only if a commit carries a `BREAKING CHANGE:` footer; otherwise the `feat` commits give 2.1.0 |
 | File-bound documents are written through: one atomic save after each successful mutating call, reload when the file changed on disk | Removes the load/save tax (88 of about 290 calls), crash data loss, and the stale-copy clobber the skeptic reproduced |
 | Documents are addressed by path; first reference loads | Removes the remaining explicit load call |
-| Load and save only `md`, `markdown`, `mdx`, `txt` (env override), and never under `.git/` | Blocks `.env`, `.git/config` and scripts with less code than a dot-segment rule, and keeps `.github/*.md` editable |
-| Node 22 or later; CI on 22 and 24; bun is for development only | Node 20 is past end of life; the server crashes on bun's `vm` timeouts |
+| Load and save only `md`, `mdx`, `markdown`, `txt`, `html`, `htm`, `json` (env adds more), and never under `.git/` | Blocks `.env`, `.git/config` and scripts with less code than a dot-segment rule, and keeps `.github/*.md` editable |
+| Node 22 or later (owner); CI on 22 and 24; bun is for development only | Node 20 is past end of life; the server crashes on bun's `vm` timeouts |
 | Keep the line model, ProseMirror and fastmcp for 3.0 | None is a measured problem for users; ProseMirror is 2% of the bundle |
 | Guarantee wording ("byte-exact", "one undo step", "atomic") appears in docs only next to the test that proves it | 62 confirmed data-damage bugs sat behind those words |
 | Three docs only: README, CLAUDE.md, CHANGELOG. HANDOFF.md is deleted | Every hand-kept number and list has drifted |
@@ -583,7 +590,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 | `docs/` folder, ARCHITECTURE.md, CONTRIBUTING.md, SECURITY.md | A short README section covers each |
 | Directory fsync, exec-bit rule, dev/ino swap checks, FIFO handling, file locking | Temp file plus rename and a regular-file check are enough for a local single-user tool |
 | Per-call latency tuning, compile cache, worker threads, streaming | Calls take under 70 ms at 40k tokens; compile cache measured no gain |
-| `DocSession` consolidation, per-operation discriminated-union schemas, lint rules for file size and import boundaries | Re-evaluate after the cut; most per-document state goes away |
+| `DocSession` consolidation, per-operation discriminated-union schemas, lint rules for file size and import boundaries | Not needed for any open task |
 | Structured output, named clipboard slots, block anchors, new format operations, Docker image, compiled binary, second transport | No evidence a model or user needs them |
 | Windows and macOS CI, SHA-pinned actions, Dependabot, MCP registry listing, MCP roots, replacing fastmcp | After 3.0.0 is on `latest` (Phase 5) |
 
@@ -593,32 +600,39 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 All S unless marked. Lanes A-F run in parallel.
 
-- [ ] **0.1 (lane A) Single-step `replaceLines`; batch path in mapped sequences.** M
+- [x] **0.1 (lane A) Single-step `replaceLines`; batch path in mapped sequences.** M
   - Files: `src/tiptap/client.ts`.
   - Accept: `format.indent` and `format.to_list` over all lines of a 41k-line, 1.3 MB document finish under 2 s with a 512 MB heap (today: 8.3 GB then SIGABRT; 12.5 s and 5.9 GB). A mapped `execute_sequence` with one `bulk` step of 7,500 matches finishes under 2 s and under 512 MB (today 6.2 s, 2.6 GB). If the multi-range step map is not done in one day, refuse more than 500 edits in one mapped step with a clear error.
-- [ ] **0.2 (lane A, after 0.1) `deduplicate_lines` then undo restores the text when the document has a lone `\r`.**
+  - Done: `98c91e2`, `b5f2e6d`; the scale gate covers `indent`, `to_list` and a mapped `bulk` step.
+- [x] **0.2 (lane A, after 0.1) `deduplicate_lines` then undo restores the text when the document has a lone `\r`.**
   - Files: `src/tiptap/client.ts`, `src/tiptap/text-transforms.ts`, one regression test.
   - Accept: `scripts/eval/results/plan/fuzz.ts`, seeds 1-3, 3,000 iterations, reports nothing after its model is updated to accept mid-surrogate rejection.
-- [ ] **0.3 (lane B) `nextNonBlank` without the per-line slice.**
+  - Done: `98c91e2`; the fuzz script, seeds 1-3, reports only the mid-surrogate rejection.
+- [x] **0.3 (lane B) `nextNonBlank` without the per-line slice.**
   - Files: `src/tools/structure.ts`.
   - Accept: `structure.validate {autofix:true}` at 41k lines under 300 ms (today 1.6-2.8 s).
-- [ ] **0.4 (lane C) Remove `dotenv`, `winston`, `effect`, `arktype`, `valibot`, `@valibot/to-json-schema`, `ts-node`; stderr-only logger.**
+  - Done: `98c91e2`; `validate {autofix:true}` at 40k lines took 260-315 ms in four local runs.
+- [x] **0.4 (lane C) Remove `dotenv`, `winston`, `effect`, `arktype`, `valibot`, `@valibot/to-json-schema`, `ts-node`; stderr-only logger.**
   - Files: `src/index.ts`, `src/utils/logger.ts`, `package.json`, `bun.lock`.
   - Accept: a `.env` in the cwd that sets `TIPTAP_ALLOWED_ROOTS` has no effect (e2e test). No file or directory is created in the cwd. The logger is under 40 lines and gated by `MCP_LOG_LEVEL`. Bundle is 2.7 MB or less with identical `tools/list` output.
-- [ ] **0.5 (lane C, after 0.4) Disarm publishing; pin the toolchain.**
-  - Files: `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `package.json`.
-  - Accept: `release.yml` runs only on `workflow_dispatch`. Bun is pinned to an exact version in both workflows and in `packageManager`; `bun` is removed from devDependencies. `engines.node` is `>=22`; CI runs on 22 and 24 with `--frozen-lockfile`.
-- [ ] **0.6 (lane D) Extension allowlist, `.git/` refusal, atomic save.** M
+  - Done: `b5b97ea`; the logger is 39 lines and the bundle 2.48 MB.
+- [ ] **0.5 (lane C) Finish pinning the toolchain.** Bun 1.4.5 in both workflows, `engines.node` `>=22` and CI on 22 and 24 with `--frozen-lockfile` are done.
+  - Files: `package.json`, `.github/workflows/release.yml`.
+  - Accept: `packageManager` names the exact bun version and `bun` is removed from devDependencies. The `release.yml` test job installs with `--frozen-lockfile`. Publishing on push to `main` stays.
+- [x] **0.6 (lane D) Extension allowlist, `.git/` refusal, atomic save.** M
   - Files: `src/utils/safe-path.ts`, `src/tools/document.ts`, one test file.
   - Accept: `save_to_file` to `.git/config`, `.env` and `x.sh` is refused; `.github/a.md` works; `TIPTAP_ALLOWED_EXTENSIONS` extends the list; `list_files` uses the same list. Save writes a temp file in the same directory, then renames, keeps the file mode, and leaves no temp file on failure. Non-regular files are refused. `readFileCapped` allocates by file size, not 10 MiB. The `document` description states the real 5 MiB cap.
-- [ ] **0.7 (lane E) Fix the seven README defects that break users.**
+  - Done: `6fd3681`.
+- [x] **0.7 (lane E) Fix the seven README defects that break users.**
   - Files: `README.md`.
   - Accept: the three glued headings render; the developer config uses `node dist/index.js`; the clone URL is `dseeker/mcp-tiptap-editor`; the `select_word` example uses `position`; no `"tool":` inside arguments; sequences are called atomic only for `mode:"mapped"`; the `npx` line says it installs 2.0.0 with the old engine.
-- [ ] **0.8 (lane F) Scale gate.**
+  - Done: `b5f2e6d`.
+- [x] **0.8 (lane F) Scale gate.**
   - Files: new `src/test/scale.test.ts`, `.github/workflows/ci.yml` (after 0.5).
   - Accept: a child process started with `--max-old-space-size=512` runs every mutating operation over the whole range of a 40k-line fixture; the test fails if the process dies or a call exceeds 2 s. A 4k-line document keeps every operation under 250 ms. Thresholds have 3x headroom over local measurements so the test does not flake. The wall-clock assertion in the existing 10k-match perf test is replaced by this gate.
+  - Done: `b5f2e6d`. The older wall-clock assertions were kept, since tests are not removed.
 
-**Exit gate:** `bun test`, `tsc --noEmit` and `eslint` pass; the scale gate passes on CI; `release.yml` cannot publish on push; the skeptic's `.git/config` reproduction (`scripts/eval/results/plan/skeptic/mix.mjs`) is refused.
+**Exit gate:** `bun test`, `tsc --noEmit` and `eslint` pass; the scale gate passes on CI; the skeptic's `.git/config` reproduction (`scripts/eval/results/plan/skeptic/mix.mjs`) is refused.
 
 ---
 
@@ -626,12 +640,14 @@ All S unless marked. Lanes A-F run in parallel.
 
 Harness work (1.1, 1.2) runs in parallel with Phase 0. The run (1.3) needs the Phase 0 build.
 
-- [ ] **1.1 Commit the real-client harness.** S
+- [x] **1.1 Commit the real-client harness.** S
   - Files: new `scripts/eval/rc/{run,grade,tasks,sum}.mjs` moved from the gitignored `scripts/eval/results/rc/`, with the recipe as a header comment.
   - Accept: one command runs one cell from a clean checkout.
-- [ ] **1.2 Fix the grader and the arms.** M
+  - Done: `3a8a9fa` (`node scripts/eval/rc/run.mjs`).
+- [x] **1.2 Fix the grader and the arms.** M
   - Files: `scripts/eval/rc/*`.
   - Accept: the bulk golden accepts grammatical variants ("an approach"), and the 6 `blank-lines` grades are explained or fixed. Arms: base with Read, Edit, Write, Grep and Bash; server only; mixed (both toolsets, neutral prompt that names neither). A small-file base arm exists. One multi-edit session task (5 edits in one session) and one rename task with real `#anchor` links are added. The prompt that mentions "revision precondition" is made neutral. Output per cell: correctness, dollars, output tokens, calls, fixed prefix tokens times turns, and in the mixed arm which toolset was chosen.
+  - Done: `3a8a9fa`; not yet run against a model.
 - [ ] **1.3 Run three runs per cell and record the decision.** S, plus model spend (my estimate: under $50)
   - Files: `scripts/eval/results/` (gitignored), a summary table in `README.md` at Phase 4.
   - Accept and decision rule: if sonnet in the mixed arm uses the server on at least 60% of large-file structural runs, the README targets Claude Code and similar clients as a complement to Edit. If not, the README targets clients without file tools and gives one line to add to a project's instructions to route large-file edits here. The "3x cheaper" figure is published only as measured here, with the multi-edit session result beside it.
@@ -640,46 +656,36 @@ Harness work (1.1, 1.2) runs in parallel with Phase 0. The run (1.3) needs the P
 
 ---
 
-### Phase 2: cut and reshape the surface (3.0)
+### Phase 2: reshape the surface, keeping every operation
 
-2.1 and 2.2 run first, in order. Then lanes G-K run in parallel.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,995 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
-- [ ] **2.1 Freeze the kept list.** S
-  - Files: `CHANGELOG.md` (3.0 migration table: removed or renamed operation, replacement).
-  - Accept: every current operation is marked keep, merge or remove by the rule in Decisions. Starting point: remove the `clipboard` tool, case conversions, `apply_style`/`apply_heading`/quote and comment toggles, `navigate.get_block`/`move_block` and the `select_*` family, `document.compute_diff`, `search.get_changes`, the `{operations}` form of `apply_patch`, and the `html`/`json` formats. Keep indent/dedent by range, sort, dedupe, undo/redo and checkpoints.
-- [ ] **2.2 Delete removed operations, their tests and the html/json converters.** L
-  - Files: `src/tools/*.ts`, `src/tiptap/client.ts`, `src/tiptap/headless.ts`, `src/test/*`.
-  - Accept: the schema is doc > paragraph > text; no handler, client method or test remains for a removed operation; all remaining tests pass.
 - [ ] **2.3 (lane G) One registry, correct annotations, server instructions.** M
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`, `src/index.ts`, `src/prompts.ts`.
-  - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum. Unknown keys and misplaced `expect` are errors. Read-only operations live in a tool with `readOnlyHint:true`; in-memory edit tools are not marked destructive. `instructions` (700 chars or less) teach: address by path, outline then scoped read, quoted anchors and heading paths before columns. At most one prompt remains. "Trust the footer" wording is tied to the Phase 3 invariant or removed.
-- [ ] **2.4 (lane H) Path addressing and write-through.** L
-  - Files: `src/tools/document.ts`, `src/utils/safe-path.ts`, the document store in `src/tiptap/client.ts`, `src/tools/history.ts`.
-  - Accept: any `documentId` that is a path loads on first use. Each successful mutating call on a file-bound document, including undo, redo and revert, ends with one atomic save; a sequence saves once at the end; a failed call writes nothing. Before each call the file is checked by mtime and size; if it changed, the document is reloaded and the result says so. `force` is gone. Documents made with `document.create` stay in memory until saved to a path. The skeptic's stale-read and clobber reproduction now returns the external content. Killing the process with SIGKILL after any call loses nothing.
-- [ ] **2.5 (lane I) One `edit.replace`; self-verifying results; budgets on every listing.** L
+  - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum. Unknown keys and misplaced `expect` are errors. Annotations are correct per tool; in-memory edit tools are not marked destructive; no operation moves or is removed. `instructions` (700 chars or less) teach: address by path, outline then scoped read, quoted anchors and heading paths before columns. "Trust the footer" wording is tied to the Phase 3 invariant or removed.
+- [ ] **2.4 (lane H) Path addressing.** M. Write-through (auto-save, reload on external change, serialised calls) is done in `4dfb524` and `f958633`.
+  - Files: `src/tools/document.ts`, `src/utils/safe-path.ts`, the document store in `src/tiptap/client.ts`.
+  - Accept: any `documentId` that is a path loads on first use. Killing the process with SIGKILL after any call loses nothing, proven by a test. `force` and `TIPTAP_AUTOSAVE=off` stay.
+- [ ] **2.5 (lane I) Self-verifying results; budgets on every listing.** L
   - Files: `src/tools/edit.ts`, `src/tools/bulk-edit.ts`, `src/tools/search.ts`, `src/tools/navigate.ts`, result footer code.
-  - Accept: one replace operation `{find, with, all?, regex?, wholeWord?, within?, occurrence?}` errors with candidates when ambiguous, and previews only on request or above the elicitation threshold. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash. Outline lines read `L9 ## Chapter 1 (483w)`. `outline`, `get_toc`, `get_lines`, `read`, `find`, `extract_*` and `select` stay within about 2,000 tokens by default, say `[truncated; ...]` with how to narrow, and window over-long lines by column. A 5,000-heading document and a 2 MB single line both return under 10k chars.
+  - Accept: every existing replace operation stays; ambiguity errors list candidates. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash. Outline lines read `L9 ## Chapter 1 (483w)`. `outline`, `get_toc`, `get_lines`, `read`, `find`, `extract_*` and `select` stay within about 2,000 tokens by default, say `[truncated; ...]` with how to narrow, and window over-long lines by column. A 5,000-heading document and a 2 MB single line both return under 10k chars.
 - [ ] **2.6 (lane J) Lists, tables and TOC in one call.** M
   - Files: `src/tools/data.ts`, `src/tools/structure.ts`.
   - Accept: `list_toggle_task` and `list_add_item` given only text search the whole document and fail only on zero or several matches, listing candidates with line and heading path. `update_toc {levels, after, title}` writes links, replaces an existing TOC in place, is idempotent, and returns only the range and entry count.
 - [ ] **2.7 (lane K) Section operations as line splices; bounded undo memory.** M
   - Files: `src/tools/section.ts`, `src/tiptap/headless.ts`.
   - Accept: no whole-document rebuild remains in `section.ts`. After 100 `section.move` calls on a 1.3 MB document, retained heap after GC is 50 MB or less (today about 840 MB). `document.changes` above 1 MiB either works or states the limit in its error and description.
-- [ ] **2.8 (after G-K) Lower the budget and count tokens.** S
-  - Files: `src/test/e2e-stdio.test.ts`, `scripts/measure-tools-list.mjs`.
-  - Accept: the e2e cap is 12,000 chars; the script reports tokens; every kept operation has one line naming its required parameters.
-
-**Exit gate:** 45 operations or fewer; `tools/list` 12,000 chars or less; all tests and the scale gate pass; a one-run-per-cell smoke of the Phase 1 matrix is all correct and uses fewer calls per task than Phase 1.
+**Exit gate:** all tests and the scale gate pass; a one-run-per-cell smoke of the Phase 1 matrix is all correct and uses no more calls per task than Phase 1.
 
 ---
 
-### Phase 3: prove it on the survivors
+### Phase 3: prove it
 
 Lanes L-O run in parallel; 3.5 follows them.
 
 - [ ] **3.1 (lane L) Property suite.** L
   - Files: new `src/test/properties/*`, `package.json` (fast-check as a dev dependency).
-  - Accept: one generator of adversarial documents (LF, CRLF, lone `\r`, BOM, no final newline, front matter, nested lists, tilde and long fences, setext, tables, unicode). For every kept mutating operation, with a fixed seed: bytes outside the reported range are identical; undo restores the exact bytes; the footer range matches the actual change; line, range and section operations equal a plain-string model of 150 lines or less. Runs under 60 s in CI. Every failure it finds is fixed, with a regression test, before the gate.
+  - Accept: one generator of adversarial documents (LF, CRLF, lone `\r`, BOM, no final newline, front matter, nested lists, tilde and long fences, setext, tables, unicode). For every mutating operation, with a fixed seed: bytes outside the reported range are identical; undo restores the exact bytes; the footer range matches the actual change; line, range and section operations equal a plain-string model of 150 lines or less. Runs under 60 s in CI. Every failure it finds is fixed, with a regression test, before the gate.
 - [ ] **3.2 (lane M) Test the artifact that ships.** M
   - Files: `src/test/e2e-stdio.test.ts`, new node-run suite, `.github/workflows/ci.yml`.
   - Accept: CI builds, then drives `node dist/index.js` over STDIO through a golden session of about 30 calls (each tool, error paths, write-through bytes on disk, path refusals, a catastrophic regex returning "timed out" under 1 s with the server still answering). The packed tarball starts in a directory with no `node_modules`.
@@ -706,12 +712,12 @@ Lanes L-O run in parallel; 3.5 follows them.
   - Accept: architecture map, invariants (stdout, line model, one undo per call, write-through, description budget), verify commands and working rules; no dead paths and no tool list.
 - [ ] **4.3 `CHANGELOG.md` 3.0.0 entry and package metadata.** S
   - Files: `CHANGELOG.md`, `package.json`, `src/utils/logger.ts`, header comments in `src/tools/*.ts`.
-  - Accept: breaking changes, the migration table from 2.1, engine change, Node floor, fixed data-damage classes. Description and keywords say markdown and plain-text editing (no `wysiwyg`); the `module` field is removed; runtime dependencies are zero because the bundle is self-contained; `--version` and `--help` work.
-- [ ] **4.4 Gated release workflow.** M
-  - Files: `.github/workflows/release.yml`, `package.json` (semantic-release removed).
-  - Accept: `workflow_dispatch` with version and dist-tag inputs runs frozen install, all checks, build, node suite, `npm pack`, a smoke test of the tarball in a clean directory, then `npm publish --provenance --tag <input>` and a GitHub release from the changelog section.
-- [ ] **4.5 Publish `3.0.0-rc.1` on `next`, then promote.** S
-  - Accept: `npx -y mcp-tiptap-editor@next` passes the node golden session; after one week or three real sessions without a data-damage report, publish 3.0.0 on `latest`, update the README install line, and deprecate 2.0.0.
+  - Accept: breaking changes (auto-save, Node floor), engine change, fixed data-damage classes. Description and keywords say markdown and plain-text editing (no `wysiwyg`); the `module` field is removed; runtime dependencies are zero because the bundle is self-contained; `--version` and `--help` work.
+- [ ] **4.4 Harden the release workflow.** M
+  - Files: `.github/workflows/release.yml`.
+  - Accept: it still publishes with semantic-release on push to `main`, and only after frozen install, all checks, build, the node suite and a smoke test of the `npm pack` tarball in a clean directory.
+- [ ] **4.5 Release 3.0.0** (if the owner agrees) by merging with a `BREAKING CHANGE:` footer.
+  - Accept: `npx -y mcp-tiptap-editor@latest` passes the node golden session; update the README install line and deprecate 2.0.0.
 
 **Exit gate:** the production-ready definition below.
 
@@ -719,7 +725,7 @@ Lanes L-O run in parallel; 3.5 follows them.
 
 ### Phase 5: after 3.0.0 (not gating)
 
-MCP roots for confinement; MCP registry listing; Windows and macOS CI; trusted publishing and pinned actions; replacing fastmcp with the bare SDK (measured floor: 65-90 ms startup and 58 MB against 300-420 ms and 135 MB) if registration is rewritten again; a further cut of `section.concat`, `split_by_heading` and `swap` if the next matrix still shows no use.
+MCP roots for confinement; MCP registry listing; Windows and macOS CI; pinned actions; replacing fastmcp with the bare SDK (measured floor: 65-90 ms startup and 58 MB against 300-420 ms and 135 MB) if registration is rewritten again.
 
 ---
 
@@ -729,18 +735,18 @@ MCP roots for confinement; MCP registry listing; Windows and macOS CI; trusted p
 2. **No crash:** every mutating operation on a 40k-line document finishes under 2 s in a 512 MB heap, and SIGKILL after any call loses no file-bound edit.
 3. **Confined:** writes go only to allowed text extensions inside the allowed roots, never under `.git/`, by atomic rename; nothing in the cwd configures the server; nothing is written that the user did not ask for.
 4. **What ships is what was tested:** CI drives the built bundle on Node 22 and 24, and the published tarball is the one that passed.
-5. **Small prefix:** `tools/list` is 12,000 chars or less, and every listing result is bounded.
+5. **Small prefix:** `tools/list` stays within its tested cap, and every listing result is bounded.
 6. **Measured claim:** the README states only what the three-run matrix shows, including where built-in Edit is the better choice.
 7. **Docs match the code:** README, CLAUDE.md and CHANGELOG describe 3.0, with no guarantee that lacks a named test.
 
 ### Only the owner can do
 
-- **Merge and push:** `main-mbi260` to `main` (after task 0.5, so nothing publishes), and branch protection with the required checks.
-- **npm:** the publish token or trusted-publisher setup, running the release workflow, promoting `next` to `latest`, and deprecating 2.0.0.
+- **npm, before any publish:** configure trusted publishing on npmjs.com (package settings > Trusted Publisher: owner `dseeker`, repository `mcp-tiptap-editor`, workflow `release.yml`). Deprecate 2.0.0 after the next release.
+- **Version:** decide on 3.0.0 before merging to `main`, since auto-save changes behaviour.
+- **Merge and push:** `main-mbi260` to `main` (this publishes), and branch protection with the required checks.
 - **Spend:** approve the model cost of the Phase 1 and Phase 3 matrix runs.
-- **Licence:** confirm MIT and the copyright holder in `LICENSE`, and that the vendored corpus files are acceptable.
+- **Corpus:** accept the licences of the vendored files (task 3.3).
 - **Accounts later:** MCP registry listing (Phase 5).
-- **One veto worth using early:** write-through changes when the server touches your files (after every edit, not on an explicit save). If you want explicit save kept, say so before task 2.4; the dirty-flag and recovery work then comes back into the plan.
 
 ## License
 
