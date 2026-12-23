@@ -78,5 +78,5 @@ jobs:
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # npm auth is trusted publishing (OIDC via id-token); no stored token.
         run: npx semantic-release
