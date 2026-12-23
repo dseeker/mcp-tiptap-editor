@@ -10,7 +10,7 @@ import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 
 // Import all grouped tools for execution
-import { documentTool, captureFileState } from './document.js';
+import { documentTool, captureFileState, boundPath, isBoundTarget } from './document.js';
 import { clipboardTool } from './clipboard.js';
 import { historyTool } from './history.js';
 import { editTool } from './edit.js';
@@ -351,6 +351,33 @@ function staleCommitStep(documentId: string, steps: Step[]): number {
   return steps.findIndex(isCommit) + 1;
 }
 
+/** A bound document is saved once, at the end: these would drop its edits before that */
+function assertSavable(documentId: string, steps: Step[]): void {
+  if (!boundPath(documentId)) return;
+  const firstEdit = steps.findIndex((step) => isMutating(documentId, step));
+  const i = steps.findIndex(
+    ({ tool, operation }, n) =>
+      firstEdit >= 0 &&
+      n > firstEdit &&
+      tool === 'document' &&
+      (operation === 'delete' || operation === 'load_from_file')
+  );
+  if (i < 0) return;
+  throw new UserError(
+    `step ${i + 1} (document.${steps[i].operation}) rejected, nothing applied: it would discard unsaved edits of a file-bound document; use a separate call`
+  );
+}
+
+/** The end-of-sequence auto-save does this; writing now would survive a later failure */
+function isDeferredSave(documentId: string, { tool, operation, params = {} }: Step): boolean {
+  return (
+    tool === 'document' &&
+    operation === 'save_to_file' &&
+    (params.format ?? 'text') === 'text' &&
+    isBoundTarget(documentId, params.filePath)
+  );
+}
+
 /** Judged on the current document; a step that is invalid now is left to fail (or not) in its turn */
 function stepConfirmation(documentId: string, step: Step): Confirmation | null {
   if (step.tool !== 'edit') return null;
@@ -365,7 +392,7 @@ function stepConfirmation(documentId: string, step: Step): Confirmation | null {
 export const sequenceTool = {
   name: 'execute_sequence',
   description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
-Default mode aborts on first error (document may be partially modified; use history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back).`,
+Default mode aborts on first error (may leave partial edits, except in auto-saved files; history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back).`,
 
   inputSchema,
 
@@ -397,6 +424,7 @@ Default mode aborts on first error (document may be partially modified; use hist
     const mapped = args.mode === 'mapped';
     const atomic = args.atomic ?? mapped;
     assertStepsValid(documentId, operations, { mapped, atomic });
+    assertSavable(documentId, operations);
     const rollback = atomic ? captureRollback(documentId, operations) : null;
     const results: Array<{ step: number; tool: string; operation: string; result: string }> = [];
     const unmapped = new Set<string>();
@@ -412,11 +440,13 @@ Default mode aborts on first error (document may be partially modified; use hist
         if (m) stepParams = m;
         else unmapped.add(`${op.tool}.${op.operation}`);
       }
-      const result = await toolGroup.handler({
-        ...stepParams,
-        documentId,
-        operation: op.operation
-      } as never);
+      const result = isDeferredSave(documentId, { ...op, params: stepParams })
+        ? { content: [{ text: `"${documentId}" is saved when the sequence ends` }] }
+        : await toolGroup.handler({
+            ...stepParams,
+            documentId,
+            operation: op.operation
+          } as never);
       results.push({
         step: i + 1,
         tool: op.tool,

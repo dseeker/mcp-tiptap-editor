@@ -406,6 +406,22 @@ Some tools allow you to add MCP servers through their settings interface.
 
 After adding the configuration, you may need to restart the tool or use a built-in "refresh" command to load the `mcp-tiptap-editor`.
 
+### Auto-save and environment variables
+
+A document becomes file-bound when it is loaded with `load_from_file`, or first saved with `save_to_file` in text format. From then on each successful mutating call (including undo, redo and revert) ends with one atomic write to that file; `execute_sequence` writes once, at the end. Failed calls, rolled-back sequences and dry runs write nothing; in a file-bound document a failed non-atomic sequence is rolled back too. Documents made with `document.create` stay in memory until saved. Saving a bound document to another path makes a copy and keeps the binding.
+
+Before each call the bound file is checked by modification time and size. If it changed, the document is reloaded, the result says so and undo history restarts; check line numbers, or pass `expect.rev` to have a stale call fail. `save_to_file` onto the bound file does not reload: it refuses, unless `force:true`. MCP resources show the last state a tool call saw.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TIPTAP_AUTOSAVE` | on | `off`: nothing is written or reloaded except by `save_to_file` / `load_from_file` |
+| `TIPTAP_ALLOWED_ROOTS` | working directory | directories files may be read and written in (path-list separator) |
+| `TIPTAP_ALLOWED_EXTENSIONS` | none | writable extensions beyond `.md .markdown .txt .html .htm .json` |
+| `TIPTAP_MAX_DOCUMENTS` | 50 | open documents |
+| `TIPTAP_MAX_DOCUMENT_BYTES` | 5 MiB | size of one document |
+| `TIPTAP_MAX_CHECKPOINT_BYTES` | 100 MiB | checkpoint memory |
+| `TIPTAP_ELICIT_TIMEOUT_MS` | 45000 | confirmation prompt timeout |
+
 ### Example Workflows
 
 **Move a paragraph without rewriting:**

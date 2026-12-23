@@ -4,7 +4,15 @@ import { FastMCP, UserError } from 'fastmcp';
 import { confirmWithUser, type Confirmation } from '../elicitation.js';
 import log from '../utils/logger.js';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
-import { adaptArgs } from './document.js';
+import {
+  adaptArgs,
+  boundPath,
+  captureFileState,
+  discardUnsaved,
+  isBoundTarget,
+  refreshFromDisk,
+  saveBound
+} from './document.js';
 import { recordSnapshot, clearRevHistory, getCachedText, cacheText } from './rev-history.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
@@ -102,9 +110,14 @@ const documentState = (documentId: string): string | null =>
     : null;
 
 /** Asks the user; other calls may run meanwhile, so an answer about an outdated document is void */
-async function confirmUnchanged(documentId: string, confirmation: Confirmation): Promise<void> {
+async function confirmUnchanged(
+  documentId: string,
+  confirmation: Confirmation,
+  refresh: () => void
+): Promise<void> {
   const asked = documentState(documentId);
   await confirmWithUser(confirmation);
+  refresh();
   if (documentState(documentId) === asked) return;
   confirmation.onRefused();
   throw new UserError('document changed while waiting for confirmation');
@@ -113,6 +126,65 @@ async function confirmUnchanged(documentId: string, confirmation: Confirmation):
 function crossDocTarget(args: Record<string, unknown>, documentId: string): string | null {
   const to = args.toDocumentId;
   return typeof to === 'string' && to !== documentId && documentExists(to) ? to : null;
+}
+
+const ID_KEYS = ['documentId', 'toDocumentId', 'sourceDocId', 'targetDocId', 'fromDocumentIds'];
+
+/** Every document id a call names, including those of sequence steps */
+function referencedIds(value: unknown, key = ''): string[] {
+  if (typeof value === 'string') return ID_KEYS.includes(key) ? [value] : [];
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) =>
+    referencedIds(v, Array.isArray(value) ? key : k)
+  );
+}
+
+/**
+ * Reloads changed bound files. Not for load_from_file and delete, which must work on unreadable ones,
+ * nor for save_to_file onto the bound file, where the changed-on-disk guard refuses (or force wins).
+ */
+function refreshAll(args: Record<string, unknown>, notes: string[]): void {
+  if (args.operation === 'load_from_file' || args.operation === 'delete') return;
+  if (args.operation === 'save_to_file' && isBoundTarget(String(args.documentId), args.filePath)) {
+    return;
+  }
+  for (const id of new Set(referencedIds(args))) {
+    const note = documentExists(id) ? refreshFromDisk(id) : null;
+    if (note) notes.push(note);
+  }
+}
+
+/**
+ * Remembers the documents a call names. `save` writes the bound ones; `rollback` undoes a failed
+ * call if a bound file is involved, so that nothing of it is ever written.
+ */
+function autosaveScope(args: Record<string, unknown>) {
+  // the immutable tree: O(1) to compare, unlike a content hash
+  const tree = (id: string) => tiptapClient.getSnapshot(id);
+  const open = [...new Set(referencedIds(args))].filter(documentExists).map((id) => ({
+    id,
+    bound: boundPath(id) !== undefined,
+    before: tree(id),
+    restore: [tiptapClient.captureState(id), captureFileState(id)]
+  }));
+  // re-read: load_from_file fills in a defaulted documentId while it runs
+  const ids = () => [...new Set(referencedIds(args))].filter(documentExists);
+  return {
+    save: () => saveBound(ids().filter((id) => open.find((d) => d.id === id)?.before !== tree(id))),
+    rollback: (): boolean => {
+      const added = ids().filter((id) => !open.some((d) => d.id === id) && boundPath(id));
+      const changed = open.filter((d) => documentExists(d.id) && d.before !== tree(d.id));
+      if (!open.some((d) => d.bound) && added.length === 0) return false;
+      changed.forEach((d) => d.restore.forEach((restore) => restore()));
+      added.forEach(discardUnsaved);
+      return changed.length > 0;
+    }
+  };
+}
+
+function appendNotes(result: unknown, notes: string[]): unknown {
+  if (notes.length) (result as ToolResult)?.content?.push({ type: 'text', text: notes.join('\n') });
+  return result;
 }
 
 function joinFooter(main: string | null, targetNote: string): string | null {
@@ -125,12 +197,19 @@ export function wrapHandler(
   handler: (args: never) => Promise<unknown>,
   confirmation?: ConfirmationFor
 ) {
-  return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
-    const { expect, ...args } = adaptArgs(rawArgs ?? {});
+  const run = async (
+    rawArgs: Record<string, unknown>,
+    notes: string[],
+    rest: unknown[]
+  ): Promise<unknown> => {
+    const refresh = () => refreshAll(adaptArgs(rawArgs), notes);
+    refresh();
+    // after the reload, which may change the file's line endings
+    const { expect, ...args } = adaptArgs(rawArgs);
     const documentId = args.documentId as string;
     const tracked = checkPreconditions(documentId, expect as Expect);
     const pending = confirmation?.(args as never);
-    if (pending) await confirmUnchanged(documentId, pending);
+    if (pending) await confirmUnchanged(documentId, pending, refresh);
     const before = tracked ? tiptapClient.getRevision(documentId) : 0;
     const linesBefore = tracked ? tiptapClient.getLineCount(documentId) : 0;
     const textBefore = tracked ? textAtCurrentRev(documentId) : '';
@@ -167,19 +246,38 @@ export function wrapHandler(
         .forEach((id) => {
           recordSnapshot(id, tiptapClient.getRevision(id), textAtCurrentRev(id));
         });
+    const autosave = autosaveScope(args);
     let result: unknown;
     try {
       result = await (handler as (...a: unknown[]) => Promise<unknown>)(args, ...rest);
+      autosave.save();
     } catch (error) {
       snapshotNewDocs();
+      const rolledBack = autosave.rollback();
       const footer = joinFooter(finish(), finishTarget());
-      if (!footer) throw error;
+      if (!footer && !rolledBack) throw error;
       const message = error instanceof Error ? error.message : String(error);
-      throw new UserError(`${message}\n${footer}`);
+      const lines = [
+        message,
+        rolledBack && '[call failed: changes rolled back, no file written]',
+        footer
+      ];
+      throw new UserError(lines.filter(Boolean).join('\n'));
     }
     snapshotNewDocs();
     const footer = joinFooter(finish(), finishTarget());
     return footer ? appendFooter(result, footer) : result;
+  };
+
+  return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
+    const notes: string[] = [];
+    try {
+      return appendNotes(await run(rawArgs ?? {}, notes, rest), notes);
+    } catch (error) {
+      if (!notes.length) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new UserError([message, ...notes].join('\n'));
+    }
   };
 }
 

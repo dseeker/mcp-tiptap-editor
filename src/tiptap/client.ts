@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { Transaction } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
-import { Plugin } from '@tiptap/pm/state';
+import { Plugin, EditorState } from '@tiptap/pm/state';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.js';
@@ -1264,6 +1264,19 @@ class TipTapClient {
       }
     }
     editor.dispatch(tr);
+  }
+
+  /** Replace the content with what is now on disk: a new rev and an empty undo history */
+  reloadDocument(documentId: string, text: string): void {
+    const editor = this.getEditor(documentId);
+    const docState = this.documents.get(documentId)!;
+    this.assertWithinLimits(text, false);
+    const before = editor.state.doc;
+    const doc = textToDoc(text);
+    editor.state = EditorState.create({ doc, plugins: editor.state.plugins });
+    docState.rev += 1;
+    docState.lastChange = computeLastChange({ before, doc });
+    this.resetBaseline(documentId);
   }
 
   /** Make the current text the one get_changes compares against */

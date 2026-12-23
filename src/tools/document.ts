@@ -5,7 +5,7 @@
 
 import path from 'path';
 import { createHash } from 'crypto';
-import { statSync, readFileSync } from 'fs';
+import { accessSync, constants, statSync, readFileSync } from 'fs';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
@@ -25,21 +25,25 @@ import {
 interface FileRecord {
   path: string;
   mtimeMs: number;
+  size: number;
   sha1: string;
 }
 /** What each document last read from or wrote to disk: documentId -> real path -> record */
 const recordsByDoc = new Map<string, Map<string, FileRecord>>();
+/** Auto-save: the file each file-bound document is written through to */
+const boundByDoc = new Map<string, string>();
 /** The file each document was loaded from */
 const sourceByDoc = new Map<string, { path: string; name: string }>();
 onDocumentLifecycle((_event, documentId) => {
   recordsByDoc.delete(documentId);
   sourceByDoc.delete(documentId);
+  boundByDoc.delete(documentId);
 });
 
 function fingerprint(safePath: string): FileRecord {
   const stat = statSync(safePath);
   const sha1 = createHash('sha1').update(readFileSync(safePath)).digest('hex');
-  return { path: safePath, mtimeMs: stat.mtimeMs, sha1 };
+  return { path: safePath, mtimeMs: stat.mtimeMs, size: stat.size, sha1 };
 }
 
 function recordFile(documentId: string, safePath: string): void {
@@ -113,12 +117,13 @@ onDocumentLifecycle((_event, documentId) => encodingByDoc.delete(documentId));
 
 /** Returns a rollback for what the maps above know about a document's file */
 export function captureFileState(documentId: string): () => void {
-  const maps: Array<Map<string, unknown>> = [encodingByDoc, sourceByDoc, recordsByDoc];
+  const maps: Array<Map<string, unknown>> = [encodingByDoc, sourceByDoc, recordsByDoc, boundByDoc];
   const records = recordsByDoc.get(documentId);
   const values = [
     encodingByDoc.get(documentId),
     sourceByDoc.get(documentId),
-    records && new Map(records)
+    records && new Map(records),
+    boundByDoc.get(documentId)
   ];
   return () =>
     maps.forEach((map, i) => {
@@ -156,6 +161,122 @@ function assertUnchangedOnDisk(documentId: string, safePath: string): void {
   if (!known.some((r) => r.mtimeMs === current.mtimeMs && r.sha1 === current.sha1)) {
     throw new UserError('File changed on disk since load; pass force: true or reload');
   }
+}
+
+// Auto-save (write-through). wrapHandler drives it: refresh before a call, commit or roll back after.
+
+export const autosaveEnabled = (): boolean =>
+  process.env.TIPTAP_AUTOSAVE?.trim().toLowerCase() !== 'off';
+
+export const boundPath = (documentId: string): string | undefined =>
+  autosaveEnabled() ? boundByDoc.get(documentId) : undefined;
+
+/** Whether `filePath` is the file that `documentId` is auto-saved to */
+export function isBoundTarget(documentId: string, filePath: unknown): boolean {
+  const bound = boundPath(documentId);
+  return bound !== undefined && typeof filePath === 'string' && resolveSafePath(filePath) === bound;
+}
+
+/** Binds the document, or returns why its file cannot be written */
+function bindFile(documentId: string, safePath: string): string | null {
+  try {
+    assertWritableTarget(safePath);
+    accessSync(safePath, constants.W_OK);
+  } catch (error) {
+    boundByDoc.delete(documentId);
+    return errorMessage(error);
+  }
+  boundByDoc.set(documentId, safePath);
+  return null;
+}
+
+/** Stats the file; reads it only when mtime or size differ. Null if its content is still ours */
+function externalContent(documentId: string, safePath: string): string | null {
+  const record = recordsByDoc.get(documentId)!.get(safePath)!;
+  const stat = statSync(safePath);
+  if (stat.mtimeMs === record.mtimeMs && stat.size === record.size) return null;
+  const content = readFileCapped(resolveSafePath(safePath));
+  if (createHash('sha1').update(content).digest('hex') !== record.sha1) return content;
+  recordFile(documentId, safePath); // touched only
+  return null;
+}
+
+function reloadFrom(documentId: string, safePath: string, raw: string): void {
+  const { text, encoding } = decodeFileText(raw);
+  tiptapClient.reloadDocument(documentId, text);
+  encodingByDoc.set(documentId, encoding);
+  recordFile(documentId, safePath);
+}
+
+/** Picks up external changes to a bound file; returns what to tell the caller, or null */
+export function refreshFromDisk(documentId: string): string | null {
+  const safePath = boundPath(documentId);
+  if (!safePath) return null;
+  try {
+    const content = externalContent(documentId, safePath);
+    if (content === null) return null;
+    reloadFrom(documentId, safePath, content);
+    return `[reloaded "${documentId}": ${safePath} changed on disk; undo history reset; check line numbers]`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      boundByDoc.delete(documentId);
+      return `[${safePath} no longer exists; "${documentId}" is no longer auto-saved (save_to_file writes it again)]`;
+    }
+    throw new UserError(
+      `"${documentId}": ${safePath} changed on disk and cannot be reloaded (${errorMessage(error)}); nothing applied`
+    );
+  }
+}
+
+interface PendingSave {
+  documentId: string;
+  path: string;
+  content: string;
+  previous: string;
+}
+
+/** What has to be written for this document, or null; throws rather than clobber an external change */
+function pendingSave(documentId: string): PendingSave | null {
+  const safePath = boundPath(documentId);
+  if (!safePath) return null;
+  const text = tiptapClient.getContent(documentId, 'text');
+  const encoding = encodingByDoc.get(documentId);
+  const content = encoding ? encodeFileText(text, encoding) : text;
+  const record = recordsByDoc.get(documentId)!.get(safePath)!;
+  if (createHash('sha1').update(content).digest('hex') === record.sha1) return null;
+  let previous: string;
+  try {
+    if (externalContent(documentId, safePath) !== null) throw new Error('it changed on disk');
+    previous = readFileCapped(resolveSafePath(safePath));
+  } catch (error) {
+    throw new Error(`${safePath}: ${errorMessage(error)}`);
+  }
+  return { documentId, path: safePath, content, previous };
+}
+
+/** One atomic write per changed bound document; all or none */
+export function saveBound(documentIds: string[]): void {
+  const written: PendingSave[] = [];
+  try {
+    const pending = documentIds.map(pendingSave).filter((p): p is PendingSave => p !== null);
+    for (const save of pending) {
+      saveFileContent(save.path, save.content, true);
+      written.push(save);
+      recordFile(save.documentId, save.path);
+    }
+  } catch (error) {
+    for (const save of written) {
+      saveFileContent(save.path, save.previous, true);
+      recordFile(save.documentId, save.path);
+    }
+    throw new UserError(`Auto-save failed, nothing changed: ${errorMessage(error)}`);
+  }
+}
+
+/** Drops unsaved edits of a document that was bound during a failed call */
+export function discardUnsaved(documentId: string): void {
+  const safePath = boundPath(documentId);
+  if (safePath) reloadFrom(documentId, safePath, readFileCapped(resolveSafePath(safePath)));
 }
 
 const DEFAULT_READ_TOKENS = 2000;
@@ -538,10 +659,11 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 
 export const documentTool = {
   name: 'document',
-  description: `In-memory documents and file I/O.
-load_from_file: max 5 MiB; documentId defaults to the file name. list_files: .md/.txt/.html/.json files under the allowed roots (list = open documents only).
+  description: `Documents and file I/O.
+Loaded/saved files auto-save on edit and reload if changed (TIPTAP_AUTOSAVE=off).
+load_from_file: max 5 MiB. list_files: .md/.txt/.html/.json files under the allowed roots (list = open docs).
 save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/; refuses existing files unless overwrite:true; checks for external changes (force:true skips).
-read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
+read: windowed "L<n>: text" output, prefer for large docs; page with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.
 apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
@@ -569,20 +691,23 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           const { text, encoding } = decodeFileText(content);
           // New docs start with the file text so undo cannot revert past the load
           if (tiptapClient.listDocuments().includes(documentId)) {
-            tiptapClient.setContent(documentId, text, 'text');
+            // auto-save: an undo past the load would write the old text into this file
+            if (autosaveEnabled()) tiptapClient.reloadDocument(documentId, text);
+            else tiptapClient.setContent(documentId, text, 'text');
             tiptapClient.resetBaseline(documentId);
           } else {
             tiptapClient.createDocument(documentId, text);
           }
           encodingByDoc.set(documentId, encoding);
           recordSource(documentId, filePath);
+          const unbound = autosaveEnabled() && bindFile(documentId, resolveSafePath(filePath));
           const info = tiptapClient.getDocumentInfo(documentId);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words`
+                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words${unbound ? `; not auto-saved: ${unbound}` : ''}`
               }
             ]
           };
@@ -611,6 +736,12 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           if (force !== true) assertUnchangedOnDisk(documentId, safePath);
           saveFileContent(filePath, contentStr, overwrite === true);
           recordFile(documentId, safePath);
+          if (autosaveEnabled()) {
+            // an html/json export must not be overwritten with plain text later
+            if (format !== 'text') {
+              if (boundByDoc.get(documentId) === safePath) boundByDoc.delete(documentId);
+            } else if (!boundByDoc.has(documentId)) bindFile(documentId, safePath);
+          }
 
           return {
             content: [
