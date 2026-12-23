@@ -24,7 +24,7 @@ Node.js 22 or later.
 
 ## Install
 
-`npx -y mcp-tiptap-editor` installs the published release (2.1.0).
+`npx -y mcp-tiptap-editor` downloads and runs the latest published release.
 
 ### Claude Code
 
@@ -33,7 +33,7 @@ claude mcp add tiptap --scope user -- npx -y mcp-tiptap-editor
 claude mcp list
 ```
 
-To pass settings, add them after the name: `claude mcp add tiptap -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
+To pass settings, add them after the name: `claude mcp add tiptap --scope user -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
 
 ### Claude Desktop
 
