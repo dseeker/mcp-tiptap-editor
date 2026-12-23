@@ -1,5 +1,8 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { UserError } from 'fastmcp';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { searchTool } from '../tools/search';
 import { tiptapClient } from '../tiptap/client';
 
@@ -72,22 +75,21 @@ describe('find_text snippets', () => {
     ).rejects.toThrow(/too long/);
   });
 
-  const adversarial: Array<[string, string]> = [
-    ['((a+))+$', 'a'.repeat(40) + 'b'],
-    ['(a|aa)+$', 'a'.repeat(40) + 'b'],
-    ['(a|a)*b', 'a'.repeat(40)],
-    ['(\\w|\\d)+$', '1'.repeat(40) + '!']
-  ];
-  for (const [pattern, input] of adversarial) {
-    test(`ReDoS ${pattern} times out fast`, async () => {
-      tiptapClient.createDocument('evil', input);
-      const start = Date.now();
-      await expect(run({ documentId: 'evil', searchText: pattern, regex: true })).rejects.toThrow(
-        /timed out/
-      );
-      expect(Date.now() - start).toBeLessThan(3000);
+  // The vm timeout guard is only reliable on node, the runtime that ships; bun's is not.
+  test('ReDoS patterns time out fast on node', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'redos-'));
+    const built = await Bun.build({
+      entrypoints: [join(import.meta.dir, 'fixtures/redos.ts')],
+      outdir: dir,
+      target: 'node',
+      external: ['sury']
     });
-  }
+    expect(built.success).toBe(true);
+    const child = Bun.spawnSync(['node', built.outputs[0].path], { timeout: 20_000 });
+    rmSync(dir, { recursive: true, force: true });
+    const lastLine = child.stdout.toString().trim().split('\n').pop();
+    expect(lastLine).toBe(JSON.stringify(Array(4).fill('timed out')));
+  }, 30_000);
 
   test('single line over char budget reports scan limit', async () => {
     tiptapClient.createDocument('big', 'x'.repeat(2_000_001));

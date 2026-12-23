@@ -479,7 +479,7 @@ npm run test:watch
 `dist/index.js` was 13.1 MB unminified (jsdom 3.4 MB, effect 2.1 MB, undici 1.0 MB). `--minify` took it to 7 MB; dropping jsdom and the TipTap `Editor` (documents are plain headless ProseMirror state) took it to 3.6 MB with initialize + tools/list at ~0.35 s (was ~0.6 s).
 
 - Externalizing big packages was rejected: smaller file but startup ~2x slower.
-- CI (`.github/workflows/ci.yml`) smoke-tests the built bundle with `scripts/eval/smoke.mjs` on Node 18/20/22.
+- CI (`.github/workflows/ci.yml`) smoke-tests the built bundle with `scripts/eval/smoke.mjs` on Node 22 and 24. Node 22 or later is required.
 
 ### Editor Extensions
 
