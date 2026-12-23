@@ -16,7 +16,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'fs';
-import { delimiter, join } from 'path';
+import { delimiter, join, relative } from 'path';
 import { UserError } from 'fastmcp';
 import { documentTool } from '../tools/document';
 import { tiptapClient } from '../tiptap/client';
@@ -279,7 +279,9 @@ describe('Safe path handling', () => {
       await save(join(rootDir, 'b.rst'));
 
       const listed = await documentTool.handler({ operation: 'list_files' } as never);
-      expect(listed.content[0].text).toBe('a.mdx\nb.rst');
+      expect(listed.content[0].text).toBe(
+        ['a.mdx', 'b.rst'].map((f) => relative(process.cwd(), join(rootDir, f))).join('\n')
+      );
     });
 
     test('overwrite keeps the file mode and leaves no temp file', async () => {
@@ -324,7 +326,10 @@ describe('Safe path handling', () => {
       writeFileSync(join(rootDir, 'node_modules', 'c.md'), 'c');
       writeFileSync(join(rootDir, 'x.js'), 'x');
 
-      expect(await call({ operation: 'list_files' })).toBe(`a.md\n${join('sub', 'b.txt')}`);
+      const shown = (f: string) => relative(process.cwd(), join(rootDir, f));
+      expect(await call({ operation: 'list_files' })).toBe(
+        `${shown('a.md')}\n${shown(join('sub', 'b.txt'))}`
+      );
     });
 
     test('load_from_file defaults documentId to the file name', async () => {

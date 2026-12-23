@@ -141,9 +141,14 @@ describe('edit tool', () => {
       expect(r.content[0].text).toBe('Replaced 1 occurrence of "foo" with "x"');
     });
 
-    test('is case insensitive by default and reports count', async () => {
+    test('caseSensitive false ignores case and reports count', async () => {
       setup('Foo foo FOO');
-      const r = await run({ operation: 'replace_all', searchText: 'foo', replaceText: 'x' });
+      const r = await run({
+        operation: 'replace_all',
+        searchText: 'foo',
+        replaceText: 'x',
+        caseSensitive: false
+      });
       expect(r.content[0].text).toBe('Replaced 3 occurrences of "foo" with "x"');
     });
 

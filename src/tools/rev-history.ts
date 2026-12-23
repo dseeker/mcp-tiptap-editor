@@ -75,3 +75,9 @@ export function findSnapshotText(documentId: string, rev: number): string {
     `snapshot for rev ${rev} no longer available; re-read the document (oldest available: ${oldest})`
   );
 }
+
+/** Error for a failed `expect`: a new rev alone would overwrite whatever changed. */
+export function expectFailed(problem: string, current: number, since?: number): string {
+  const check = since === undefined ? '' : `document changes sinceRev:${since} or `;
+  return `expect failed: ${problem}. Nothing applied; check what changed (${check}re-read) before retrying with expect.rev=${current}`;
+}

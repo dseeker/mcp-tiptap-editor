@@ -25,6 +25,7 @@ import { navigateTool } from './navigate.js';
 import { structureTool } from './structure.js';
 import { formatTool } from './format.js';
 import { sectionTool } from './section.js';
+import { expectFailed } from './rev-history.js';
 import { dataTool } from './data.js';
 
 // Map of tool groups
@@ -288,13 +289,15 @@ function checkStepExpect(documentId: string, expect: Expect | undefined, step: n
   if (!expect) return;
   const rev = tiptapClient.getRevision(documentId);
   if (expect.rev !== undefined && expect.rev !== rev) {
-    throw new Error(`expect failed: document is at rev ${rev}, expected ${expect.rev}`);
+    throw new Error(
+      expectFailed(`document is at rev ${rev}, expected ${expect.rev}`, rev, expect.rev)
+    );
   }
   if (
     expect.text !== undefined &&
     !(tiptapClient.getContent(documentId, 'text') as string).includes(expect.text)
   ) {
-    throw new Error(`expect failed: text not found (step ${step})`);
+    throw new Error(expectFailed(`text not found (step ${step})`, rev));
   }
 }
 

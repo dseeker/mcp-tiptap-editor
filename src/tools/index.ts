@@ -14,7 +14,13 @@ import {
   refreshFromDisk,
   saveBound
 } from './document.js';
-import { recordSnapshot, clearRevHistory, getCachedText, cacheText } from './rev-history.js';
+import {
+  recordSnapshot,
+  clearRevHistory,
+  getCachedText,
+  cacheText,
+  expectFailed
+} from './rev-history.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
 
@@ -65,14 +71,14 @@ function checkExpectations(documentId: string, expect: Expect): void {
   const current = tiptapClient.getRevision(documentId);
   if (expect.rev !== undefined && expect.rev !== current) {
     throw new UserError(
-      `expect failed: document is at rev ${current}, expected ${expect.rev}. Nothing applied; retry with expect.rev=${current}`
+      expectFailed(`document is at rev ${current}, expected ${expect.rev}`, current, expect.rev)
     );
   }
   if (
     expect.text !== undefined &&
     !tiptapClient.getContent(documentId, 'text').includes(expect.text)
   ) {
-    throw new UserError('expect failed: text not found');
+    throw new UserError(expectFailed('text not found', current));
   }
 }
 

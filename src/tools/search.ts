@@ -41,7 +41,7 @@ const inputSchema = z.object({
     .string()
     .optional()
     .describe('Text to search for (find_text/format_matches/delete_matches)'),
-  caseSensitive: z.boolean().optional(),
+  caseSensitive: z.boolean().optional().describe('default false'),
   regex: z
     .boolean()
     .optional()

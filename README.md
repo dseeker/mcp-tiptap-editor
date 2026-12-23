@@ -84,7 +84,7 @@ codex mcp add tiptap -- npx -y mcp-tiptap-editor
 1. **Open:** `document` `load_from_file`. The document id is the file name without its extension (`guide.md` becomes `guide`), unless you pass a `documentId`.
 2. **Look:** `navigate` `outline` for the headings, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
 3. **Edit:** one operation from the table below. The file is saved when the call succeeds; no `save_to_file` is needed.
-4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed.
+4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed. `load_from_file`, `create`, `read`, `outline` and `get_info` report the current revision too.
 
 ### Which operation
 
@@ -115,10 +115,10 @@ Each row is a tool and its arguments. Add `"documentId": "guide"` to all but the
 - **Positions** are 1-indexed `{line, column}`; the `to` of a range is exclusive. `startLine`/`endLine` are inclusive.
 - **Heading paths** look like `Parent > Child` and work in `section` and `within`. `document` `read` takes a single heading title only. In `section`, `Title#2` picks the second heading of that name.
 - **A section includes its subsections.** `replace_body`, `delete` and `move` act on them too.
-- **Case:** `replace_unique` and `insert_before`/`insert_after` match exactly. `find_text`, `bulk` and `replace_all` ignore case unless `caseSensitive: true`.
+- **Case:** `replace_unique`, `insert_before`/`insert_after`, `bulk` and `replace_all` match case exactly; `bulk` and `replace_all` ignore it with `caseSensitive: false`. `find_text`, `format_matches` and `delete_matches` ignore case unless `caseSensitive: true`.
 - **`insert_after` continues the same line.** Start `text` with `\n` for a new one.
-- **Paths:** if `TIPTAP_ALLOWED_ROOTS` is not the server's working directory, pass absolute paths. `list_files` prints paths relative to the root, but relative paths are resolved from the working directory.
-- **Guard risky edits** with `"expect": { "rev": 6 }`, using the last footer you saw. The call is refused if the document has changed since.
+- **Paths:** pass a path from `list_files` as it is. Relative paths are resolved from the server's working directory, so files outside it are listed as absolute paths.
+- **Guard risky edits** with `"expect": { "rev": 6 }`, using the last revision you saw. The call is refused if the document has changed since.
 - **Before a large change,** `history` `checkpoint` with a `name`; `revert` with that name goes back.
 - **Use parameter names exactly as in the schema.** Unknown ones can be ignored without an error.
 
@@ -132,7 +132,8 @@ A failed call on a loaded file changes nothing on disk.
 | `3 matches; pass occurrence` | add surrounding text to `find`, set `within`, or pass `occurrence` |
 | `no match for` | copy the exact text from the candidates listed, or from `find_text` |
 | `heading not found` | use a heading from the message or from `outline` |
-| `expect failed: document is at rev` | see what changed with `document` `changes` and `sinceRev`, then retry. Do not only raise the number |
+| `expect failed: document is at rev` | see what changed with `document` `changes` and `sinceRev`, or re-read, then retry. Do not only raise the number |
+| `expect failed: text not found` | re-read: the text you expected is no longer there |
 | `[reloaded … changed on disk` | someone else edited the file: look up line numbers again. Undo history was reset |
 | `document changed since preview`, `unknown or expired token` | run `bulk` again for a new token (valid for 10 minutes) |
 | `commit not confirmed` | the user did not approve the bulk change: do not retry without asking |
@@ -165,7 +166,7 @@ A failed call on a loaded file changes nothing on disk.
 - Start with document load_from_file, then navigate outline. Read one section, not the whole file.
 - Address by heading path (section) or quoted text (edit replace_unique), not by line number.
 - Edits to loaded files are saved automatically. After changing the same file with another tool, look up line numbers again.
-- Bulk replace: edit bulk shows a preview, edit bulk_commit applies it with the returned token.
+- Bulk replace: edit bulk shows a preview, edit bulk_commit applies it with the returned token. It matches case exactly unless caseSensitive is false.
 - After a failed `expect`, check document changes before retrying.
 ```
 

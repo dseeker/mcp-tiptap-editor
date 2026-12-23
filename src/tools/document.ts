@@ -345,7 +345,7 @@ function readWindow(
     offset = range.start - 1;
     start = offset + (opts.cursor ?? opts.startLine ?? 1);
     end = range.end;
-    if (start > end) return textResult('[end of section]');
+    if (start > end) return textResult(`[end of section]\n${revTag(documentId)}`);
   }
   if (start < 1 || end < start || start > lines.length) {
     throw new UserError(`Invalid range: ${start}-${end} (document has ${lines.length} lines)`);
@@ -363,8 +363,10 @@ function readWindow(
     }
     out.push(row);
   }
-  return textResult(out.join('\n'));
+  return textResult([...out, revTag(documentId)].join('\n'));
 }
+
+const revTag = (documentId: string) => `[rev ${tiptapClient.getRevision(documentId)}]`;
 
 function headingRange(documentId: string, heading: string, totalLines: number) {
   const toc = tiptapClient.getTableOfContents(documentId);
@@ -438,7 +440,7 @@ function createDocumentOp(documentId: string, content: string, format: 'text' | 
     throw new UserError('create supports format text or html; use set_content for json');
   }
   tiptapClient.createDocument(documentId, content, format);
-  return textResult(`Created document "${documentId}"`);
+  return textResult(`Created document "${documentId}" ${revTag(documentId)}`);
 }
 
 function setContentOp(documentId: string, content: string, format: 'text' | 'html' | 'json') {
@@ -764,7 +766,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
             content: [
               {
                 type: 'text',
-                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words${unbound ? `; not auto-saved: ${unbound}` : ''}`
+                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words ${revTag(documentId)}${unbound ? `; not auto-saved: ${unbound}` : ''}`
               }
             ]
           };
@@ -837,7 +839,8 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
                 text: `Document "${documentId}":
 Lines: ${info.lineCount}
 Words: ${info.wordCount}
-Characters: ${info.characterCount}`
+Characters: ${info.characterCount}
+Revision: ${tiptapClient.getRevision(documentId)}`
               }
             ]
           };

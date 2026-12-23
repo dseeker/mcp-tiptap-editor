@@ -218,7 +218,7 @@ const inputSchema = z.object({
   text: z.string().optional().describe('insert_text/replace_range/insert_before/insert_after text'),
   searchText: z.string().optional(),
   replaceText: z.string().optional(),
-  caseSensitive: z.boolean().optional(),
+  caseSensitive: z.boolean().optional().describe('default true'),
   startLine: z.number().optional(),
   endLine: z.number().optional(),
   lines: z.array(z.string()).optional(),
@@ -249,7 +249,7 @@ const bulkSpec = (args: Args): BulkSpec => ({
   pattern: args.pattern,
   replacement: args.replacement,
   regex: args.regex ?? false,
-  caseSensitive: args.caseSensitive ?? false,
+  caseSensitive: args.caseSensitive ?? true,
   within: args.within
 });
 
@@ -266,12 +266,12 @@ const editError = (operation: string, error: unknown) =>
 
 export const editTool = {
   name: 'edit',
-  description: `Surgical edits by line:column (1-indexed; columns are UTF-16 units). Best for large docs and structural changes; for a one-line fix in a small file a plain Edit is cheaper.
+  description: `Edits by line:column (1-indexed, UTF-16 columns). For a one-line fix in a small file a plain Edit is cheaper.
 replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
-bulk: find/replace; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
+bulk: find/replace, matches case; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
 Range = { "from": {line,column}, "to": {line,column} }.
 Params: replace_all searchText/replaceText; replace_unique find/with; bulk pattern/replacement.
-e.g. {operation:"replace_unique",find:"teh cat",with:"the cat",within:"Intro",expect:{rev:7}}
+e.g. {operation:"replace_unique",find:"teh",with:"the",within:"Intro",expect:{rev:7}}
 Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
 
   inputSchema,
@@ -337,7 +337,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
         }
 
         case 'replace_all': {
-          const { searchText, replaceText, caseSensitive = false } = args;
+          const { searchText, replaceText, caseSensitive = true } = args;
           if (!searchText) throw new Error('searchText is required for replace_all');
 
           const count = tiptapClient.replaceAll(documentId, searchText, replaceText, caseSensitive);

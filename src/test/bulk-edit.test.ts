@@ -20,7 +20,7 @@ describe('edit.bulk', () => {
 
   test('dry run counts, samples, and does not mutate', async () => {
     const before = text();
-    const out = await bulk({ pattern: 'foo', replacement: 'X' });
+    const out = await bulk({ pattern: 'foo', replacement: 'X', caseSensitive: false });
     expect(out).toContain('4 matches in 3 lines');
     expect(out).toContain('L2: foo bar foo -> X bar foo');
     expect(out).toMatch(/token: \w{8}/);
@@ -33,7 +33,7 @@ describe('edit.bulk', () => {
   });
 
   test('commit applies all replacements', async () => {
-    const token = tokenOf(await bulk({ pattern: 'foo', replacement: 'X' }));
+    const token = tokenOf(await bulk({ pattern: 'foo', replacement: 'X', caseSensitive: false }));
     const out = await call({ operation: 'bulk_commit', token });
     expect(out).toContain('replaced 4 in 3 lines');
     expect(text()).toContain('X bar X');

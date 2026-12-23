@@ -77,7 +77,11 @@ describe('case-insensitive matching uses original offsets', () => {
   const content = 'İİİ keep foo bar';
 
   test.each([
-    [editTool, { operation: 'replace_all', searchText: 'FOO', replaceText: 'X' }, 'İİİ keep X bar'],
+    [
+      editTool,
+      { operation: 'replace_all', searchText: 'FOO', replaceText: 'X', caseSensitive: false },
+      'İİİ keep X bar'
+    ],
     [searchTool, { operation: 'delete_matches', searchText: 'foo' }, 'İİİ keep  bar'],
     [
       searchTool,
@@ -92,7 +96,12 @@ describe('case-insensitive matching uses original offsets', () => {
 
   test('regex characters stay literal', async () => {
     setup('a.b (c) axb');
-    await run(editTool, { operation: 'replace_all', searchText: 'A.B (', replaceText: '' });
+    await run(editTool, {
+      operation: 'replace_all',
+      searchText: 'A.B (',
+      replaceText: '',
+      caseSensitive: false
+    });
     expect(textOf()).toBe('c) axb');
   });
 });

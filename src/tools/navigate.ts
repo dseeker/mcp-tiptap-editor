@@ -91,7 +91,9 @@ export function buildOutline(documentId: string, maxDepth = 6): string {
   const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
   const toc = tiptapClient.getTableOfContents(documentId);
   const totalWords = countWords(lines.join(' '));
-  const out = [`Outline "${documentId}": ${lines.length} lines, ${totalWords} words`];
+  const out = [
+    `Outline "${documentId}": ${lines.length} lines, ${totalWords} words, rev ${tiptapClient.getRevision(documentId)}`
+  ];
   toc.forEach((h, i) => {
     if (h.level > maxDepth) return;
     const body = lines.slice(h.endLine, sectionEnd(toc, i, lines.length)).join('\n');

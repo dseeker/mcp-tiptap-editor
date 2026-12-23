@@ -35,7 +35,7 @@ Restructure by section, never by re-typing text:
 
 const BULK_RENAME = (a: Record<string, string>) =>
   `Rename ${JSON.stringify(a.from)} to ${JSON.stringify(a.to)} in document "${a.documentId}":
-1. edit {operation:"bulk", pattern:${JSON.stringify(a.from)}, replacement:${JSON.stringify(a.to)}, dryRun:true} returns a preview with match count and snippets.
+1. edit {operation:"bulk", pattern:${JSON.stringify(a.from)}, replacement:${JSON.stringify(a.to)}, dryRun:true} returns a preview with match count and snippets. It matches case exactly; add caseSensitive:false only if other casings must change too.
 2. Check the preview: narrow the pattern or scope if matches look wrong.
 3. edit {operation:"bulk_commit", token} applies it, passing the token from the dry run.
 Never edit each occurrence by hand.`;

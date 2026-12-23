@@ -40,7 +40,7 @@ describe('document.read', () => {
 
   test('prefixes line numbers and honors ranges', async () => {
     const out = text(await read({ startLine: 3, endLine: 4 }));
-    expect(out).toBe('L3: ## Alpha\nL4: secret alpha body');
+    expect(out).toBe('L3: ## Alpha\nL4: secret alpha body\n[rev 0]');
   });
 
   test('heading selects its section', async () => {
@@ -81,7 +81,7 @@ describe('read heading sections', () => {
   test('section-relative startLine/cursor and end of section', async () => {
     tiptapClient.deleteDocument(id);
     tiptapClient.createDocument(id, '# T\n## Only\na1\na2\n## Z\nz');
-    expect(text(await read({ heading: 'only', startLine: 2 }))).toBe('L3: a1\nL4: a2');
-    expect(text(await read({ heading: 'only', cursor: 99 }))).toBe('[end of section]');
+    expect(text(await read({ heading: 'only', startLine: 2 }))).toBe('L3: a1\nL4: a2\n[rev 0]');
+    expect(text(await read({ heading: 'only', cursor: 99 }))).toBe('[end of section]\n[rev 0]');
   });
 });
