@@ -182,10 +182,13 @@ const contentLineCount = (lines: string[]): number =>
 const TOC_ENTRY = /^\s*[-*+] \[.*\]\(#[^)]*\)\s*$/;
 
 /** One link per heading (except `skip`), with the anchors section.rename maintains. */
-function tocEntries(headings: ParsedHeading[], skip?: ParsedHeading): string[] {
+function tocEntries(headings: ParsedHeading[], skip?: ParsedHeading, levels?: number[]): string[] {
   const anchors = slugs(headings.map((h) => h.text));
+  const top = levels ? Math.min(...levels) : 1;
   return headings.flatMap((h, i) =>
-    h === skip ? [] : [`${'  '.repeat(h.level - 1)}- [${withoutLinks(h.text)}](#${anchors[i]})`]
+    h === skip || (levels && !levels.includes(h.level))
+      ? []
+      : [`${'  '.repeat(h.level - top)}- [${withoutLinks(h.text)}](#${anchors[i]})`]
   );
 }
 
@@ -2624,21 +2627,34 @@ class TipTapClient {
 
   /**
    * Auto-generate the table of contents. An existing one (heading equal to `title`) is replaced in
-   * place; otherwise it is inserted at `insertLine`. Returns the line it starts at.
+   * place; otherwise it is inserted at `insertLine`. Returns where it is and its entry count.
    */
-  updateTOC(documentId: string, insertLine: number, title = '## Table of Contents'): number {
+  updateTOC(
+    documentId: string,
+    insertLine?: number,
+    title = '## Table of Contents',
+    levels?: number[]
+  ): { startLine: number; endLine: number; entries: number } {
     const lines = this.getContent(documentId, 'text').split('\n');
-    assertInsertLine(insertLine, lines.length);
+    if (insertLine !== undefined) assertInsertLine(insertLine, lines.length);
     const headings = parseHeadings(lines);
     const titleText = parseHeadings([title])[0]?.text ?? title;
     const old = headings.find((h) => h.text === titleText);
-    const entries = tocEntries(headings, old);
+    const entries = tocEntries(headings, old, levels);
+    const at = (startLine: number) => ({
+      startLine,
+      endLine: startLine + entries.length + 1,
+      entries: entries.length
+    });
     if (entries.length === 0) {
       throw new TipTapError('Document has no headings to list');
     }
 
     const eol = lineEnding(lines);
     if (!old) {
+      if (insertLine === undefined) {
+        throw new TipTapError(`No "${title}" to refresh; pass insertLine to create one`);
+      }
       const block = [title, '', ...entries, ''].map((line) => line + eol);
       const last = lines.length;
       if (eol && insertLine > last && !lines[last - 1].endsWith(eol)) {
@@ -2650,11 +2666,11 @@ class TipTapClient {
         this.insertLines(documentId, insertLine, block);
       }
       log.info(`Inserted TOC at line ${insertLine} with ${entries.length} headings`);
-      return insertLine;
+      return at(insertLine);
     }
     this.replaceTOC(documentId, lines, old, [title, '', ...entries]);
     log.info(`Replaced TOC at line ${old.index + 1} with ${entries.length} headings`);
-    return old.index + 1;
+    return at(old.index + 1);
   }
 
   /** Swaps the old TOC heading and its link list for `toc`; other lines stay untouched. */

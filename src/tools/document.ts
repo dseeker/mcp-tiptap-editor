@@ -12,6 +12,7 @@ import { UserError } from 'fastmcp';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText, recordSnapshot } from './rev-history.js';
+import { findHeadingIndex } from './headings.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import {
   assertWritableTarget,
@@ -447,16 +448,7 @@ const revTag = (documentId: string) => `[rev ${tiptapClient.getRevision(document
 
 function headingRange(documentId: string, heading: string, totalLines: number) {
   const toc = tiptapClient.getTableOfContents(documentId);
-  const wanted = heading.trim().toLowerCase();
-  const matches = toc.filter((h) => h.text.trim().toLowerCase() === wanted);
-  if (matches.length === 0) throw new UserError(`Heading "${heading}" not found`);
-  if (matches.length > 1) {
-    const lines = matches.map((h) => h.line).join(', ');
-    throw new UserError(
-      `Heading "${heading}" is ambiguous (lines ${lines}); use startLine/endLine`
-    );
-  }
-  const index = toc.indexOf(matches[0]);
+  const index = findHeadingIndex(toc, heading);
   const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
   return { start: toc[index].line, end: next ? next.line - 1 : totalLines };
 }
@@ -718,12 +710,7 @@ const inputSchema = z.object({
     .describe('text|html|json (create: text|html only)'),
   startLine: z.number().int().optional().describe('read: first line (1-indexed)'),
   endLine: z.number().int().optional().describe('read: last line (inclusive)'),
-  heading: z
-    .string()
-    .optional()
-    .describe(
-      'read: only this heading section (case-insensitive); startLine/cursor are section-relative'
-    ),
+  heading: z.string().optional().describe('read: heading path; startLine/cursor are relative'),
   maxTokens: z.number().int().positive().optional().describe('read: token budget (default 2000)'),
   cursor: z.number().int().optional().describe('read: next start line from a truncated read'),
   sinceRev: z.number().int().optional().describe('changes: revision to diff against'),

@@ -98,7 +98,7 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 | rewrite a section | `section` | `{ "operation": "replace_body", "path": "Extras > Notes", "text": "New text." }` |
 | tick a task | `data` | `{ "operation": "list_toggle_task", "text": "write tests" }` |
 | change a table cell | `data` | `{ "operation": "set_cell", "within": "Usage", "row": 1, "col": "Qty", "value": "3" }` |
-| add or refresh the table of contents | `structure` | `{ "operation": "update_toc", "insertLine": 3 }` |
+| add or refresh the table of contents | `structure` | `{ "operation": "update_toc", "insertLine": 3, "levels": [2] }` (no `insertLine` needed to refresh) |
 | undo the last edit | `history` | `{ "operation": "undo" }` |
 
 ### Rules that prevent mistakes

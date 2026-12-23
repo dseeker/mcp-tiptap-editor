@@ -17,6 +17,7 @@ import {
   type BulkSpec
 } from './bulk-edit.js';
 import { bodyOf, save } from './section.js';
+import { findHeadingIndex } from './headings.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -59,38 +60,10 @@ function offsetToPosition(text: string, offset: number): Position1 {
   return { line: before.length, column: before[before.length - 1].length + 1 };
 }
 
-type Heading = { text: string; level: number; line: number; endLine: number };
-
-const norm = (s: string) => s.trim().toLowerCase();
-
-function hasAncestors(toc: Heading[], index: number, parents: string[]): boolean {
-  let level = toc[index].level;
-  for (let i = parents.length - 1, j = index - 1; i >= 0; i--) {
-    while (j >= 0 && toc[j].level >= level) j--;
-    if (j < 0 || norm(toc[j].text) !== parents[i]) return false;
-    level = toc[j].level;
-  }
-  return true;
-}
-
-function matchHeadings(toc: Heading[], within: string): number[] {
-  const path = within.split('>').map(norm);
-  const last = path.pop();
-  return toc.flatMap((h, i) => (norm(h.text) === last && hasAncestors(toc, i, path) ? [i] : []));
-}
-
 /** Body range of a section: lines after the heading up to the next heading of same or higher level. */
 function sectionBounds(documentId: string, text: string, within: string): [number, number] {
   const toc = tiptapClient.getTableOfContents(documentId);
-  const matches = matchHeadings(toc, within);
-  if (matches.length === 0) throw new UserError(`heading not found: "${within}"`);
-  if (matches.length > 1) {
-    const list = matches.map((i) => `  L${toc[i].line} ${toc[i].text}`).join('\n');
-    throw new UserError(
-      `${matches.length} headings match "${within}"; use 'Parent > Child' to disambiguate:\n${list}`
-    );
-  }
-  const index = matches[0];
+  const index = findHeadingIndex(toc, within);
   const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);

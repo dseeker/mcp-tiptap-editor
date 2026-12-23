@@ -12,9 +12,7 @@ import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
-const REQUIRED: RequiredParams = {
-  update_toc: ['insertLine']
-};
+const REQUIRED: RequiredParams = {};
 
 const LIST_ITEM = /^(\s*)([-*+])(\s+\S)/;
 const RULE = /^\s*([-*_]\s*){3,}$/;
@@ -193,7 +191,7 @@ function changedLinesEdit(before: string, after: string): { range: Range; text: 
 const PARAMS: ParamTable = {
   required: REQUIRED,
   optional: {
-    update_toc: ['title'],
+    update_toc: ['insertLine', 'title', 'levels'],
     validate: ['autofix']
   }
 };
@@ -214,17 +212,18 @@ const inputSchema = z.object({
 
   // Operation-specific parameters (all optional)
   insertLine: z.number().optional(),
+  levels: z.array(z.number()).optional(),
   autofix: z.boolean().optional().describe('validate: apply safe mechanical fixes'),
-  title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
+  title: z.string().optional().describe('default "## Table of Contents"')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const structureTool = {
   name: 'structure',
   description: `Create or refresh a table of contents, validate, extract links and code. Do not type a TOC by hand.
+update_toc{levels}; insertLine only for a new TOC.
 Also get_toc, get_hierarchy, get_statistics.
-All read-only except update_toc, validate autofix:true and auto_format_code.
-validate: autofix:true applies safe fixes.`,
+Read-only except update_toc, validate autofix:true and auto_format_code.`,
 
   inputSchema,
   params: PARAMS,
@@ -435,15 +434,15 @@ validate: autofix:true applies safe fixes.`,
         }
 
         case 'update_toc': {
-          const { insertLine, title = '## Table of Contents' } = args;
+          const { insertLine, title, levels } = args;
 
-          const tocLine = tiptapClient.updateTOC(documentId, insertLine, title);
+          const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Updated table of contents at line ${tocLine}`
+                text: `Updated table of contents: L${toc.startLine}-${toc.endLine}, ${toc.entries} entries`
               }
             ]
           };

@@ -9,6 +9,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
+import { headingPath } from './headings.js';
 
 const MAX_PATTERN_LENGTH = 200;
 const MAX_MATCHES_SCANNED = 1000;
@@ -181,15 +182,7 @@ function scanMultiline(documentId: string, searchText: string, caseSensitive: bo
 
 function sectionResolver(documentId: string): (line: number) => string {
   const toc = tiptapClient.getTableOfContents(documentId);
-  return (line) => {
-    const stack: Array<{ level: number; text: string }> = [];
-    for (const heading of toc) {
-      if (heading.line > line) break;
-      while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) stack.pop();
-      stack.push(heading);
-    }
-    return stack.map((h) => h.text).join(' > ');
-  };
+  return (line) => headingPath(toc, line);
 }
 
 function snippetOf(match: Match): string {

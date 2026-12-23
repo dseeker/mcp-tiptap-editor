@@ -145,4 +145,11 @@ describe('list_toggle_task by text', () => {
     tiptapClient.createDocument(A, join(...doc));
     await expect(run(toggle('two'))).rejects.toThrow("2 items match 'two' (lines 5, 6)");
   });
+
+  test('lists candidates with line and heading path', async () => {
+    tiptapClient.createDocument(A, join('# P', '## A', '- [ ] go now', '## B', '- [ ] go later'));
+    await expect(run(toggle('go'))).rejects.toThrow(
+      'L3 [P > A] - [ ] go now\n  L5 [P > B] - [ ] go later'
+    );
+  });
 });

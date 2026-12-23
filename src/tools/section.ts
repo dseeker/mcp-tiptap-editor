@@ -9,6 +9,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient, parseHeadings, headingSignature } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
+import { findHeadingIndex } from './headings.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -91,71 +92,11 @@ export function save(id: string, lines: string[], eol: boolean): void {
 }
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
-function ancestorsMatch(toc: Heading[], index: number, parents: string[]): boolean {
-  let level = toc[index].level;
-  let j = index - 1;
-  for (let i = parents.length - 1; i >= 0; i--) {
-    while (j >= 0 && toc[j].level >= level) j--;
-    if (j < 0 || norm(toc[j].text) !== parents[i]) return false;
-    level = toc[j].level;
-  }
-  return true;
-}
-
-function matchExact(toc: Heading[], path: string): number[] {
-  const parts = path.split('>').map(norm);
-  const last = parts.pop();
-  const hits = toc.flatMap((h, i) =>
-    norm(h.text) === last && ancestorsMatch(toc, i, parts) ? [i] : []
-  );
-  if (hits.length > 0 || parts.length === 0) return hits;
-  // The heading text itself may contain '>' (e.g. "Use <T>"): retry as a literal heading.
-  return toc.flatMap((h, i) => (norm(h.text) === norm(path) ? [i] : []));
-}
-
-/** Exact matches, else 'Title#2' picks the second heading matching 'Title'. */
-function matchPath(toc: Heading[], path: string): number[] {
-  const hits = matchExact(toc, path);
-  const ordinal = /^(.*)#(\d+)\s*$/.exec(path);
-  if (hits.length > 0 || !ordinal) return hits;
-  return matchExact(toc, ordinal[1]).slice(Number(ordinal[2]) - 1, Number(ordinal[2]));
-}
-
-function nearestHeadings(toc: Heading[], path: string): string {
-  const words = new Set(
-    norm(path)
-      .split(/[\s>]+/)
-      .filter(Boolean)
-  );
-  const scored = toc
-    .map((h) => ({
-      h,
-      score: norm(h.text)
-        .split(/\s+/)
-        .filter((w) => words.has(w)).length
-    }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
-  return scored.map(({ h }) => `  L${h.line} ${h.text}`).join('\n');
-}
-
 function resolve(documentId: string, path: string): Section {
   const toc = tiptapClient.getTableOfContents(documentId);
-  const hits = matchPath(toc, path);
-  if (hits.length === 0) {
-    const near = nearestHeadings(toc, path);
-    throw new UserError(
-      `heading not found: "${path}"${near ? `\nNearest headings:\n${near}` : ''}`
-    );
-  }
-  if (hits.length > 1) {
-    const list = hits.map((i) => `  L${toc[i].line} ${toc[i].text}`).join('\n');
-    throw new UserError(
-      `${hits.length} headings match "${path}"; use 'Parent > Child' or '${path}#2' (2nd match) to disambiguate:\n${list}`
-    );
-  }
-  const heading = toc[hits[0]];
-  const next = toc.slice(hits[0] + 1).find((h) => h.level <= heading.level);
+  const index = findHeadingIndex(toc, path);
+  const heading = toc[index];
+  const next = toc.slice(index + 1).find((h) => h.level <= heading.level);
   const end = next ? next.line - 1 : linesOf(documentId).length;
   return {
     start: heading.line,

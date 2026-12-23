@@ -195,7 +195,7 @@ describe('structure.auto_format_code', () => {
 describe('structure.update_toc', () => {
   test('inserts TOC at given line', async () => {
     const text = await run({ operation: 'update_toc', insertLine: 1 });
-    expect(text).toBe('Updated table of contents at line 1');
+    expect(text).toBe('Updated table of contents: L1-6, 4 entries');
     const content = tiptapClient.getContent(DOC, 'text') as string;
     expect(content).toContain('Table of Contents');
   });
@@ -206,10 +206,20 @@ describe('structure.update_toc', () => {
     expect(content).toContain('My Contents');
   });
 
-  test('missing insertLine rejects with UserError', async () => {
+  test('without a TOC, missing insertLine rejects with UserError', async () => {
     const promise = run({ operation: 'update_toc' });
     await expect(promise).rejects.toBeInstanceOf(UserError);
-    await expect(run({ operation: 'update_toc' })).rejects.toThrow(/requires:.*\binsertLine\b/);
+    await expect(run({ operation: 'update_toc' })).rejects.toThrow('pass insertLine');
+  });
+
+  test('levels refreshes an existing TOC without insertLine, idempotently', async () => {
+    await run({ operation: 'update_toc', insertLine: 1 });
+    const refresh = () => run({ operation: 'update_toc', levels: [2] });
+    expect(await refresh()).toBe('Updated table of contents: L1-4, 2 entries');
+    const once = tiptapClient.getContent(DOC, 'text');
+    expect(once).toContain('\n\n- [Section A](#section-a)\n- [Section B](#section-b)\n\n# Title');
+    await refresh();
+    expect(tiptapClient.getContent(DOC, 'text')).toBe(once);
   });
 });
 

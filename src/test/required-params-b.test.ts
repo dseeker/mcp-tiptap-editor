@@ -44,10 +44,10 @@ describe('requireParams: format', () => {
 });
 
 describe('requireParams: structure', () => {
-  test('update_toc requires insertLine', async () => {
+  test('update_toc does not require insertLine', async () => {
     await expect(
       structureTool.handler({ documentId: MISSING_DOC, operation: 'update_toc' })
-    ).rejects.toThrow('structure.update_toc requires: insertLine');
+    ).rejects.toThrow('not found');
   });
 });
 

@@ -9,6 +9,7 @@ import { tiptapClient } from '../tiptap/client.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import { resolveSection } from './section.js';
+import { headingPath } from './headings.js';
 
 const REQUIRED: RequiredParams = {
   set_cell: ['row', 'col', 'value'],
@@ -542,6 +543,19 @@ function textHits(args: Args, lines: string[]): Hit[] {
   );
 }
 
+const CANDIDATES = 10;
+
+/** One line per matching item: line number, heading path and the item as written. */
+function candidates(args: Args, lines: string[], hits: Hit[]): string {
+  const toc = tiptapClient.getTableOfContents(args.documentId);
+  const shown = hits.slice(0, CANDIDATES).map(({ at }) => {
+    const path = headingPath(toc, at + 1);
+    return `  L${at + 1}${path ? ` [${path}]` : ''} ${lines[at].trim().slice(0, 80)}`;
+  });
+  if (hits.length > CANDIDATES) shown.push(`  (${hits.length - CANDIDATES} more)`);
+  return shown.join('\n');
+}
+
 function findByText(args: Args, lines: string[]): Hit {
   if (!args.text) throw new UserError('list_toggle_task requires item or text');
   const hits = textHits(args, lines);
@@ -549,7 +563,7 @@ function findByText(args: Args, lines: string[]): Hit {
   if (hits.length > 1) {
     const where = hits.map((h) => h.at + 1).join(', ');
     throw new UserError(
-      `${hits.length} items match '${args.text}' (lines ${where}); use line + item`
+      `${hits.length} items match '${args.text}' (lines ${where}); use line + item:\n${candidates(args, lines, hits)}`
     );
   }
   return hits[0];
