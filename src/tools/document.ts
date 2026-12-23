@@ -33,12 +33,15 @@ interface FileRecord {
 const recordsByDoc = new Map<string, Map<string, FileRecord>>();
 /** Auto-save: the file each file-bound document is written through to */
 const boundByDoc = new Map<string, string>();
+/** Documents whose bound file disappeared: documentId -> that path, bound again when it is back */
+const detachedByDoc = new Map<string, string>();
 /** The file each document was loaded from */
 const sourceByDoc = new Map<string, { path: string; name: string }>();
 onDocumentLifecycle((_event, documentId) => {
   recordsByDoc.delete(documentId);
   sourceByDoc.delete(documentId);
   boundByDoc.delete(documentId);
+  detachedByDoc.delete(documentId);
 });
 
 function fingerprint(safePath: string): FileRecord {
@@ -53,9 +56,10 @@ function recordFile(documentId: string, safePath: string): void {
   recordsByDoc.set(documentId, records);
 }
 
-function recordSource(documentId: string, filePath: string): void {
+/** `name` is the other id the document answers to: the file name, for an explicit load only */
+function recordSource(documentId: string, filePath: string, name: string): void {
   const safePath = resolveSafePath(filePath);
-  sourceByDoc.set(documentId, { path: safePath, name: path.basename(filePath) });
+  sourceByDoc.set(documentId, { path: safePath, name });
   recordFile(documentId, safePath);
 }
 
@@ -72,7 +76,8 @@ function assertIdFree(documentId: string, filePath: string): void {
 function fileAt(id: string): string | null {
   if (!hasAllowedExtension(id)) return null;
   const safePath = resolveSafePath(id);
-  return existsSync(safePath) ? safePath : null;
+  // the resolved target too: a symlink must not lead an implicit open past the allowlist
+  return hasAllowedExtension(safePath) && existsSync(safePath) ? safePath : null;
 }
 
 /**
@@ -91,8 +96,10 @@ function resolveDocumentId(id: string): string {
     throw new UserError(errorMessage(error));
   }
   if (!file) return alias ?? id;
-  const holder = [...sourceByDoc].find(([, source]) => source.path === file);
-  if (holder) return holder[0];
+  const holder =
+    [...sourceByDoc].find(([, source]) => source.path === file)?.[0] ??
+    [...boundByDoc].find(([, bound]) => bound === file)?.[0];
+  if (holder) return holder;
   if (named.length > 0) {
     const ids = named.map(([documentId]) => `"${documentId}"`).join(', ');
     throw new UserError(
@@ -145,13 +152,20 @@ onDocumentLifecycle((_event, documentId) => encodingByDoc.delete(documentId));
 
 /** Returns a rollback for what the maps above know about a document's file */
 export function captureFileState(documentId: string): () => void {
-  const maps: Array<Map<string, unknown>> = [encodingByDoc, sourceByDoc, recordsByDoc, boundByDoc];
+  const maps: Array<Map<string, unknown>> = [
+    encodingByDoc,
+    sourceByDoc,
+    recordsByDoc,
+    boundByDoc,
+    detachedByDoc
+  ];
   const records = recordsByDoc.get(documentId);
   const values = [
     encodingByDoc.get(documentId),
     sourceByDoc.get(documentId),
     records && new Map(records),
-    boundByDoc.get(documentId)
+    boundByDoc.get(documentId),
+    detachedByDoc.get(documentId)
   ];
   return () =>
     maps.forEach((map, i) => {
@@ -220,6 +234,7 @@ export function isBoundTarget(documentId: string, filePath: unknown): boolean {
 
 /** Binds the document, or returns why its file cannot be written */
 function bindFile(documentId: string, safePath: string): string | null {
+  detachedByDoc.delete(documentId);
   try {
     assertWritableTarget(safePath);
     accessSync(safePath, constants.W_OK);
@@ -268,7 +283,34 @@ export function refreshFromDisk(documentId: string): string | null {
   return reloadIfChanged(documentId) ?? earlier;
 }
 
+const cannotReload = (documentId: string, safePath: string, error: unknown): UserError =>
+  new UserError(
+    `"${documentId}": ${safePath} changed on disk and cannot be reloaded (${errorMessage(error)}); nothing applied`
+  );
+
+/** Takes a file that is back from disk, so that no call applies to the outdated text in memory */
+function reattach(documentId: string, safePath: string): string | null {
+  if (!existsSync(safePath)) return null;
+  try {
+    reloadFrom(documentId, safePath, readFileCapped(resolveSafePath(safePath)));
+  } catch (error) {
+    throw cannotReload(documentId, safePath, error);
+  }
+  const unbound = bindFile(documentId, safePath);
+  return `[reloaded "${documentId}": ${safePath} is back${saveNote(unbound)}; edits made while it was missing are discarded; undo history reset; check line numbers]`;
+}
+
+/** For a call that edited a document whose file is still missing */
+export function unsavedNote(documentId: string): string | null {
+  const safePath = autosaveEnabled() ? detachedByDoc.get(documentId) : undefined;
+  return safePath
+    ? `[not saved: ${safePath} is still missing; "${documentId}" is changed in memory only (save_to_file writes it)]`
+    : null;
+}
+
 function reloadIfChanged(documentId: string): string | null {
+  const detached = autosaveEnabled() ? detachedByDoc.get(documentId) : undefined;
+  if (detached) return reattach(documentId, detached);
   const safePath = boundPath(documentId);
   if (!safePath) return null;
   try {
@@ -279,11 +321,10 @@ function reloadIfChanged(documentId: string): string | null {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       boundByDoc.delete(documentId);
+      detachedByDoc.set(documentId, safePath);
       return `[${safePath} no longer exists; "${documentId}" is no longer auto-saved (save_to_file writes it again)]`;
     }
-    throw new UserError(
-      `"${documentId}": ${safePath} changed on disk and cannot be reloaded (${errorMessage(error)}); nothing applied`
-    );
+    throw cannotReload(documentId, safePath, error);
   }
 }
 
@@ -424,7 +465,11 @@ function loadFileContent(filePath: string): string {
 }
 
 /** Reads the file into the document and binds it; returns why it cannot be auto-saved, or null */
-function openFile(documentId: string, filePath: string): string | null {
+function openFile(
+  documentId: string,
+  filePath: string,
+  name = path.basename(filePath)
+): string | null {
   const { text, encoding } = decodeFileText(loadFileContent(filePath));
   const safePath = resolveSafePath(filePath);
   const previousFile = boundByDoc.get(documentId) ?? sourceByDoc.get(documentId)?.path ?? null;
@@ -443,7 +488,8 @@ function openFile(documentId: string, filePath: string): string | null {
     tiptapClient.createDocument(documentId, text);
   }
   encodingByDoc.set(documentId, encoding);
-  recordSource(documentId, filePath);
+  recordSource(documentId, filePath, name);
+  detachedByDoc.delete(documentId);
   return autosaveEnabled() ? bindFile(documentId, safePath) : null;
 }
 
@@ -462,7 +508,7 @@ export function openByPath(args: ToolArgs, ids: string[]): string[] {
   for (const id of new Set(ids)) {
     if (tiptapClient.listDocuments().includes(id) || !fileAt(id)) continue;
     try {
-      notes.push(`[opened "${id}"${saveNote(openFile(id, id))}]`);
+      notes.push(`[opened "${id}"${saveNote(openFile(id, id, id))}]`);
     } catch (error) {
       throw new UserError(`Cannot open "${id}": ${errorMessage(error)}`);
     }
@@ -511,6 +557,14 @@ const REQUIRED: RequiredParams = {
   apply_patch: ['documentId', 'patch']
 };
 
+function isExistingFile(id: string): boolean {
+  try {
+    return fileAt(id) !== null;
+  } catch {
+    return false; // outside the allowed roots
+  }
+}
+
 function createDocumentOp(documentId: string, content: string, format: 'text' | 'html' | 'json') {
   if (tiptapClient.listDocuments().includes(documentId)) {
     throw new UserError(`Document "${documentId}" already exists`);
@@ -519,7 +573,10 @@ function createDocumentOp(documentId: string, content: string, format: 'text' | 
     throw new UserError('create supports format text or html; use set_content for json');
   }
   tiptapClient.createDocument(documentId, content, format);
-  return textResult(`Created document "${documentId}" ${revTag(documentId)}`);
+  const note = isExistingFile(documentId)
+    ? '; a file of this name exists: this is a separate scratch document, never saved to it'
+    : '';
+  return textResult(`Created document "${documentId}" ${revTag(documentId)}${note}`);
 }
 
 function setContentOp(documentId: string, content: string, format: 'text' | 'html' | 'json') {
@@ -531,6 +588,7 @@ function setContentOp(documentId: string, content: string, format: 'text' | 'htm
   tiptapClient.resetBaseline(documentId);
   // the text auto-save would strip the markup and links from the file
   if (bound) boundByDoc.delete(documentId);
+  if (format !== 'text') detachedByDoc.delete(documentId);
   const note = bound
     ? `; not auto-saved any more: ${bound} is unchanged (save_to_file with format "${format}" and overwrite: true writes it)`
     : '';
@@ -611,26 +669,21 @@ const inputSchema = z.object({
   patch: z
     .union([
       z.string(),
-      z.object({
-        operations: z.array(
-          z.union([
-            z.object({
-              type: z.literal('insert'),
-              line: z.number(),
-              content: z.string()
-            }),
-            z.object({
-              type: z.literal('delete'),
-              line: z.number()
-            }),
-            z.object({
-              type: z.literal('replace'),
-              line: z.number(),
-              content: z.string()
-            })
-          ])
-        )
-      })
+      z
+        .object({
+          operations: z.array(
+            z.union([
+              z
+                .object({ type: z.literal('insert'), line: z.number(), content: z.string() })
+                .strict(),
+              z.object({ type: z.literal('delete'), line: z.number() }).strict(),
+              z
+                .object({ type: z.literal('replace'), line: z.number(), content: z.string() })
+                .strict()
+            ])
+          )
+        })
+        .strict()
     ])
     .optional()
     .describe('apply_patch: unified diff string (applied by context) or {operations}'),
@@ -874,6 +927,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
             // an html/json export must not be overwritten with plain text later
             if (format !== 'text') {
               if (boundByDoc.get(documentId) === safePath) boundByDoc.delete(documentId);
+              if (detachedByDoc.get(documentId) === safePath) detachedByDoc.delete(documentId);
             } else if (!boundByDoc.has(documentId)) bindFile(documentId, safePath);
           }
 

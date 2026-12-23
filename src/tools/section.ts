@@ -172,6 +172,9 @@ function insertionIndex(
   documentId: string,
   args: { before?: string; after?: string; atEnd?: boolean }
 ): number {
+  if ([args.before, args.after, args.atEnd].filter(Boolean).length > 1) {
+    throw new UserError('pass only one of before, after, atEnd; nothing applied');
+  }
   if (args.before) return resolve(documentId, args.before).start - 1;
   const length = bodyOf(documentId).lines.length;
   if (args.after) return Math.min(resolve(documentId, args.after).end, length);

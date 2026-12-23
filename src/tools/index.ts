@@ -12,6 +12,7 @@ import {
   discardUnsaved,
   isBoundTarget,
   openByPath,
+  unsavedNote,
   refreshFromDisk,
   saveBound
 } from './document.js';
@@ -55,6 +56,7 @@ const expectSchema = z
     rev: z.number().int().optional(),
     text: z.string().optional()
   })
+  .strict()
   .optional()
   .describe('Fail unless doc is at rev / has text');
 
@@ -286,6 +288,8 @@ export function wrapHandler(
           recordSnapshot(id, tiptapClient.getRevision(id), textAtCurrentRev(id));
         });
     const autosave = autosaveScope(args);
+    const named = [...new Set(referencedIds(args))].filter(documentExists);
+    const statesBefore = named.map(documentState);
     let result: unknown;
     try {
       result = await (handler as (...a: unknown[]) => Promise<unknown>)(args, ...rest);
@@ -313,6 +317,10 @@ export function wrapHandler(
       throw new UserError(lines.filter(Boolean).join('\n'));
     }
     snapshotNewDocs();
+    named.forEach((id, i) => {
+      const note = documentState(id) !== statesBefore[i] ? unsavedNote(id) : null;
+      if (note) notes.push(note);
+    });
     const footer = joinFooter(finish(), finishTarget());
     return footer ? appendFooter(result, footer) : result;
   };

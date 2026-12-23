@@ -197,6 +197,9 @@ function scope(args: Args, lines: string[]): [number, number] {
 }
 
 function pick<T extends Block>(blocks: T[], args: Args, kind: string): [T, number] {
+  if (args.line !== undefined && args.nth !== undefined) {
+    throw new UserError(`pass line or nth to pick the ${kind}, not both; nothing applied`);
+  }
   if (args.line !== undefined) {
     const at = args.line - 1;
     const i = blocks.findIndex((b) => at >= b.start && at <= b.end);
@@ -367,6 +370,11 @@ function setCell(args: Args) {
 
 function valuesToCells(table: Table, values: NonNullable<Args['values']>): string[] {
   const names = table.header.cells;
+  if (Array.isArray(values) && values.length > names.length) {
+    throw new UserError(
+      `${values.length} values for ${names.length} columns (${names.join(', ')}); nothing applied`
+    );
+  }
   if (Array.isArray(values)) return names.map((_, i) => escapeCell(values[i] ?? ''));
   const keys = Object.keys(values);
   const unknown = keys.filter((k) => !names.some((n) => n.toLowerCase() === k.toLowerCase()));
@@ -561,6 +569,9 @@ function findByIndex(args: Args, lines: string[]): Hit {
 function listToggleTask(args: Args) {
   const lines = linesOf(args.documentId);
   const byIndex = args.item !== undefined;
+  if (byIndex && args.text !== undefined) {
+    throw new UserError('pass item or text, not both; nothing applied');
+  }
   const { at, list, nth } = byIndex ? findByIndex(args, lines) : findByText(args, lines);
   const item = itemOf(lines[at]);
   const name = byIndex ? `item ${args.item}` : 'item';

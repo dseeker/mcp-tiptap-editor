@@ -67,6 +67,7 @@ const inputSchema = z.object({
                 .optional()
                 .describe('whole-document includes check, not range-scoped')
             })
+            .strict()
             .optional()
         })
         .passthrough()
@@ -198,6 +199,10 @@ function paramsProblem(documentId: string, step: Step): string | null {
   if ('expect' in params) return 'put expect on the step, next to params, not inside params';
   if (params.documentId !== undefined && params.documentId !== documentId) {
     return 'params.documentId differs from the sequence documentId';
+  }
+  // a repeat of the step's own value is harmless; a different one would be ignored
+  if ((params.operation ?? operation) !== operation || (params.tool ?? tool) !== tool) {
+    return 'params names another tool or operation than the step; put them on the step only';
   }
   // an unknown operation is left to fail in its turn, like an unknown tool
   if (!group.inputSchema.shape.operation.options.includes(operation)) return null;
@@ -471,6 +476,11 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
   },
 
   handler: async (args: Args) => {
+    if ((args as { operation?: unknown }).operation !== undefined) {
+      throw new UserError(
+        'execute_sequence does not use: operation (each step has its own); nothing applied'
+      );
+    }
     checkParams('execute_sequence', args, PARAMS);
     const { documentId, operations } = args;
     if (!Array.isArray(operations)) {

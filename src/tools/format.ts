@@ -14,15 +14,19 @@ import { tiptapClient } from '../tiptap/client.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
-const PositionSchema = z.object({
-  line: z.number(),
-  column: z.number()
-});
+const PositionSchema = z
+  .object({
+    line: z.number(),
+    column: z.number()
+  })
+  .strict();
 
-const RangeSchema = z.object({
-  from: PositionSchema,
-  to: PositionSchema
-});
+const RangeSchema = z
+  .object({
+    from: PositionSchema,
+    to: PositionSchema
+  })
+  .strict();
 
 const REQUIRED: RequiredParams = {
   apply_style: ['range', 'format'],
