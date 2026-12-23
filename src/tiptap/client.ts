@@ -696,7 +696,7 @@ function spliceNode(node: PMNode, splices: Splice[]): PMNode {
 interface BlockChange {
   offset: number;
   node: PMNode;
-  next: PMNode | null;
+  next: PMNode | PMNode[] | null;
   /** StepMap triples of this change */
   ranges: number[];
 }
@@ -714,12 +714,36 @@ function applyBlocks(tr: Transaction, changes: BlockChange[]): void {
     if (offset < from || offset >= to) return;
     const change = changes[k]?.offset === offset ? changes[k++] : undefined;
     const next = change ? change.next : node;
-    if (next) blocks.push(next);
+    if (Array.isArray(next)) for (const added of next) blocks.push(added);
+    else if (next) blocks.push(next);
     for (let i = 0; i < (change?.ranges.length ?? 0); i += 3) {
       addRange(ranges, change!.ranges[i], change!.ranges[i + 1], change!.ranges[i + 2]);
     }
   });
   tr.step(new BatchStep(from, to, new Slice(Fragment.from(blocks), 0, 0), ranges));
+}
+
+/** One patched line: `inserts` go before it; `text` rewrites it, null deletes it, undefined keeps it */
+function patchedLine(
+  node: PMNode,
+  offset: number,
+  inserts: string[],
+  text: string | null | undefined
+): BlockChange[] {
+  const added = paragraphsFor(splitLines(inserts));
+  const size = (nodes: PMNode[]) => nodes.reduce((sum, n) => sum + n.nodeSize, 0);
+  if (text === undefined) {
+    return [{ offset, node, next: [...added, node], ranges: [offset, 0, size(added)] }];
+  }
+  const texts = text === null ? [] : splitLines([text]);
+  if (inserts.length === 0 && texts.length === 1) {
+    if (node.textContent === texts[0]) return [];
+    const splice = lineSplice(node, texts[0]);
+    const ranges = [offset + 1 + splice.from, splice.to - splice.from, splice.text.length];
+    return [{ offset, node, next: spliceNode(node, [splice]), ranges }];
+  }
+  const next = added.concat(paragraphsFor(texts));
+  return [{ offset, node, next, ranges: [offset, node.nodeSize, size(next)] }];
 }
 
 /** False (nothing queued) when an edit is not confined to one line */
@@ -1761,6 +1785,7 @@ class TipTapClient {
 
   /** Rewrite only the lines that differ, in one undo step; null removes a line (never the first). */
   private applyLineChanges(documentId: string, lines: string[], next: Array<string | null>): void {
+    if (this.applyManyLineChanges(documentId, lines, next)) return;
     const endOf = (i: number) => ({ line: i + 1, column: lines[i].length + 1 });
     const edits = next.flatMap((text, i) => {
       if (text === lines[i]) return [];
@@ -1768,6 +1793,36 @@ class TipTapClient {
       return [{ range: { from: { line: i + 1, column: 1 }, to: endOf(i) }, text }];
     });
     this.replaceRanges(documentId, edits);
+  }
+
+  /**
+   * Many rewrites and line removals as one step (removals span two lines, which `replaceRanges`
+   * cannot batch). False, with nothing changed, for few changes or a non line-per-block document.
+   */
+  private applyManyLineChanges(
+    documentId: string,
+    lines: string[],
+    next: Array<string | null>
+  ): boolean {
+    let count = 0;
+    next.forEach((text, i) => (count += text === lines[i] ? 0 : 1));
+    if (count <= BATCH_EDIT_THRESHOLD) return false;
+    const editor = this.getEditor(documentId);
+    const nodes = lineNodes(editor.state.doc);
+    if (nodes.length !== lines.length || nodes.some((n, i) => n.node.textContent !== lines[i])) {
+      return false;
+    }
+    const changes = nodes.flatMap(({ node, offset }, i): BlockChange[] => {
+      const text = next[i];
+      if (text === null) {
+        return [{ offset, node, next: null, ranges: [offset, node.nodeSize, 0] }];
+      }
+      return text === lines[i] ? [] : patchedLine(node, offset, [], text);
+    });
+    const tr = editor.state.tr;
+    applyBlocks(tr, changes);
+    editor.dispatch(tr);
+    return true;
   }
 
   /**
@@ -2787,16 +2842,33 @@ class TipTapClient {
     const { operations } = patch;
     const byLine = this.groupPatchByLine(documentId, operations);
 
-    // Bottom-up, so every line number keeps referring to the original document
-    for (const line of [...byLine.keys()].sort((a, b) => b - a)) {
+    // One transaction over the original line numbers: a step per operation is quadratic
+    const editor = this.getEditor(documentId);
+    const nodes = lineNodes(editor.state.doc);
+    const changes: BlockChange[] = [];
+    const appended: string[] = [];
+    let deleted = 0;
+    for (const line of [...byLine.keys()].sort((a, b) => a - b)) {
       const { inserts, change } = byLine.get(line)!;
-      if (!change) {
-        this.insertLines(documentId, line, inserts);
+      const target = nodes[line - 1];
+      if (!target) {
+        appended.push(...inserts);
         continue;
       }
-      const replacement = change.type === 'replace' ? [change.content] : [];
-      this.replaceLines(documentId, line, line, [...inserts, ...replacement]);
+      if (change?.type === 'delete' && inserts.length === 0) deleted++;
+      const text = change && (change.type === 'replace' ? change.content : null);
+      changes.push(...patchedLine(target.node, target.offset, inserts, text));
     }
+    const tr = editor.state.tr;
+    const added = splitLines(appended);
+    if (deleted === nodes.length) {
+      // no original line survives: a document needs at least one paragraph at every step
+      tr.replaceWith(0, tr.doc.content.size, paragraphsFor(added.length ? added : ['']));
+    } else {
+      applyBlocks(tr, changes);
+      if (added.length) tr.insert(tr.doc.content.size, paragraphsFor(added));
+    }
+    if (tr.docChanged) editor.dispatch(tr);
 
     log.info(`Applied patch with ${operations.length} operations`);
   }

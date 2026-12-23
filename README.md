@@ -27,7 +27,9 @@ TipTap provides:
 - **Headless architecture**: No DOM required - perfect for server-side operations
 - **Virtual document**: Instantiate editors in Node.js without a browser
 - **Atomic operations**: Precise transformations tracked by line/column
-- **Extensible**: Rich ecosystem of extensions for various text operations## Use Cases
+- **Extensible**: Rich ecosystem of extensions for various text operations
+
+## Use Cases
 
 The primary advantage of this MCP server is **token efficiency**. By performing surgical, atomic operations, AI assistants can make complex changes to documents with minimal token overhead, leading to faster response times and lower API costs.
 
@@ -45,7 +47,9 @@ The primary advantage of this MCP server is **token efficiency**. By performing 
 - **Precise Editing**: Change a single word at `line: 42, column: 15` without touching the rest of the sentence.
 - **Structural Reorganization**: Move the "Conclusion" section before the "Discussion" section using a single `move_block` command.
 - **Code Refactoring**: Rename a function across an entire document with one `replace_all` call.
-- **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.## MCP Tools
+- **Format Preservation**: Apply bold to a phrase while preserving all other existing formatting.
+
+## MCP Tools
 
 The server provides **11 grouped tools** for AI assistants, organized by operation type. Each tool accepts an `operation` parameter to specify the specific action to perform. This design reduces cognitive load and improves AI discoverability compared to having 65+ individual tools.
 
@@ -63,24 +67,22 @@ The server provides **11 grouped tools** for AI assistants, organized by operati
 | **section**   | 9                | Heading-path sections (get, replace_body, delete, move, duplicate, swap, rename, concat, split_by_heading); cross-document via toDocumentId                                                                                                                                                                                                |
 | **data**      | 8                | Markdown tables/lists as data (table_get, set_cell, add_row, delete_row, sort_by, list_add_item, list_toggle_task, list_sort); address by nth/within/line                                                                                                                                                                                  |
 | **history**   | 7                | Undo/redo and checkpoints (undo, redo, get_history, checkpoint, revert, list_checkpoints, diff)                                                                                                                                                                                                                                            |
-| **sequence**  | 1                | Batch operations (execute a sequence of operations atomically)                                                                                                                                                                                                                                                                             |
+| **sequence**  | 1                | Batch operations in one call; all-or-nothing with `mode: "mapped"`                                                                                                                                                                                                                                                                             |
 
 ### Usage Pattern
 
-All grouped tools follow this pattern:
+All grouped tools follow this pattern. The tool name is the MCP tool you call; the arguments carry `operation` and its parameters:
 
 ```typescript
-// Example: Get document content
+// Tool "document": get document content
 {
-  "tool": "document",
   "documentId": "my-doc",
   "operation": "get_content",
   "format": "text"  // operation-specific parameters
 }
 
-// Example: Replace all occurrences
+// Tool "edit": replace all occurrences
 {
-  "tool": "edit",
   "documentId": "my-doc",
   "operation": "replace_all",
   "searchText": "foo",
@@ -88,9 +90,8 @@ All grouped tools follow this pattern:
   "caseSensitive": false
 }
 
-// Example: Move lines
+// Tool "edit": move lines
 {
-  "tool": "edit",
   "documentId": "my-doc",
   "operation": "move_lines",
   "startLine": 10,
@@ -105,7 +106,7 @@ All grouped tools follow this pattern:
 <summary><b>document</b> - Document Management (12 operations)</summary>
 
 - **load_from_file**: Load document from filesystem (`documentId` defaults to the file name)
-- **list_files**: List loadable `.md`/`.markdown`/`.txt` files under the allowed roots
+- **list_files**: List loadable `.md`/`.markdown`/`.txt`/`.html`/`.htm`/`.json` files under the allowed roots
 - **save_to_file**: Save document to filesystem. Text round-trips byte-exact: indentation, space runs, tabs and trailing spaces are kept (one paragraph per line, no HTML parsing). A UTF-8 BOM is stripped on load and a CRLF file (every break `\r\n`) is normalized to `\n` in memory; both are restored on text save. Mixed line endings are kept as-is (stray `\r` stays in the line). A final newline is kept as a trailing empty line, so its presence or absence round-trips.
 - **get_content**: Retrieve content (text/html/json format)
 - **get_info**: Get statistics (lines, words, characters)
@@ -242,11 +243,10 @@ All grouped tools follow this pattern:
 <details>
 <summary><b>sequence</b> - Batch Operations</summary>
 
-Execute multiple operations atomically in sequence. Aborts on first error.
+Execute multiple operations in order (tool `execute_sequence`). Aborts on the first error. By default, steps that already ran stay applied. With `mode: "mapped"` the sequence is atomic and every line/column refers to the document as of the call; `atomic: true` also turns on rollback.
 
 ```typescript
 {
-  "tool": "execute_sequence",
   "documentId": "my-doc",
   "operations": [
     { "tool": "clipboard", "operation": "cut_text", "params": { "range": {...} } },
@@ -256,7 +256,9 @@ Execute multiple operations atomically in sequence. Aborts on first error.
 ```
 
 **Token Efficiency**: 3-5 operations in one call saves ~50-100 tokens vs individual calls.
-</details>## Architecture
+</details>
+
+## Architecture
 
 This MCP server is designed for local-only use via standard input/output (STDIO), ensuring fast, low-latency communication with clients like Claude Desktop without the need for an HTTP server.
 
@@ -294,7 +296,7 @@ This MCP server is designed for local-only use via standard input/output (STDIO)
 
 ```bash
 # Clone repository
-git clone https://github.com/yourusername/mcp-tiptap-editor.git
+git clone https://github.com/dseeker/mcp-tiptap-editor.git
 cd mcp-tiptap-editor
 
 # Install dependencies
@@ -310,12 +312,14 @@ npm run build
 
 This MCP server can be integrated with any AI assistant that supports the Model Context Protocol. Below are configuration instructions for common tools.
 
+> **Note:** `npx -y mcp-tiptap-editor` installs the published 2.0.0, which still runs the old engine. This README describes the source tree; build from source (below) to get it.
+
 ### Claude Desktop
 
 Claude Desktop uses a `claude_desktop_config.json` file, typically located in your user configuration directory. Add the `mcpServers` block to this file.
 
 **Recommended (run from NPM):**
-This configuration uses `npx` to automatically download and run the latest version of the editor from the NPM registry.
+This configuration uses `npx` to download and run the latest published version from the NPM registry (currently 2.0.0, old engine).
 
 ```json
 {
@@ -335,7 +339,7 @@ If you are developing the server locally, point the command to your build output
 {
   "mcpServers": {
     "tiptap-editor": {
-      "command": "bun",
+      "command": "node",
       "args": ["/path/to/your/mcp-tiptap-editor/dist/index.js"]
     }
   }
@@ -433,7 +437,7 @@ document.load_from_file({ documentId: "article", filePath: "article.md" })
 search.find_text({ documentId: "article", operation: "find_text", searchText: "algorithm" }) // → returns positions
 
 // 3. Select word at first occurrence
-navigate.select_word({ documentId: "article", operation: "select_word", line: 12, column: 15 }) // → returns range
+navigate.select_word({ documentId: "article", operation: "select_word", position: { line: 12, column: 15 } }) // → returns range
 
 // 4. Replace with new text
 edit.replace_range({ documentId: "article", operation: "replace_range", range: {...}, text: "method" })
@@ -442,7 +446,7 @@ edit.replace_range({ documentId: "article", operation: "replace_range", range: {
 **Batch formatting cleanup:**
 
 ```typescript
-// Execute multiple operations atomically
+// Run several operations in one call
 execute_sequence({
   documentId: 'article',
   operations: [

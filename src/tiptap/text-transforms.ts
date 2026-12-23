@@ -38,10 +38,13 @@ const slugify = (line: string): string =>
     .replace(/^-|-$/g, '');
 
 /** Reverse by grapheme, so emoji and combining marks stay intact */
-const reverse = (line: string): string =>
-  Array.from(new Intl.Segmenter().segment(line), (s) => s.segment)
-    .reverse()
-    .join('');
+const reverse = (line: string): string => {
+  // printable ASCII and tabs are one grapheme each; the segmenter is some 30x slower
+  const graphemes = /^[\t -~]*$/.test(line)
+    ? line.split('')
+    : Array.from(new Intl.Segmenter().segment(line), (s) => s.segment);
+  return graphemes.reverse().join('');
+};
 
 export const TRANSFORMS: Record<Transformation, (line: string) => string> = {
   uppercase: (line) => line.toUpperCase(),
