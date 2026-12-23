@@ -1,222 +1,39 @@
-// Logger utility that works in both Node.js and Cloudflare Worker environments
-
-// Check if we're in a Cloudflare Worker environment
-const isCloudflareWorker = typeof globalThis !== 'undefined' && 'caches' in globalThis;
-
+// stderr-only logger: stdout carries JSON-RPC. MCP_LOG_PATH also appends to <path>/logs/.
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 type LogMeta = Record<string, unknown>;
-interface Logger {
-  info?: (message: string, meta?: LogMeta) => void;
-  error?: (message: string, error?: unknown, meta?: LogMeta) => void;
-  warn?: (message: string, meta?: LogMeta) => void;
-  debug?: (message: string, meta?: LogMeta) => void;
-}
-
-// Simple console-based logger for environments that don't support winston
-const simpleLogger = {
-  info: (message: string, meta?: LogMeta) => {
-    const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.error(`[INFO] ${logMessage}`);
-  },
-  error: (message: string, error?: unknown, meta?: LogMeta) => {
-    const errorMeta =
-      error instanceof Error
-        ? { error: error.message, stack: error.stack, ...meta }
-        : { error, ...meta };
-    const logMessage = `${message} ${JSON.stringify(errorMeta)}`;
-    console.error(`[ERROR] ${logMessage}`);
-  },
-  warn: (message: string, meta?: LogMeta) => {
-    const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.error(`[WARN] ${logMessage}`);
-  },
-  debug: (message: string, meta?: LogMeta) => {
-    const logMessage = meta ? `${message} ${JSON.stringify(meta)}` : message;
-    console.error(`[DEBUG] ${logMessage}`);
-  }
-};
-
-let logger: Logger = simpleLogger; // Default to simple logger, upgrade if possible
-
-// Asynchronously initialize the full-featured Node.js logger
-async function initializeNodeLogger() {
+const LEVELS = ['error', 'warn', 'info', 'debug'] as const;
+function write(level: (typeof LEVELS)[number], message: string, meta?: LogMeta): void {
+  const max = LEVELS.indexOf(process.env.MCP_LOG_LEVEL as typeof level);
+  if (LEVELS.indexOf(level) > (max < 0 ? LEVELS.indexOf('info') : max)) return;
   try {
-    // Use dynamic imports for Node.js-specific modules
-    const winston = await import('winston');
-    const path = await import('path');
-    const fs = await import('fs');
-
-    // File logs only on request; winston appends, so existing logs are never truncated
-    const logRoot = process.env.MCP_LOG_PATH;
-    const logsDir = logRoot ? path.join(logRoot, 'logs') : null;
-    if (logsDir) fs.mkdirSync(logsDir, { recursive: true });
-
-    const winstonLogger = winston.createLogger({
-      level: process.env.MCP_LOG_LEVEL || 'info',
-      format: winston.format.combine(
-        winston.format.timestamp(),
-        winston.format.errors({ stack: true }),
-        winston.format.json()
-      ),
-      defaultMeta: { service: 'tiptap-editor' },
-      transports: logsDir
-        ? [
-            new winston.transports.File({
-              filename: path.join(logsDir, 'error.log'),
-              level: 'error'
-            }),
-            new winston.transports.File({
-              filename: path.join(logsDir, 'combined.log')
-            })
-          ]
-        : []
-    });
-
-    // Without log files, or in development, log to stderr (never stdout: it carries JSON-RPC)
-    const wantsConsole =
-      process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true';
-    if (!logsDir || wantsConsole) {
-      winstonLogger.add(
-        new winston.transports.Console({
-          format: winston.format.combine(winston.format.colorize(), winston.format.simple()),
-          stderrLevels: Object.keys(winston.config.npm.levels)
-        })
-      );
-    }
-
-    // Overwrite the simple logger with the winston instance
-    logger = winstonLogger;
-
-    // Log initialization now that the logger is ready
-    log.info('Logger initialized', {
-      environment: 'nodejs',
-      hasWinston: true,
-      level: process.env.MCP_LOG_LEVEL || 'info',
-      console: process.env.NODE_ENV === 'development' || process.env.MCP_LOG_CONSOLE === 'true'
-    });
-  } catch (error) {
-    console.error(
-      'Failed to initialize Winston logger, falling back to simple console logger.',
-      error
-    );
-    // If initialization fails, logger will remain the simpleLogger instance
+    const entry = { level, message, service: 'tiptap-editor', ...meta };
+    const line = JSON.stringify({ ...entry, timestamp: new Date().toISOString() }) + '\n';
+    const root = process.env.MCP_LOG_PATH;
+    if (!root || process.env.MCP_LOG_CONSOLE === 'true') process.stderr.write(line);
+    if (!root) return;
+    mkdirSync(join(root, 'logs'), { recursive: true });
+    appendFileSync(join(root, 'logs', 'combined.log'), line);
+    if (level === 'error') appendFileSync(join(root, 'logs', 'error.log'), line);
+  } catch {
+    // logging must never break a tool call
   }
 }
-
-// If in a Node.js environment, attempt to initialize the full logger
-if (!isCloudflareWorker) {
-  initializeNodeLogger();
-}
-
-// Helper functions for common logging patterns
 export const log = {
-  info: (message: string, meta?: LogMeta) => {
-    if (logger.info) {
-      logger.info(message, meta);
-    } else {
-      simpleLogger.info(message, meta);
-    }
-  },
+  info: (message: string, meta?: LogMeta) => write('info', message, meta),
+  warn: (message: string, meta?: LogMeta) => write('warn', message, meta),
+  debug: (message: string, meta?: LogMeta) => write('debug', message, meta),
   error: (message: string, error?: unknown, meta?: LogMeta) => {
-    const errorMeta =
-      error instanceof Error
-        ? { error: error.message, stack: error.stack, ...meta }
-        : { error, ...meta };
-    if (logger.error) {
-      logger.error(message, errorMeta);
-    } else {
-      simpleLogger.error(message, error, meta);
-    }
+    const cause = error instanceof Error ? { error: error.message, stack: error.stack } : { error };
+    write('error', message, { ...cause, ...meta });
   },
-  warn: (message: string, meta?: LogMeta) => {
-    if (logger.warn) {
-      logger.warn(message, meta);
-    } else {
-      simpleLogger.warn(message, meta);
-    }
-  },
-  debug: (message: string, meta?: LogMeta) => {
-    if (logger.debug) {
-      logger.debug(message, meta);
-    } else {
-      simpleLogger.debug(message, meta);
-    }
-  },
-
-  // Specialized logging for MCP operations
-  mcpCall: (toolName: string, params: unknown, executionTime?: number) => {
-    const logData = {
-      toolName,
-      params,
-      executionTime: executionTime ? `${executionTime}ms` : undefined,
-      category: 'mcp-call'
-    };
-    if (logger.info) {
-      logger.info('MCP Tool Called', logData);
-    } else {
-      simpleLogger.info('MCP Tool Called', logData);
-    }
-  },
-
-  workflowyRequest: (operation: string, params: unknown, responseSize?: number) => {
-    const logData = {
-      operation,
-      params,
-      responseSize: responseSize ? `${responseSize} characters` : undefined,
-      category: 'workflowy-api'
-    };
-    if (logger.debug) {
-      logger.debug('Workflowy API Request', logData);
-    } else {
-      simpleLogger.debug('Workflowy API Request', logData);
-    }
-  },
-
-  workflowyResponse: (operation: string, response: unknown, size?: number) => {
-    const responseStr = typeof response === 'string' ? response : JSON.stringify(response, null, 2);
-    const responseSize = size || responseStr.length;
-
-    const logData = {
-      operation,
-      fullResponse: responseStr,
-      fullResponseSize: responseSize,
-      category: 'workflowy-response'
-    };
-    if (logger.debug) {
-      logger.debug('Workflowy API Response', logData);
-    } else {
-      simpleLogger.debug('Workflowy API Response', logData);
-    }
-  },
-
-  performance: (operation: string, duration: number, additionalMetrics?: LogMeta) => {
-    const logData = {
-      operation,
-      duration: `${duration}ms`,
-      ...additionalMetrics,
-      category: 'performance'
-    };
-    if (logger.info) {
-      logger.info('Performance Metric', logData);
-    } else {
-      simpleLogger.info('Performance Metric', logData);
-    }
-  },
-
-  tokenLimitWarning: (operation: string, tokenCount: number, limit: number = 25000) => {
-    const logData = {
-      operation,
-      tokenCount,
-      limit,
-      percentage: Math.round((tokenCount / limit) * 100),
-      category: 'token-limit'
-    };
-    if (logger.warn) {
-      logger.warn('Token Limit Warning', logData);
-    } else {
-      simpleLogger.warn('Token Limit Warning', logData);
-    }
-  }
+  mcpCall: (toolName: string, params: unknown, executionTime?: number) =>
+    write('info', 'MCP Tool Called', { toolName, params, executionTime }),
+  workflowyRequest: (operation: string, params: unknown) =>
+    write('debug', 'Workflowy API Request', { operation, params }),
+  performance: (operation: string, duration: number) =>
+    write('info', 'Performance Metric', { operation, duration }),
+  tokenLimitWarning: (operation: string, tokenCount: number) =>
+    write('warn', 'Token Limit Warning', { operation, tokenCount })
 };
-
-export { logger };
 export default log;

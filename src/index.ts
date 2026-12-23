@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { FastMCP } from 'fastmcp';
-import dotenv from 'dotenv';
 import { registerTools } from './tools/index.js';
 import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
@@ -12,7 +11,6 @@ const server = new FastMCP({
   version: packageJson.version as `${number}.${number}.${number}`
 });
 
-dotenv.config();
 registerTools(server);
 registerPrompts(server);
 registerResources(server);
