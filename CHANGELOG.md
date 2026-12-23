@@ -1,3 +1,18 @@
+# [2.3.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.2.0...v2.3.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* stop hashing the whole document on every call ([78c7b7f](https://github.com/dseeker/mcp-tiptap-editor/commit/78c7b7ff6b91b8c1bebd66aebf1430c7b738700f))
+* treat spellings of one file as one document and tighten listing notes ([d58aa78](https://github.com/dseeker/mcp-tiptap-editor/commit/d58aa783bc03be8e4f4e3f6b2371dc57d82dd32c))
+
+
+### Features
+
+* bound listing results and show outline hashes only on request ([dfb7e11](https://github.com/dseeker/mcp-tiptap-editor/commit/dfb7e11dacbaf61f0922619aebb88a6c8a1990db))
+* move and copy across files in one call ([ed7f8b9](https://github.com/dseeker/mcp-tiptap-editor/commit/ed7f8b9ee12682296d6b99c37c790f190f0284b3))
+* one heading resolver, TOC levels and candidate lists ([e918b5e](https://github.com/dseeker/mcp-tiptap-editor/commit/e918b5ea87bf2eb2c2df80da90769e810b929248))
+
 # [2.2.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.1.1...v2.2.0) (2026-12-23)
 
 
