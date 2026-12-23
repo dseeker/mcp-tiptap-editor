@@ -76,8 +76,15 @@ export function findSnapshotText(documentId: string, rev: number): string {
   );
 }
 
-/** Error for a failed `expect`: a new rev alone would overwrite whatever changed. */
-export function expectFailed(problem: string, current: number, since?: number): string {
+/**
+ * Error for a failed `expect`: a new rev alone would overwrite whatever changed. After earlier
+ * sequence steps (`step` > 1) they may have been applied, or rolled back with the rev moving on,
+ * so neither "Nothing applied" nor the current number can be promised.
+ */
+export function expectFailed(problem: string, current: number, since?: number, step = 1): string {
   const check = since === undefined ? '' : `document changes sinceRev:${since} or `;
-  return `expect failed: ${problem}. Nothing applied; check what changed (${check}re-read) before retrying with expect.rev=${current}`;
+  const advice = `check what changed (${check}re-read) before retrying with`;
+  return step > 1
+    ? `expect failed at step ${step}: ${problem}; ${advice} the current rev`
+    : `expect failed: ${problem}. Nothing applied; ${advice} expect.rev=${current}`;
 }

@@ -100,11 +100,11 @@ function reusablePath(full: string): string {
   return isInsideRoot(full, process.cwd()) ? path.relative(process.cwd(), full) : full;
 }
 
-function collectTextFiles(dir: string, depth: number, out: string[]): void {
+function collectTextFiles(dir: string, depth: number, out: Set<string>): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (out.length >= LIST_MAX_FILES) return;
+    if (out.size >= LIST_MAX_FILES) return;
     const full = path.join(dir, entry.name);
-    if (entry.isFile() && hasAllowedExtension(entry.name)) out.push(reusablePath(full));
+    if (entry.isFile() && hasAllowedExtension(entry.name)) out.add(reusablePath(full));
     else if (entry.isDirectory() && depth < LIST_MAX_DEPTH && !SKIPPED_DIRS.has(entry.name)) {
       collectTextFiles(full, depth + 1, out);
     }
@@ -113,9 +113,9 @@ function collectTextFiles(dir: string, depth: number, out: string[]): void {
 
 /** Files with an allowed extension under the allowed roots, as paths that open as they are, capped. */
 export function listTextFiles(): string[] {
-  const files: string[] = [];
+  const files = new Set<string>(); // roots may overlap: a file counts once against the cap
   for (const root of getAllowedRoots()) collectTextFiles(root, 0, files);
-  return [...new Set(files)].sort(); // roots may overlap
+  return [...files].sort();
 }
 
 /** Appended to path errors so the caller sees valid file names instead of guessing. */

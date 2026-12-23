@@ -62,6 +62,12 @@ describe('listed paths open as printed', () => {
     }
   });
 
+  test('overlapping roots do not spend the 50-file cap on duplicates', async () => {
+    for (let i = 0; i < 30; i++) writeFileSync(join(outside, 'sub', `n${i}.md`), 'n');
+    process.env.TIPTAP_ALLOWED_ROOTS = [join(outside, 'sub'), outside, inside].join(delimiter);
+    expect((await listed()).length).toBe(32);
+  });
+
   test('the "Files here:" hint prints paths that load', async () => {
     const error = await call(documentTool, {
       operation: 'load_from_file',
@@ -98,6 +104,22 @@ describe('expect, revision and case defaults', () => {
       })
     ).rejects.toThrow(advice);
   });
+
+  test.each([true, false])(
+    'a later step expect failure promises nothing about earlier steps (atomic %p)',
+    async (atomic) => {
+      const step = { tool: 'edit', operation: 'insert_text', params: stale };
+      const error = await call(sequenceTool, {
+        documentId: ID,
+        atomic,
+        operations: [step, { ...step, expect: { rev: 0 } }]
+      }).catch((e: Error) => e.message);
+      expect(error).toContain('expect failed at step 2: document is at rev 1, expected 0');
+      expect(error).toContain('retrying with the current rev');
+      expect(error).not.toContain('Nothing applied');
+      expect(error).not.toContain('expect.rev=');
+    }
+  );
 
   test('create, load-free reads, outline and get_info report the revision', async () => {
     const doc = (operation: string, documentId = ID) =>

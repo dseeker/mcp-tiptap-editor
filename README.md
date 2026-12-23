@@ -132,7 +132,7 @@ A failed call on a loaded file changes nothing on disk.
 | `3 matches; pass occurrence` | add surrounding text to `find`, set `within`, or pass `occurrence` |
 | `no match for` | copy the exact text from the candidates listed, or from `find_text` |
 | `heading not found` | use a heading from the message or from `outline` |
-| `expect failed: document is at rev` | see what changed with `document` `changes` and `sinceRev`, or re-read, then retry. Do not only raise the number |
+| `expect failed: document is at rev` (in a sequence also `expect failed at step`) | see what changed with `document` `changes` and `sinceRev`, or re-read, then retry. Do not only raise the number |
 | `expect failed: text not found` | re-read: the text you expected is no longer there |
 | `[reloaded … changed on disk` | someone else edited the file: look up line numbers again. Undo history was reset |
 | `document changed since preview`, `unknown or expired token` | run `bulk` again for a new token (valid for 10 minutes) |

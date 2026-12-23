@@ -290,14 +290,14 @@ function checkStepExpect(documentId: string, expect: Expect | undefined, step: n
   const rev = tiptapClient.getRevision(documentId);
   if (expect.rev !== undefined && expect.rev !== rev) {
     throw new Error(
-      expectFailed(`document is at rev ${rev}, expected ${expect.rev}`, rev, expect.rev)
+      expectFailed(`document is at rev ${rev}, expected ${expect.rev}`, rev, expect.rev, step)
     );
   }
   if (
     expect.text !== undefined &&
     !(tiptapClient.getContent(documentId, 'text') as string).includes(expect.text)
   ) {
-    throw new Error(expectFailed(`text not found (step ${step})`, rev));
+    throw new Error(expectFailed('text not found', rev, undefined, step));
   }
 }
 
