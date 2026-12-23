@@ -9,12 +9,14 @@ import {
   adaptArgs,
   boundPath,
   captureFileState,
+  createTargets,
   discardUnsaved,
   isBoundTarget,
   openByPath,
   unsavedNote,
   refreshFromDisk,
-  saveBound
+  saveBound,
+  settleCreated
 } from './document.js';
 import {
   recordSnapshot,
@@ -234,11 +236,13 @@ export function wrapHandler(
     rawArgs: Record<string, unknown>,
     notes: string[],
     rest: unknown[],
-    lock: Lock
+    lock: Lock,
+    created: string[]
   ): Promise<unknown> => {
     const refresh = () => {
       const adapted = adaptArgs(rawArgs);
       notes.push(...openByPath(adapted, referencedIds(adapted)));
+      created.push(...createTargets(adapted));
       refreshAll(adapted, notes);
     };
     refresh();
@@ -328,9 +332,14 @@ export function wrapHandler(
   return async (rawArgs: Record<string, unknown>, ...rest: unknown[]): Promise<unknown> => {
     const notes: string[] = [];
     const lock: Lock = { release: await acquireLock() };
+    const created: string[] = [];
     try {
-      return appendNotes(await run(rawArgs ?? {}, notes, rest, lock), notes);
+      const result = await run(rawArgs ?? {}, notes, rest, lock, created);
+      notes.push(...settleCreated(created));
+      return appendNotes(result, notes);
     } catch (error) {
+      // a failed call leaves no new file and no document for one
+      settleCreated(created);
       if (!notes.length) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new UserError([message, ...notes].join('\n'));

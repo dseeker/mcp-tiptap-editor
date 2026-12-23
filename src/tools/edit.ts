@@ -16,6 +16,7 @@ import {
   commitConfirmation,
   type BulkSpec
 } from './bulk-edit.js';
+import { bodyOf, save } from './section.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -195,11 +196,40 @@ function resolveAnchor(documentId: string, anchor: Anchor): { from: Position1; t
   return { from: offsetToPosition(text, at), to: offsetToPosition(text, at + find.length) };
 }
 
+/** move_lines into another document, or as a copy */
+function transferLines(args: Args): string {
+  const { documentId, startLine, endLine, targetLine, copy = false } = args;
+  const target = args.toDocumentId ?? documentId;
+  const count = tiptapClient.getLineCount(documentId);
+  if (startLine < 1 || endLine < startLine || endLine > count) {
+    throw new Error(`Invalid line range ${startLine}-${endLine} (document has ${count} lines)`);
+  }
+  const targetCount = tiptapClient.getLineCount(target);
+  if (targetLine < 1 || targetLine > targetCount + 1) {
+    throw new Error(`Invalid targetLine ${targetLine} (1-${targetCount + 1})`);
+  }
+  const source = bodyOf(documentId);
+  const chunk = source.lines.slice(startLine - 1, endLine);
+  if (chunk.length === 0) throw new Error('no lines to transfer');
+  if (target === documentId) {
+    tiptapClient.insertLines(documentId, targetLine, chunk);
+  } else {
+    const to = bodyOf(target);
+    const index = Math.min(targetLine - 1, to.lines.length);
+    save(target, [...to.lines.slice(0, index), ...chunk, ...to.lines.slice(index)], to.eol);
+    const rest = [...source.lines.slice(0, startLine - 1), ...source.lines.slice(endLine)];
+    if (!copy) save(documentId, rest, source.eol);
+  }
+  const where = target === documentId ? `line ${targetLine}` : `'${target}' line ${targetLine}`;
+  return `${copy ? 'Copied' : 'Moved'} lines ${startLine}-${endLine} (${chunk.length}) to ${where}`;
+}
+
 const at = (p: Position1) => `${p.line}:${p.column}`;
 
 const PARAMS: ParamTable = {
   required: REQUIRED,
   optional: {
+    move_lines: ['toDocumentId', 'copy'],
     replace_all: ['caseSensitive'],
     replace_unique: ['occurrence', 'within'],
     insert_before: ['occurrence', 'within'],
@@ -250,7 +280,9 @@ const inputSchema = z.object({
     .string()
     .optional()
     .describe("replace_unique/insert_*/bulk: heading or 'Parent > Child' path to search in"),
-  targetLine: z.number().optional().describe('move_lines: move before this original line'),
+  targetLine: z.number().optional().describe('move_lines: before this original line'),
+  toDocumentId: z.string().optional(),
+  copy: z.boolean().optional(),
   pattern: z.string().optional().describe('bulk: text/regex (single-line)'),
   replacement: z.string().optional().describe('bulk: replacement; regex allows $1'),
   regex: z.boolean().optional(),
@@ -287,6 +319,7 @@ replace_unique/insert_before/insert_after: match literal text; error with candid
 bulk: find/replace, matches case; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
 Range = { "from": {line,column}, "to": {line,column} }.
 Params: replace_all searchText/replaceText; replace_unique find/with; bulk pattern/replacement.
+move_lines: toDocumentId (new file ok), copy.
 e.g. {operation:"replace_unique",find:"teh",with:"the",within:"Intro",expect:{rev:7}}
 Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
 
@@ -438,6 +471,10 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
           if (startLine === undefined) throw new Error('startLine is required for move_lines');
           if (endLine === undefined) throw new Error('endLine is required for move_lines');
           if (targetLine === undefined) throw new Error('targetLine is required for move_lines');
+
+          if (args.copy || (args.toDocumentId ?? documentId) !== documentId) {
+            return { content: [{ type: 'text', text: transferLines(args) }] };
+          }
 
           const moved = tiptapClient.moveLines(documentId, startLine, endLine, targetLine);
 

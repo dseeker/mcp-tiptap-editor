@@ -301,8 +301,12 @@ function mapCoord(documentId: string, kind: Kind, value: unknown): unknown {
 
 /** Rewrites original-document coordinates to the current document; returns null when op is unmapped */
 function mapParams(documentId: string, key: string, params: Params, step: number): Params | null {
-  const table = COORDS[key];
+  let table = COORDS[key];
   if (!table) return null;
+  // a line of another document is not part of this one's mapping
+  if ((params.toDocumentId ?? documentId) !== documentId) {
+    table = Object.fromEntries(Object.entries(table).filter(([name]) => name !== 'targetLine'));
+  }
   const mapped: Params = { ...params };
   const { startLine, endLine } = params;
   const isSpan =
@@ -380,6 +384,8 @@ function isMutating(documentId: string, { tool, operation, params = {} }: Step):
       return params.dryRun !== true;
     case 'structure.validate':
       return params.autofix === true;
+    case 'edit.move_lines':
+      return !params.copy || (params.toDocumentId ?? documentId) === documentId;
     case 'section.duplicate':
       return !params.toDocumentId || params.toDocumentId === documentId;
     default:

@@ -5,7 +5,7 @@
 
 import path from 'path';
 import { createHash } from 'crypto';
-import { accessSync, constants, existsSync, statSync, readFileSync } from 'fs';
+import { accessSync, constants, existsSync, statSync, readFileSync, rmSync } from 'fs';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
@@ -312,7 +312,8 @@ function reloadIfChanged(documentId: string): string | null {
   const detached = autosaveEnabled() ? detachedByDoc.get(documentId) : undefined;
   if (detached) return reattach(documentId, detached);
   const safePath = boundPath(documentId);
-  if (!safePath) return null;
+  // no record: a file this call is about to create
+  if (!safePath || !recordsByDoc.get(documentId)?.has(safePath)) return null;
   try {
     const content = externalContent(documentId, safePath);
     if (content === null) return null;
@@ -332,7 +333,8 @@ interface PendingSave {
   documentId: string;
   path: string;
   content: string;
-  previous: string;
+  /** null: the file does not exist yet */
+  previous: string | null;
 }
 
 /** What has to be written for this document, or null; throws rather than clobber an external change */
@@ -342,7 +344,8 @@ function pendingSave(documentId: string): PendingSave | null {
   const text = tiptapClient.getContent(documentId, 'text');
   const encoding = encodingByDoc.get(documentId);
   const content = encoding ? encodeFileText(text, encoding) : text;
-  const record = recordsByDoc.get(documentId)!.get(safePath)!;
+  const record = recordsByDoc.get(documentId)?.get(safePath);
+  if (!record) return { documentId, path: safePath, content, previous: null };
   if (createHash('sha1').update(content).digest('hex') === record.sha1) return null;
   let previous: string;
   try {
@@ -373,14 +376,19 @@ export function saveBound(documentIds: string[]): void {
     const pending = documentIds.map(pendingSave).filter((p): p is PendingSave => p !== null);
     assertOneSavePerFile(pending);
     for (const save of pending) {
-      saveFileContent(save.path, save.content, true);
+      saveFileContent(save.path, save.content, save.previous !== null);
       written.push(save);
       recordFile(save.documentId, save.path);
     }
   } catch (error) {
     for (const save of written) {
-      saveFileContent(save.path, save.previous, true);
-      recordFile(save.documentId, save.path);
+      if (save.previous === null) {
+        rmSync(save.path, { force: true });
+        recordsByDoc.get(save.documentId)?.delete(save.path);
+      } else {
+        saveFileContent(save.path, save.previous, true);
+        recordFile(save.documentId, save.path);
+      }
     }
     throw new UserError(`Auto-save failed, nothing changed: ${errorMessage(error)}`);
   }
@@ -514,6 +522,61 @@ export function openByPath(args: ToolArgs, ids: string[]): string[] {
     }
   }
   return notes;
+}
+
+/** A missing file that may be created: a path inside the roots with an allowed extension */
+function creatablePath(id: string): string | null {
+  if (!hasAllowedExtension(id)) return null;
+  const safePath = resolveSafePath(id);
+  if (!hasAllowedExtension(safePath) || existsSync(safePath)) return null;
+  if (!existsSync(path.dirname(safePath))) {
+    throw new UserError(`Cannot create "${id}": its directory does not exist`);
+  }
+  return safePath;
+}
+
+/**
+ * Opens an empty document for each `toDocumentId` that names a missing file, and returns their ids.
+ * The file is written only by the save of a successful call; settleCreated drops the rest.
+ */
+export function createTargets(args: ToolArgs): string[] {
+  if (namesNewDocument(args)) return [];
+  const steps = Array.isArray(args.operations) ? (args.operations as ToolArgs[]) : [];
+  const targets = [args, ...steps.map((s) => s?.params as ToolArgs | undefined)].map(
+    (params) => params?.toDocumentId
+  );
+  const created: string[] = [];
+  for (const id of new Set(targets)) {
+    if (typeof id !== 'string' || id === args.documentId) continue;
+    const safePath = tiptapClient.listDocuments().includes(id) ? null : creatablePath(id);
+    if (!safePath) continue;
+    tiptapClient.createDocument(id, '');
+    sourceByDoc.set(id, { path: safePath, name: id });
+    if (autosaveEnabled()) boundByDoc.set(id, safePath);
+    created.push(id);
+  }
+  return created;
+}
+
+/**
+ * After the call: keeps the new documents that got content (with auto-save: whose file was written)
+ * and returns what to report about them.
+ */
+export function settleCreated(ids: string[]): string[] {
+  return ids.flatMap((id) => {
+    if (!tiptapClient.listDocuments().includes(id)) return [];
+    const safePath = sourceByDoc.get(id)!.path;
+    const kept = autosaveEnabled()
+      ? existsSync(safePath)
+      : tiptapClient.getContent(id, 'text') !== '';
+    if (!kept) {
+      tiptapClient.deleteDocument(id);
+      return [];
+    }
+    return autosaveEnabled()
+      ? [`[created file "${id}"${saveNote(null)}]`]
+      : [`[created "${id}" in memory only; save_to_file writes it]`];
+  });
 }
 
 /** Whether saving would change nothing: the bound file already holds exactly this */

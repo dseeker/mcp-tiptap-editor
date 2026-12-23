@@ -74,13 +74,14 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 const norm = (s: string) => s.trim().toLowerCase();
 const linesOf = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
 /** Lines without the final newline, which is tracked apart so blank tail lines stay real lines. */
-function bodyOf(id: string): { lines: string[]; eol: boolean } {
+export function bodyOf(id: string): { lines: string[]; eol: boolean } {
   const raw = tiptapClient.getContent(id, 'text');
-  const eol = raw.endsWith('\n');
+  // what is written into an empty document ends with a newline, like a text file
+  const eol = raw === '' || raw.endsWith('\n');
   return { lines: raw === '' ? [] : (eol ? raw.slice(0, -1) : raw).split('\n'), eol };
 }
 /** A CRLF document stays one: blank separators and moved lines get the same ending */
-function save(id: string, lines: string[], eol: boolean): void {
+export function save(id: string, lines: string[], eol: boolean): void {
   const old = linesOf(id);
   const crlf = old.length > 1 && old.slice(0, -1).every((l) => l.endsWith('\r'));
   const newline = crlf ? '\r\n' : '\n';
@@ -715,7 +716,7 @@ export const sectionTool = {
   name: 'section',
   description: `Move, copy, delete, rename or replace whole sections of an existing file by heading path, without sending their text.
 Paths: 'Parent > Child', case-insensitive.
-move: one of before/after (heading path) or atEnd; with toDocumentId they refer to that doc. duplicate: like move, default after the original (else atEnd); newTitle required in the same doc, child headings keep their titles.
+move: one of before/after (heading path) or atEnd; with toDocumentId (new file ok) they refer to that doc. duplicate: like move, default after the original (else atEnd); newTitle required in the same doc, child headings keep their titles.
 rename: also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
   inputSchema,

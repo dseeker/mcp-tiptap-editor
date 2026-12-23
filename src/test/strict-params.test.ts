@@ -26,13 +26,13 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const move = { startLine: 4, endLine: 5, targetLine: 1, toDocumentId: 'b.md' };
+const move = { startLine: 4, endLine: 5, targetLine: 1, newTitle: 'x' };
 const misspelt = { find: 'teh', with: 'the', witin: 'Outro' };
 
 describe('params an operation does not use', () => {
   test('are rejected with the accepted names, leaving the file as it was', async () => {
     await expect(call('edit', { operation: 'move_lines', ...move })).rejects.toThrow(
-      /edit\.move_lines does not use: toDocumentId \(accepts: startLine, endLine, targetLine/
+      /edit\.move_lines does not use: newTitle \(accepts: startLine, endLine, targetLine/
     );
     await expect(call('edit', { operation: 'replace_unique', ...misspelt })).rejects.toThrow(
       /does not use: witin \(accepts: find, with, occurrence, within/
@@ -41,7 +41,7 @@ describe('params an operation does not use', () => {
   });
 
   test.each([
-    ['move_lines', move, 'toDocumentId'],
+    ['move_lines', move, 'newTitle'],
     ['replace_unique', misspelt, 'witin']
   ])(
     'are rejected inside sequence params (%s), nothing applied',
