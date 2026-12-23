@@ -243,11 +243,25 @@ function runFindText(args: Args): string {
     .map((m) => formatMatch(m, Boolean(allDocuments), sections));
   const total = matches.length;
   const header = `${total} match${total !== 1 ? 'es' : ''}${limited ? ' (scan limit reached)' : ''}`;
-  if (total > maxResults) {
-    lines.push(`[+${total - maxResults} more] [truncated; narrow searchText or raise maxResults]`);
-  }
-  return [header, ...boundedRows(lines, 'narrow searchText or lower maxResults')].join('\n');
+  const rows = boundedRows(
+    lines,
+    'narrow searchText or lower maxResults',
+    total - lines.length,
+    'narrow searchText or raise maxResults'
+  );
+  return [header, ...rows].join('\n');
 }
+
+/** Whole numbers only: a cut one would read as another line */
+function listNumbers(numbers: number[]): string {
+  const all = numbers.join(', ');
+  if (all.length <= CHANGED_CHARS) return all;
+  const kept = all.slice(0, all.lastIndexOf(',', CHANGED_CHARS));
+  const more = numbers.length - kept.split(',').length;
+  return `${kept} [truncated; +${more} more lines; use document changes]`;
+}
+
+const CHANGED_CHARS = 4000;
 
 function requireDocumentId(args: Args): string {
   if (!args.documentId) throw new UserError(`search.${args.operation} requires: documentId`);
@@ -366,10 +380,7 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
             content: [
               {
                 type: 'text',
-                text: boundedRows(
-                  [`Changed lines: ${clip(changedLines.join(', '), 4000)}`],
-                  'use document changes'
-                )[0]
+                text: `Changed lines: ${listNumbers(changedLines)}`
               }
             ]
           };

@@ -9,18 +9,27 @@ export function clip(text: string, max = ROW_CHARS): string {
   return text.length > max ? `${text.slice(0, max)}…(${text.length} chars)` : text;
 }
 
-/** The rows that fit the budget, plus a note that says how to narrow the listing */
-export function boundedRows(rows: readonly string[], narrow: string): string[] {
+/**
+ * The rows that fit the budget, plus a note that says how to narrow the listing. `unlisted` counts
+ * matches that have no row; `unlistedHint` is the advice when only those are missing.
+ */
+export function boundedRows(
+  rows: readonly string[],
+  narrow: string,
+  unlisted = 0,
+  unlistedHint = narrow
+): string[] {
   const kept: string[] = [];
   let used = 0;
   for (const row of rows) {
     used += row.length + 1;
     if (used > LISTING_CHARS) {
-      kept.push(`[truncated; +${rows.length - kept.length} more; ${narrow}]`);
-      break;
+      kept.push(`[truncated; +${rows.length - kept.length + unlisted} more; ${narrow}]`);
+      return kept;
     }
     kept.push(row);
   }
+  if (unlisted > 0) kept.push(`[+${unlisted} more] [truncated; ${unlistedHint}]`);
   return kept;
 }
 

@@ -242,8 +242,9 @@ export function wrapHandler(
     const refresh = () => {
       const adapted = adaptArgs(rawArgs);
       notes.push(...openByPath(adapted, referencedIds(adapted)));
-      created.push(...createTargets(adapted));
-      refreshAll(adapted, notes);
+      createTargets(adaptArgs(rawArgs), created);
+      // again: a second spelling of a file opened or created just now becomes its document id
+      refreshAll(adaptArgs(rawArgs), notes);
     };
     refresh();
     // after the reload, which may change the file's line endings

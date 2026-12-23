@@ -74,6 +74,14 @@ function assertIdFree(documentId: string, filePath: string): void {
   );
 }
 
+/** The document that already holds this file, under whatever spelling it was opened */
+function holderOf(realPath: string): string | undefined {
+  return (
+    [...sourceByDoc].find(([, source]) => source.path === realPath)?.[0] ??
+    [...boundByDoc].find(([, bound]) => bound === realPath)?.[0]
+  );
+}
+
 /** The existing file a path-like id names; throws where load_from_file would refuse the path */
 function fileAt(id: string): string | null {
   if (!hasAllowedExtension(id)) return null;
@@ -83,7 +91,7 @@ function fileAt(id: string): string | null {
 }
 
 /**
- * The id itself if open; for the path of an existing file, the document holding that file (else the
+ * The id itself if open; for a path, the document holding that file (else, for an existing file, the
  * path, which openByPath opens); else the one document loaded from a file of that name.
  */
 function resolveDocumentId(id: string): string {
@@ -91,17 +99,17 @@ function resolveDocumentId(id: string): string {
   const named = [...sourceByDoc].filter(([, source]) => source.name === id);
   const alias = named.length === 1 ? named[0][0] : null;
   let file: string | null;
+  let holder: string | undefined;
   try {
     file = fileAt(id);
+    // also for a file that is only about to be created, or that disappeared
+    if (hasAllowedExtension(id)) holder = holderOf(file ?? resolveSafePath(id));
   } catch (error) {
     if (alias) return alias;
     throw new UserError(errorMessage(error));
   }
-  if (!file) return alias ?? id;
-  const holder =
-    [...sourceByDoc].find(([, source]) => source.path === file)?.[0] ??
-    [...boundByDoc].find(([, bound]) => bound === file)?.[0];
   if (holder) return holder;
+  if (!file) return alias ?? id;
   if (named.length > 0) {
     const ids = named.map(([documentId]) => `"${documentId}"`).join(', ');
     throw new UserError(
@@ -186,7 +194,8 @@ export function decodeFileText(raw: string): { text: string; encoding: FileEncod
 }
 
 export function encodeFileText(text: string, encoding: FileEncoding): string {
-  const body = encoding.crlf ? text.replace(/\n/g, '\r\n') : text;
+  // a line moved in from a mixed file may still end in \r
+  const body = encoding.crlf ? text.replace(/\r?\n/g, '\r\n') : text;
   return encoding.bom ? '\uFEFF' + body : body;
 }
 
@@ -449,7 +458,8 @@ const revTag = (documentId: string) => `[rev ${tiptapClient.getRevision(document
 
 function headingRange(documentId: string, heading: string, totalLines: number) {
   const toc = tiptapClient.getTableOfContents(documentId);
-  const index = findHeadingIndex(toc, heading);
+  // 2.2.0 read a title that itself holds '>'; with a chain of the same name, say so
+  const index = findHeadingIndex(toc, heading, { literalToo: true });
   const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
   return { start: toc[index].line, end: next ? next.line - 1 : totalLines };
 }
@@ -507,7 +517,10 @@ export function openByPath(args: ToolArgs, ids: string[]): string[] {
   if (NEVER_OPENS.includes(args.operation as string) || namesNewDocument(args)) return [];
   const notes: string[] = [];
   for (const id of new Set(ids)) {
-    if (tiptapClient.listDocuments().includes(id) || !fileAt(id)) continue;
+    if (tiptapClient.listDocuments().includes(id)) continue;
+    const file = fileAt(id);
+    // another spelling of a file opened just before
+    if (!file || holderOf(file)) continue;
     try {
       notes.push(`[opened "${id}"${saveNote(openFile(id, id, id))}]`);
     } catch (error) {
@@ -529,26 +542,25 @@ function creatablePath(id: string): string | null {
 }
 
 /**
- * Opens an empty document for each `toDocumentId` that names a missing file, and returns their ids.
+ * Opens an empty document for each `toDocumentId` that names a missing file, and adds its id to
+ * `created` at once, so that a later target that throws leaves nothing behind.
  * The file is written only by the save of a successful call; settleCreated drops the rest.
  */
-export function createTargets(args: ToolArgs): string[] {
-  if (namesNewDocument(args)) return [];
+export function createTargets(args: ToolArgs, created: string[]): void {
+  if (namesNewDocument(args)) return;
   const steps = Array.isArray(args.operations) ? (args.operations as ToolArgs[]) : [];
   const targets = [args, ...steps.map((s) => s?.params as ToolArgs | undefined)].map(
     (params) => params?.toDocumentId
   );
-  const created: string[] = [];
   for (const id of new Set(targets)) {
     if (typeof id !== 'string' || id === args.documentId) continue;
     const safePath = tiptapClient.listDocuments().includes(id) ? null : creatablePath(id);
-    if (!safePath) continue;
+    if (!safePath || holderOf(safePath)) continue;
     tiptapClient.createDocument(id, '');
     sourceByDoc.set(id, { path: safePath, name: id });
     if (autosaveEnabled()) boundByDoc.set(id, safePath);
     created.push(id);
   }
-  return created;
 }
 
 /**

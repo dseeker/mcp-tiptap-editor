@@ -278,10 +278,12 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
   const matches = selectBlocks(lines, sel);
   if (matches.length === 0) return `No match for ${clip(selector)}`;
   const out = matches.slice(0, maxResults).map(formatMatch);
-  if (matches.length > maxResults) {
-    out.push(`[+${matches.length - maxResults} more] [truncated; raise maxResults or add filters]`);
-  }
-  return boundedRows(out, 'add filters to the selector').join('\n');
+  return boundedRows(
+    out,
+    'add filters to the selector',
+    matches.length - out.length,
+    'raise maxResults or add filters'
+  ).join('\n');
 }
 
 export const navigateTool = {

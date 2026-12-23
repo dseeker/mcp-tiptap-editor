@@ -62,3 +62,23 @@ describe.each(ways)('heading resolver via %s', (_, find) => {
     await expect(find('### API')).rejects.toThrow('heading not found');
   });
 });
+
+describe("read with a title that itself holds '>'", () => {
+  const text = '# A\n## B\nchain\n# A > B\nliteral';
+  const read = async (heading: string) => {
+    const out = await documentTool.handler({
+      documentId: 'literal-title',
+      operation: 'read',
+      heading
+    } as never);
+    return (out as { content: Array<{ text: string }> }).content[0].text;
+  };
+  beforeEach(() => tiptapClient.createDocument('literal-title', text));
+  afterEach(() => tiptapClient.deleteDocument('literal-title'));
+
+  test('reports both the chain and the title, and #n picks one', async () => {
+    await expect(read('A > B')).rejects.toThrow('lines 2, 4');
+    expect(await read('A > B#1')).toContain('chain');
+    expect(await read('A > B#2')).toContain('literal');
+  });
+});

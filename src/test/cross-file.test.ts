@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join, relative } from 'path';
 import { tiptapClient } from '../tiptap/client.js';
 import { toolRegistry, wrapHandler } from '../tools/index.js';
@@ -110,5 +110,68 @@ describe('cross-file in one call', () => {
     expect(tiptapClient.getContent('s', 'text')).toBe(SOURCE);
     if (to === 'b.xyz') expect(read(to)).toBe('x\n');
     else expect(existsSync(join(dir, to))).toBe(false);
+  });
+});
+
+describe('one file under two spellings', () => {
+  const step = (to: string) => ({
+    tool: 'edit',
+    operation: 'move_lines',
+    params: { startLine: 1, endLine: 1, targetLine: 1, toDocumentId: to }
+  });
+  const sequence = (...targets: string[]) =>
+    call('execute_sequence', { documentId: id('a.md'), operations: targets.map(step) });
+
+  test('an existing target is one document, so no moved line is lost', async () => {
+    write('a.md', '- item\n- item\nend\n');
+    write('b.md', 'x\n');
+    await sequence(id('b.md'), `./${id('b.md')}`);
+    expect(read('a.md')).toBe('end\n');
+    expect(read('b.md')).toBe('- item\n- item\nx\n');
+    expect(tiptapClient.listDocuments()).toHaveLength(2);
+  });
+
+  test('a new target is created once', async () => {
+    write('a.md', 'p\nq\nend\n');
+    await sequence(id('new.md'), join(dir, 'new.md'));
+    expect(read('new.md')).toBe('q\np\n');
+    expect(read('a.md')).toBe('end\n');
+    expect(tiptapClient.listDocuments()).toHaveLength(2);
+  });
+
+  test('another spelling of the source is the source', async () => {
+    symlinkSync(join(dir, 'a.md'), join(dir, 'link.md'));
+    for (const to of [`./${id('a.md')}`, join(dir, 'a.md'), id('link.md')]) {
+      await expect(call('section', duplicate(to))).rejects.toThrow('newTitle');
+      expect(read('a.md')).toBe(SOURCE);
+    }
+    await call('edit', lines({ toDocumentId: id('link.md') }));
+    expect(read('a.md')).toBe('# B\ntwo\n# A\none\n\n');
+    expect(tiptapClient.listDocuments()).toEqual([id('a.md')]);
+  });
+
+  test('a failed call leaves no document for a target it did not write', async () => {
+    const to = (target: string) => ({
+      tool: 'section',
+      operation: 'duplicate',
+      params: { path: 'B', toDocumentId: target }
+    });
+    const operations = [to(id('new.md')), to(id('nodir/x.md'))];
+    await expect(call('execute_sequence', { documentId: id('a.md'), operations })).rejects.toThrow(
+      'directory does not exist'
+    );
+    expect(tiptapClient.listDocuments()).not.toContain(id('new.md'));
+    expect(existsSync(join(dir, 'new.md'))).toBe(false);
+    write('new.md', 'external\n');
+    expect(await call('document', { operation: 'read', documentId: id('new.md') })).toContain(
+      'external'
+    );
+  });
+
+  test('a mixed-EOL line moved into a CRLF file ends in one CRLF', async () => {
+    write('a.md', 'p\r\nq\nr\n');
+    write('b.md', 'x\r\ny\r\n');
+    await call('edit', lines({ startLine: 1, endLine: 2, toDocumentId: id('b.md') }));
+    expect(read('b.md')).toBe('p\r\nq\r\nx\r\ny\r\n');
   });
 });

@@ -75,3 +75,41 @@ describe('truncation notes', () => {
     expect(hashed).toMatch(/\(\d+w, sec-hash [0-9a-f]{6}\)/);
   });
 });
+
+describe('what a truncated listing leaves out', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => `needle ${i} ${'x'.repeat(60)}`);
+
+  test.each([
+    ['find_text', searchTool, { operation: 'find_text', searchText: 'needle' }, rows(600)],
+    [
+      'select',
+      navigateTool,
+      { operation: 'select', selector: 'paragraph' },
+      rows(600).flatMap((r) => [r, ''])
+    ]
+  ] as Array<[string, Tool, Record<string, unknown>, string[]]>)(
+    '%s counts every hidden match',
+    async (_name, tool, args, lines) => {
+      tiptapClient.createDocument(id, lines.join('\n'));
+      const out = await call(tool, { ...args, maxResults: 300 });
+      const shown = out.split('\n').filter((l) => /^L\d/.test(l)).length;
+      expect(out).toContain(`+${600 - shown} more`);
+      expect(await call(tool, { ...args, maxResults: 3 })).toContain('[+597 more] [truncated;');
+    }
+  );
+
+  test('get_changes never cuts a line number', async () => {
+    tiptapClient.createDocument(id, ['same', ...rows(2999)].join('\n'));
+    await editTool.handler({
+      documentId: id,
+      operation: 'replace_all',
+      searchText: 'needle',
+      replaceText: 'pin'
+    } as never);
+    const out = await call(searchTool, { operation: 'get_changes' });
+    const [list, more] = out.replace('Changed lines: ', '').split(' [truncated; +');
+    const numbers = list.split(', ').map(Number);
+    expect(numbers).toEqual(numbers.map((_, i) => i + 2));
+    expect(more).toBe(`${2999 - numbers.length} more lines; use document changes]`);
+  });
+});

@@ -43,20 +43,24 @@ function isLooseChain(toc: Heading[], index: number, path: string): boolean {
   return false;
 }
 
-function matchExact(toc: Heading[], path: string): number[] {
+/** `literalToo`: a heading titled exactly `path` also counts when a chain matches. */
+function matchExact(toc: Heading[], path: string, literalToo: boolean): number[] {
   const parts = path.split('>');
   const where = (test: (i: number) => boolean) => toc.flatMap((_, i) => (test(i) ? [i] : []));
   const strict = where((i) => isChain(toc, i, parts));
-  if (strict.length > 0 || parts.length === 1) return strict;
+  if (parts.length === 1) return strict;
+  if (strict.length > 0) {
+    return literalToo ? where((i) => strict.includes(i) || isNamed(toc[i], path)) : strict;
+  }
   return where((i) => isLooseChain(toc, i, path));
 }
 
 /** Exact matches, else 'Title#2' picks the second heading matching 'Title'. */
-function matchPath(toc: Heading[], path: string): number[] {
-  const hits = matchExact(toc, path);
+function matchPath(toc: Heading[], path: string, literalToo: boolean): number[] {
+  const hits = matchExact(toc, path, literalToo);
   const ordinal = /^(.*)#(\d+)\s*$/.exec(path);
   if (hits.length > 0 || !ordinal) return hits;
-  return matchExact(toc, ordinal[1]).slice(Number(ordinal[2]) - 1, Number(ordinal[2]));
+  return matchExact(toc, ordinal[1], literalToo).slice(Number(ordinal[2]) - 1, Number(ordinal[2]));
 }
 
 function nearestHeadings(toc: Heading[], path: string): string {
@@ -79,8 +83,12 @@ function nearestHeadings(toc: Heading[], path: string): string {
 }
 
 /** Index in `toc` of the one heading `path` names; throws when none or several do. */
-export function findHeadingIndex(toc: Heading[], path: string): number {
-  const hits = matchPath(toc, path);
+export function findHeadingIndex(
+  toc: Heading[],
+  path: string,
+  { literalToo = false } = {}
+): number {
+  const hits = matchPath(toc, path, literalToo);
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) {
     const near = nearestHeadings(toc, path);
