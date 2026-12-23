@@ -8,9 +8,12 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 ## State
 
-- 2.2.0 is released (commit `dcd1fd3`), published by `release.yml` with trusted publishing.
+- 2.3.0 is released, published by `release.yml` with trusted publishing.
 - Branch `main-mbi260`. Any push to `main` runs semantic-release.
-- On `main-mbi260`, not yet released: moves and copies across files in one call (B1), one heading resolver (B2), `update_toc` levels (B3), candidate lists for ambiguous list items (B4), bounded listings and outline hashes on request (B5). Strict parameters, open by path and the other Phase A work shipped in 2.2.0.
+- The C3 matrix (large file, arms `base`, `noshell`, `server`, `default`; 13 tasks, 3 runs, 312 runs all exact, $9.57, no save prompt) ran after 2.3.0. Raw rows: `scripts/eval/results/c3-large.json` (gitignored). Tables are in the README.
+  - Server only against `base`/`noshell`, output: move 67%/91% (sonnet) and 32%/80% (haiku) lower; duplicate 87%/91% and 80%/84% lower. Sonnet total $1.08 against $2.26/$2.47, mean output 681 against 1155/1530.
+  - Targets fixed beforehand: all met except copyout against `noshell` with haiku (1531 against 1528 output tokens, a tie).
+  - `default` arm: sonnet used the server in 16 of 39 runs, haiku in 1 of 39. Being chosen in a default install is the open gap.
 - Open tasks are below.
 
 ## Layout
@@ -46,7 +49,7 @@ node scripts/eval/rc/run.mjs '^small-server-haiku-rename$' --list   # free: show
 node scripts/eval/rc/run.mjs '^small-server-haiku-rename$'          # one cell, spends money
 ```
 
-Cell id is `size-arm-model-task` (arms `base`, `server`, `mixed`); `--runs`, `--jobs`, `--out` (outside the repo). It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the 3-run matrix are in `scripts/eval/results/bench-3runs.json` (gitignored); the results are in the README. The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
+Cell id is `size-arm-model-task` (arms `base`, `noshell`, `server`, `mixed`, `default`); `--runs`, `--jobs`, `--out` (outside the repo). It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the matrices are in `scripts/eval/results/` (gitignored): `c3-large.json` (current, in the README) and `bench-3runs.json` (the earlier one, before 2.2.0). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
 
 ## Working rules
 
@@ -85,7 +88,7 @@ Design choices that still hold: no `outputSchema`, no real markdown nodes (the l
 | Implicit opening by path uses the extension allowlist; `load_from_file` stays unrestricted (owner) | An explicit load is a deliberate call |
 | `toDocumentId` may create a missing file (owner) | Copy to a new file in one call |
 | Only `navigate` is marked not destructive | Every other tool can change text, and edits are auto-saved |
-| No general "fewer tokens", "faster" or "cheaper" claim until measured (task 3.5) | The matrix does not show it |
+| Claim output savings only for moving and duplicating sections, with the measured percentages; no general "fewer tokens", "faster" or "cheaper" claim | The C3 matrix shows no saving on several tasks |
 
 **Not doing**
 

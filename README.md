@@ -11,6 +11,8 @@ This is not a writing tool. An LLM that moves a section with a normal edit tool 
 
 `section {"operation":"move","documentId":"guide.md","path":"Appendix","before":"Usage"}` is the whole edit, whether Appendix has 5 lines or 500.
 
+Measured on a large file with this server only, against built-in file tools: moving or duplicating a section took 67-91% fewer output tokens with Claude Sonnet and 32-84% fewer with Claude Haiku. That is not true of every task, and with the client's default tools the model often does not pick this server: see [Benchmark](#benchmark).
+
 | Use it for | Do not use it for |
 |---|---|
 | Moving, copying, deleting or renaming sections, also between files | Writing new documents or long new passages |
@@ -255,24 +257,57 @@ Text and section resources are cut at 20,000 characters. Subscriptions are not o
 
 ## Benchmark
 
-**The only claim these results support: it is cheaper for structural work that would otherwise need the whole file read. It is not a general output-token or cost saver.**
+**Output tokens are saved on moving and duplicating sections. No general saving of tokens or cost is claimed.**
 
-Real-client matrix, 2026-12-23: headless Claude Code, 13 tasks, 3 runs per cell, 468 runs, all graded correct. `base` is Read/Edit/Write/Grep/Bash, `server` is this server only, `mixed` offers both with a neutral prompt. Large file is about 40k tokens.
+Real-client matrix, 2026-12-23: headless Claude Code, one large file (about 40k tokens), 13 tasks, 3 runs per cell, 312 runs, all graded exact, $9.57 in total. The prompts did not ask to save. The arms:
 
-| large file | total $ (39 runs) | median $ per run | tasks cheaper than base | mean output tokens |
+- `base`: built-in Read, Edit, Write, Grep and Bash
+- `noshell`: the same without Bash
+- `server`: this server only
+- `default`: every built-in tool plus this server, with the client's default tool search and a prompt that names neither
+
+Output tokens, mean per run, `server` against the two built-in arms:
+
+| Task | Sonnet base / noshell / server | Saving | Haiku base / noshell / server | Saving |
 |---|---|---|---|---|
-| sonnet base | 2.33 | 0.024 | - | 807 |
-| sonnet server | 1.42 | 0.030 | 3 of 13 | 1131 |
-| sonnet mixed | 1.53 | 0.031 | 3 of 13 | 1091 |
-| haiku base | 0.40 | 0.011 | - | 1304 |
-| haiku server | 0.13 | 0.003 | 12 of 13 | 2000 |
-| haiku mixed | 0.22 | 0.003 | 9 of 13 | 1496 |
+| move a section | 973 / 3395 / 321 | 67% / 91% | 1312 / 4402 / 890 | 32% / 80% |
+| duplicate a section | 1610 / 2317 / 203 | 87% / 91% | 1829 / 2331 / 369 | 80% / 84% |
 
-- Sonnet's lower total comes from three tasks where the base arm read the whole file (table, TOC, five-edit session). On the other ten it was cheaper with built-in tools.
-- The server arm produced more output tokens than base for both models, and more on small files too.
-- A rule set before the run: in the mixed arm sonnet used the server in 24 of 27 large-file structural runs (89%, threshold 60%), so the server is positioned as a complement to Edit in Claude Code and similar clients. Haiku used it in 10 of 27.
+The other tasks, same columns:
 
-The matrix ran before files could be opened by path and before unused parameters were rejected.
+| Task | Sonnet base / noshell / server | Haiku base / noshell / server |
+|---|---|---|
+| copy a section to a new file | 1876 / 1656 / 404 | 1386 / 1528 / 1531 |
+| rename a heading | 679 / 548 / 426 | 776 / 649 / 946 |
+| rename a heading and its links | 1829 / 1792 / 563 | 1592 / 1289 / 2420 |
+| replace a word in one chapter | 659 / 673 / 568 | 545 / 551 / 858 |
+| replace a word everywhere | 972 / 3221 / 787 | 5566 / 1212 / 964 |
+| add a table row and sort | 644 / 673 / 351 | 519 / 528 / 854 |
+| tick a task and add a list item | 522 / 562 / 605 | 587 / 524 / 1338 |
+| five edits in a row | 1316 / 1305 / 1194 | 1869 / 1978 / 3820 |
+| edit after a stale revision | 558 / 604 / 778 | 628 / 576 / 1090 |
+| add a table of contents | 2404 / 2094 / 1735 | 3071 / 3043 / 2864 |
+| rewrite a paragraph | 977 / 1042 / 923 | 705 / 796 / 760 |
+
+- Several tasks show no saving. Haiku with this server wrote more than with `base` on 9 of the 13 tasks.
+- Copying a section to a new file saved output with Sonnet but not with Haiku (1531 against 1528 in `noshell`). Beating `noshell` there was a target set before the run, and it is the one that was missed.
+
+All 13 tasks together (39 runs per row):
+
+| Model and arm | Total $ | Median $ per run | Mean output tokens | Tasks cheaper than base |
+|---|---|---|---|---|
+| sonnet base | 2.26 | 0.035 | 1155 | - |
+| sonnet noshell | 2.47 | 0.033 | 1530 | 6 of 13 |
+| sonnet server | 1.08 | 0.022 | 681 | 9 of 13 |
+| sonnet default | 2.58 | 0.044 | 735 | 3 of 13 |
+| haiku base | 0.415 | 0.011 | 1568 | - |
+| haiku noshell | 0.402 | 0.011 | 1493 | 9 of 13 |
+| haiku server | 0.100 | 0.002 | 1439 | 13 of 13 |
+| haiku default | 0.263 | 0.004 | 1364 | 10 of 13 |
+
+- With the server only, Sonnet's total output and cost were well below both `base` and `noshell`.
+- **In the `default` setup the server was often not used:** Sonnet called it in 16 of 39 runs and Haiku in 1 of 39. Sonnet's `default` total cost was higher than `base`. The `default` numbers are not evidence of what the server saves.
+- Small files were not measured in this run.
 
 These are results of one harness, one set of tasks and two models, with three runs per cell; your files and client may behave differently.
 
