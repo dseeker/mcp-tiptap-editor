@@ -1,0 +1,107 @@
+// Fixtures, task prompts and deterministic graders.
+const sizes = { small: { chapters: 8, filler: 0 }, large: { chapters: 40, filler: 8 } };
+const WORDS = 'alpha river stone cloud signal buffer cache queue thread kernel packet stream window socket vector matrix token parser render module'.split(' ');
+
+export const SIZES = Object.keys(sizes);
+
+export function fixture(size) {
+  const { chapters, filler } = sizes[size];
+  let seed = 7;
+  const word = () => WORDS[(seed = (seed * 1103515245 + 12345) % 2147483648) % 9973 % WORDS.length];
+  const sentence = () => Array.from({ length: 14 }, word).join(' ') + '.';
+  let s = '---\ntitle: Handbook\n---\n\n# Handbook\n\nIntro paragraph about the handbook and its purpose.\n\n';
+  for (let i = 1; i <= chapters; i++) {
+    s += `## Chapter ${i}\n\nThe algorithm in chapter ${i} describes a method for processing data.\n\n`;
+    for (let p = 0; p < filler; p++) s += `${sentence()} ${sentence()} ${sentence()} ${sentence()}\n\n`;
+    s += `### Details ${i}\n\n- item a${i}\n- item b${i}\n- [ ] todo ${i}\n\n\`\`\`js\nconst x${i} = ${i};\n\`\`\`\n\nSee [intro](#handbook) for context.\n\n`;
+  }
+  return s + '## Metrics\n\n| Name | Score |\n|------|-------|\n| alpha | 3 |\n| beta | 9 |\n| gamma | 1 |\n';
+}
+
+// section i = from "## Chapter i\n" up to the next level-2 heading
+function split(orig) {
+  const parts = orig.split(/^(?=## )/m);
+  const find = (i) => parts.findIndex((p) => p.startsWith(`## Chapter ${i}\n`));
+  return { parts, find };
+}
+const squash = (s) => s.replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n\n').replace(/\n*$/, '\n');
+const noFinalNewlines = (s) => s.replace(/\n+$/, '');
+const tableCells = (s) => s.split('\n').filter((l) => l.startsWith('|')).map((l) => l.split('|').map((c) => c.trim()).filter(Boolean));
+
+// expected(orig) -> exact target; grade() returns 'exact' | 'blank-lines' | 'fail'
+const exact = (expected) => ({ grade: (orig, got) => {
+  if (got === null) return 'fail';
+  const want = expected(orig);
+  return got === want ? 'exact' : squash(got) === squash(want) ? 'blank-lines' : 'fail';
+} });
+
+// Three links to Chapter 3 whose text does not repeat the heading.
+const withAnchors = (o) => o
+  .replace('its purpose.\n\n', 'its purpose.\n\nStart with [the third part](#chapter-3).\n\n')
+  .replace('## Chapter 5\n\n', '## Chapter 5\n\nThis builds on [an earlier part](#chapter-3).\n\n')
+  .replace('## Metrics\n\n', '## Metrics\n\nScoring is defined in [this part](#chapter-3).\n\n');
+
+export const TASKS = {
+  rename: { prompt: "Rename the heading 'Chapter 3' to 'Chapter Three'. Change nothing else.",
+    ...exact((o) => o.replace('## Chapter 3\n', '## Chapter Three\n')) },
+  anchors: { prompt: "Rename the heading 'Chapter 3' to 'Chapter Three' and keep every link to that heading working. Change nothing else.",
+    setup: withAnchors,
+    ...exact((o) => o.replace('## Chapter 3\n', '## Chapter Three\n').replaceAll('](#chapter-3)', '](#chapter-three)')) },
+  move: { prompt: 'Move the whole Chapter 6 section (including its subsections) so it comes directly before Chapter 2.',
+    ...exact((o) => { const { parts, find } = split(o); const [six] = parts.splice(find(6), 1); parts.splice(find(2), 0, six); return parts.join(''); }) },
+  scoped: { prompt: "In Chapter 4 only, replace the word 'algorithm' with 'heuristic'.",
+    ...exact((o) => o.replace('The algorithm in chapter 4 ', 'The heuristic in chapter 4 ')) },
+  table: { prompt: 'In the Metrics table, add a row named delta with score 7, then sort the table by Score, highest first.',
+    grade: (o, got) => {
+      if (got === null) return 'fail';
+      const head = (s) => s.slice(0, s.indexOf('## Metrics'));
+      const rows = tableCells(got).filter((r) => !/^-+$/.test(r[0])).map((r) => r.join(':'));
+      return head(got) === head(o) && rows.join() === 'Name:Score,beta:9,delta:7,alpha:3,gamma:1' ? 'exact' : 'fail';
+    } },
+  list: { prompt: "Mark 'todo 5' as done and add the list item 'item c5' directly after 'item b5'.",
+    ...exact((o) => o.replace('- item b5\n- [ ] todo 5\n', '- item b5\n- item c5\n- [x] todo 5\n')) },
+  session: { prompt: "Make these five edits one after another, and change nothing else: (1) rename the heading 'Chapter 2' to 'Chapter Two'; (2) in Chapter 4 only, replace the word 'algorithm' with 'heuristic'; (3) mark 'todo 5' as done; (4) add the list item 'item c6' directly after 'item b6'; (5) in the code block of Chapter 7, change the value 7 to 70.",
+    ...exact((o) => o
+      .replace('## Chapter 2\n', '## Chapter Two\n')
+      .replace('The algorithm in chapter 4 ', 'The heuristic in chapter 4 ')
+      .replace('- [ ] todo 5\n', '- [x] todo 5\n')
+      .replace('- item b6\n', '- item b6\n- item c6\n')
+      .replace('const x7 = 7;', 'const x7 = 70;')) },
+  duplicate: { prompt: "Duplicate the Chapter 2 section, placing the copy right after it, with the copy's heading 'Chapter 2 Copy'.",
+    ...exact((o) => { const { parts, find } = split(o); const at = find(2); parts.splice(at + 1, 0, parts[at].replace('## Chapter 2\n', '## Chapter 2 Copy\n')); return parts.join(''); }) },
+  vague: { prompt: "The intro paragraph under '# Handbook' is weak. Rewrite it to be clearer, as one paragraph.",
+    grade: (o, got) => {
+      if (got === null) return 'fail';
+      const [a, b] = o.split('Intro paragraph about the handbook and its purpose.');
+      const mid = got.slice(a.length, got.length - b.length);
+      return got.startsWith(a) && got.endsWith(b) && mid && !mid.includes('\n') && !mid.startsWith('Intro paragraph about the handbook and its') ? 'exact' : 'fail';
+    } },
+  copyout: { prompt: 'Create a new file notes.md containing a copy of the Chapter 7 section. Leave handbook.md unchanged.',
+    grade: (o, got, read) => {
+      const { parts, find } = split(o); const notes = read('notes.md');
+      if (got !== o || notes === null) return 'fail';
+      // The blank line that separates the section from Chapter 8 is not content of a new file,
+      // so trailing newlines are ignored (all six earlier 'blank-lines' grades were only this).
+      const want = noFinalNewlines(parts[find(7)]);
+      return noFinalNewlines(notes) === want ? 'exact' : squash(notes) === squash(want) ? 'blank-lines' : 'fail';
+    } },
+  stale: { prompt: "You last saw this file at revision 999 and it may have changed since. Add the paragraph 'Reviewed.' directly below the '## Chapter 1' heading, separated by blank lines.",
+    ...exact((o) => o.replace('## Chapter 1\n\n', '## Chapter 1\n\nReviewed.\n\n')) },
+  toc: { prompt: 'Add a table of contents below the intro paragraph listing every level-2 heading as a markdown link, then check the document for broken links or structure problems and report them.',
+    grade: (o, got) => {
+      if (got === null) return 'fail';
+      const at = o.indexOf('## Chapter 1\n');
+      if (!got.startsWith(o.slice(0, at).trimEnd()) || !got.endsWith(o.slice(at))) return 'fail';
+      const added = got.slice(o.slice(0, at).trimEnd().length, got.length - (o.length - at));
+      const want = o.match(/^## .+$/gm).map((h) => h.slice(3));
+      return want.every((t) => added.includes(`[${t}](#${t.toLowerCase().replace(/ /g, '-')})`)) ? 'exact' : 'fail';
+    } },
+  bulk: { prompt: "Replace every occurrence of the word 'method' with 'approach' across the whole document.",
+    grade: (o, got) => {
+      // "a method" may correctly become "an approach"
+      const plain = got?.replace(/\b([Aa])n approach\b/g, '$1 approach') ?? null;
+      return exact((s) => s.replace(/\bmethod\b/g, 'approach')).grade(o, plain);
+    } }
+};
+
+export const startText = (size, task) => (TASKS[task].setup ?? ((s) => s))(fixture(size));
