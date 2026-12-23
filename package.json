@@ -1,6 +1,6 @@
 {
   "name": "mcp-tiptap-editor",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "MCP server providing line/column level text editing capabilities using TipTap",
   "bin": {
     "mcp-tiptap-editor": "dist/index.js"

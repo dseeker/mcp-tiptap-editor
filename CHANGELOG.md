@@ -1,3 +1,47 @@
+# [2.1.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.0.0...v2.1.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* add scale gate, batch large patches, fix README defects ([b5f2e6d](https://github.com/dseeker/mcp-tiptap-editor/commit/b5f2e6df9ce32989805325d3fb5377d0f5b8cd6a))
+* confine saves to allowed extensions and write atomically ([6fd3681](https://github.com/dseeker/mcp-tiptap-editor/commit/6fd3681266fb432025841052c0ac2d3d187844b5))
+* **data:** keep bytes outside the requested list and table edits ([28c443d](https://github.com/dseeker/mcp-tiptap-editor/commit/28c443da1fad1919e69dfb75377dbb1a48edd0ac))
+* drop unused deps and .env loading; stderr-only logger ([b5b97ea](https://github.com/dseeker/mcp-tiptap-editor/commit/b5b97ea3f0b6f9b7f609968f5095f1f50872d6cb))
+* **engine:** no-op edits, footer range, get_changes, bulk, multi-line find, expand_selection, replace_all speed ([f79a29d](https://github.com/dseeker/mcp-tiptap-editor/commit/f79a29d101593e6fdb06c5832b9f58091b39e881))
+* **format:** keep code and literal blocks intact in formatting, lists, whitespace, validate and extract ([6f97e3e](https://github.com/dseeker/mcp-tiptap-editor/commit/6f97e3e53d8a88c7b31b39def1542d44ba10d332))
+* fuzz findings ([5a41f0a](https://github.com/dseeker/mcp-tiptap-editor/commit/5a41f0ad496e879ffcae8ea6f9414740b2c67583))
+* **headings:** parse indented/CRLF headings, safe block matching and moves, TOC slugs ([1a98a03](https://github.com/dseeker/mcp-tiptap-editor/commit/1a98a03941202729c0762767d4ef8ea390b70355))
+* integrate audit fix branches ([dba0c79](https://github.com/dseeker/mcp-tiptap-editor/commit/dba0c797288eef63e0e26c7aa71a4544ebf34016))
+* **io:** protect files on load/save/patch, accept file names as ids, stop truncating logs ([a826279](https://github.com/dseeker/mcp-tiptap-editor/commit/a8262799475171233c6f16db971ca65dca5a54c7))
+* keep final newline on section move/duplicate; feat: document.list_files, default documentId, path hints ([56d79c9](https://github.com/dseeker/mcp-tiptap-editor/commit/56d79c986827e2e4b3eb3733e542c26c8bbf27ee))
+* **lines:** bounds-check line ranges and rewrite lines in place ([312de36](https://github.com/dseeker/mcp-tiptap-editor/commit/312de3653a79f24721595a520bac2a3d765816f4))
+* literal block detection and CRLF handling in lists, data, links and generated lines ([3479c38](https://github.com/dseeker/mcp-tiptap-editor/commit/3479c382b3bcc8b2afe1aedf11171c9f0f4fd8bd))
+* markdown-marker styles, one-transaction bulk ops, perf hot spots ([ddea7ad](https://github.com/dseeker/mcp-tiptap-editor/commit/ddea7ad7d770459f4d326de2b7f90b7d70652c89))
+* one line model, safe range edits and moves, footer range, edit result echo ([5ef3a0d](https://github.com/dseeker/mcp-tiptap-editor/commit/5ef3a0dd9bb7a2261b92b560ac3d6b0a81dd2ec8))
+* one undo step per tool call, emoji column split, comment/front-matter headings ([fbc0b7c](https://github.com/dseeker/mcp-tiptap-editor/commit/fbc0b7c2b725ea9c326c81add9c40c7df98af35b))
+* preserve whitespace on load/save; feat: data tool for tables and lists ([7e53f4c](https://github.com/dseeker/mcp-tiptap-editor/commit/7e53f4c17b7f222da74efbecfc833caff4290698))
+* rewrite many lines in one step; keep dedupe undoable ([98c91e2](https://github.com/dseeker/mcp-tiptap-editor/commit/98c91e23809b142649a5f9450641ee7785aa25e2))
+* **section:** keep blank lines, anchors and reported ranges intact across section edits ([dbf97e9](https://github.com/dseeker/mcp-tiptap-editor/commit/dbf97e9d2e970f07e100adaff6c3694583d3b4d6))
+* **sequence:** full rollback, per-step param validation, data tool, mapped coords ([5db26db](https://github.com/dseeker/mcp-tiptap-editor/commit/5db26db7d88b690826f6685ed2883d1a0c1b8911))
+* serialize tool calls and close auto-save data-loss gaps ([f958633](https://github.com/dseeker/mcp-tiptap-editor/commit/f9586332b7c5273c57d408206995cc17fe978617))
+* **text:** keep newlines, original match offsets and unicode in text ranges and transforms ([e90d56a](https://github.com/dseeker/mcp-tiptap-editor/commit/e90d56a838663ad1fdb88e2fff2aa1f8f8a82f47))
+
+
+### Features
+
+* auto-save file-bound documents (TIPTAP_AUTOSAVE=off opts out) ([4dfb524](https://github.com/dseeker/mcp-tiptap-editor/commit/4dfb524e5e72859df4e1e9798f365eaf6281379b))
+* MCP resources and fail-closed elicitation for large bulk commits ([15b08ec](https://github.com/dseeker/mcp-tiptap-editor/commit/15b08ec76303b9bdb4943e8ac6041eba44706a47))
+* require Node 22; safer editing after the audit fixes ([27b58d8](https://github.com/dseeker/mcp-tiptap-editor/commit/27b58d8035e9a65d48803f296e59a5af5f776a90))
+* section.rename, unified-diff apply_patch, validate autofix, navigate.select ([8498f03](https://github.com/dseeker/mcp-tiptap-editor/commit/8498f035eb3fbaa04e00dd5e58b56a26ed3412d1))
+* setext headings, one-step history.revert, cross-document revision snapshots ([70183f5](https://github.com/dseeker/mcp-tiptap-editor/commit/70183f54352eea5c20c79aabc58ffe415460dcd8))
+* token benchmark, tool docstring review fixes ([0d0c26d](https://github.com/dseeker/mcp-tiptap-editor/commit/0d0c26d877f580c5d4b2719df563bd5acc8ed34a))
+* token-saving edits, section/bulk tools, safety fixes, fastmcp 3 ([d945371](https://github.com/dseeker/mcp-tiptap-editor/commit/d945371639d3ecd99c15df17299867c8dfb0602c))
+
+
+### Performance Improvements
+
+* trim tools/list to 19.4k chars, add measure script, drop structured output ([cfbb23e](https://github.com/dseeker/mcp-tiptap-editor/commit/cfbb23e2281276a3d45672317fda944186b2c883))
+
 # [2.0.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v1.0.1...v2.0.0) (2025-10-12)
 
 
