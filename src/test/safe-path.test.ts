@@ -3,12 +3,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'child_process';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync
 } from 'fs';
@@ -230,6 +234,81 @@ describe('Safe path handling', () => {
       writeFileSync(file, 'long old content');
       writeFileNoFollow(file, 'new', true);
       expect(readFileSync(file, 'utf-8')).toBe('new');
+    });
+  });
+
+  describe('write confinement', () => {
+    const save = (filePath: string, overwrite = false) =>
+      documentTool.handler({
+        documentId: testDocId,
+        operation: 'save_to_file',
+        filePath,
+        overwrite
+      });
+
+    afterEach(() => {
+      delete process.env.TIPTAP_ALLOWED_EXTENSIONS;
+    });
+
+    test('refuses .git/, .env and scripts, allows .github/', async () => {
+      mkdirSync(join(rootDir, '.git'));
+      mkdirSync(join(rootDir, '.github'));
+      writeFileSync(join(rootDir, '.git', 'config'), 'original');
+
+      await expect(save(join(rootDir, '.git', 'config'), true)).rejects.toThrow(/\.git/);
+      await expect(save(join(rootDir, '.git', 'a.md'))).rejects.toThrow(/\.git/);
+      await expect(save(join(rootDir, '.env'))).rejects.toThrow(/allowed extensions/);
+      await expect(save(join(rootDir, 'x.sh'))).rejects.toThrow(/allowed extensions/);
+      await save(join(rootDir, '.github', 'a.md'));
+
+      expect(readFileSync(join(rootDir, '.git', 'config'), 'utf-8')).toBe('original');
+      expect(readdirSync(rootDir).sort()).toEqual(['.git', '.github']);
+    });
+
+    test('checks the extension of a symlink target', async () => {
+      writeFileSync(join(rootDir, 'run.sh'), 'original');
+      symlinkSync(join(rootDir, 'run.sh'), join(rootDir, 'a.md'));
+
+      await expect(save(join(rootDir, 'a.md'), true)).rejects.toThrow(/allowed extensions/);
+    });
+
+    test('TIPTAP_ALLOWED_EXTENSIONS extends saving and list_files', async () => {
+      process.env.TIPTAP_ALLOWED_EXTENSIONS = 'mdx, .RST';
+
+      await save(join(rootDir, 'a.mdx'));
+      await save(join(rootDir, 'b.rst'));
+
+      const listed = await documentTool.handler({ operation: 'list_files' } as never);
+      expect(listed.content[0].text).toBe('a.mdx\nb.rst');
+    });
+
+    test('overwrite keeps the file mode and leaves no temp file', async () => {
+      const notes = join(rootDir, 'notes.md');
+      writeFileSync(notes, 'original');
+      chmodSync(notes, 0o640);
+
+      await save(notes, true);
+
+      expect(statSync(notes).mode & 0o777).toBe(0o640);
+      expect(readdirSync(rootDir)).toEqual(['notes.md']);
+    });
+
+    test('a failed save leaves no temp file', () => {
+      const notes = join(rootDir, 'notes.md');
+      writeFileSync(notes, 'original');
+
+      expect(() => writeFileNoFollow(notes, 'new', false)).toThrow(/EEXIST/);
+
+      expect(readFileSync(notes, 'utf-8')).toBe('original');
+      expect(readdirSync(rootDir)).toEqual(['notes.md']);
+    });
+
+    test.skipIf(process.platform === 'win32')('refuses a FIFO without blocking', async () => {
+      const fifo = join(rootDir, 'pipe.md');
+      execFileSync('mkfifo', [fifo]);
+
+      expect(() => readFileCapped(fifo)).toThrow(/not a regular file/);
+      await expect(save(fifo, true)).rejects.toThrow(/not a regular file/);
     });
   });
 

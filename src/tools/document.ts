@@ -14,6 +14,7 @@ import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText } from './rev-history.js';
 import { requireParams, type RequiredParams } from './validate.js';
 import {
+  assertWritableTarget,
   fileHint,
   listTextFiles,
   readFileCapped,
@@ -538,8 +539,8 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 export const documentTool = {
   name: 'document',
   description: `In-memory documents and file I/O.
-load_from_file: max 5 MiB; documentId defaults to the file name. list_files: loadable .md/.txt files under the allowed roots (list = open documents only).
-save_to_file: refuses existing files unless overwrite:true; checks for external changes (force:true skips).
+load_from_file: max 5 MiB; documentId defaults to the file name. list_files: .md/.txt/.html/.json files under the allowed roots (list = open documents only).
+save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/; refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; continue with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer.
 apply_patch: unified diff (matched by context, atomic) or {operations}.`,
@@ -589,7 +590,9 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
         case 'list_files': {
           const files = listTextFiles();
-          return textResult(files.length > 0 ? files.join('\n') : 'No .md/.txt files found');
+          return textResult(
+            files.length > 0 ? files.join('\n') : 'No files with an allowed extension found'
+          );
         }
 
         case 'save_to_file': {
@@ -604,6 +607,7 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
                 ? encodeFileText(content, encoding)
                 : content;
           const safePath = resolveSafePath(filePath);
+          assertWritableTarget(safePath); // before the disk check reads the target
           if (force !== true) assertUnchangedOnDisk(documentId, safePath);
           saveFileContent(filePath, contentStr, overwrite === true);
           recordFile(documentId, safePath);
