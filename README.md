@@ -1,43 +1,58 @@
 # MCP TipTap Editor
 
-A local [Model Context Protocol](https://modelcontextprotocol.io/) server (STDIO) for surgical editing of markdown and plain-text files. The model refers to text by line:column, quoted text or heading path, and the server does the editing: it moves, duplicates, renames and transforms content without the model retyping it. Documents are held in headless ProseMirror state, one paragraph per line; markdown stays plain text.
+[![npm version](https://img.shields.io/npm/v/mcp-tiptap-editor)](https://www.npmjs.com/package/mcp-tiptap-editor)
+[![CI](https://img.shields.io/github/actions/workflow/status/dseeker/mcp-tiptap-editor/release.yml?branch=main&label=CI)](https://github.com/dseeker/mcp-tiptap-editor/actions/workflows/release.yml)
+[![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/dseeker/mcp-tiptap-editor/blob/main/LICENSE)
 
-> **This server writes to your files.** A file you load with `load_from_file` is **auto-saved by default** after every successful edit. Set `TIPTAP_AUTOSAVE=off` to write only on an explicit `save_to_file`. See [Configuration](#configuration-and-limits) and [Security model](#security-model).
+**Let your AI agent move, rename and rewrite parts of a markdown or text file without retyping the rest.**
 
-## When to use it, and when not
+A local [MCP](https://modelcontextprotocol.io/) server (STDIO). The agent points at text by heading path, quoted text or line:column, and the server makes the edit:
 
-Use it next to your client's own file tools:
+```text
+section  { "documentId": "guide", "operation": "move", "path": "Appendix", "before": "Usage" }
+      -> moved 'Appendix' (7 lines) -> before 'Usage'
 
-- structural edits: move, duplicate, rename or delete a section; tables, task lists, table of contents; bulk replace with a preview;
-- large markdown or text files (roughly 5k tokens and up) that should not be read whole.
+section  { "documentId": "guide", "operation": "rename", "path": "Appendix", "newTitle": "Extras" }
+      -> renamed 'Appendix' -> 'Extras' (1 links updated)
+```
 
-Do **not** use it for:
+> **This server writes to your files.** A file opened with `load_from_file` is **saved automatically** after every successful edit. Set `TIPTAP_AUTOSAVE=off` to write only on `save_to_file`.
 
-- a one-line fix in a small file: a built-in Edit tool takes fewer calls;
-- source-code refactoring: it knows headings, lines and text, not languages;
-- saving output tokens in general: in our [measurements](#measured-real-client-matrix-2026-12-23) it usually produced more, not fewer;
-- rich-text or collaborative editing: there is no UI, and markdown is not parsed into rich nodes.
+[Install](#install) · [Guide for agents](#guide-for-agents) · [Configuration](#configuration) · [Security](#security-model) · [All tools](#tool-reference) · [Benchmark](#benchmark)
 
-## Requirements
+## When to use it
 
-Node.js 22 or later.
+| Task | Use |
+|---|---|
+| Move, duplicate, swap, rename or delete a section | **this server** |
+| Edit tables, task lists or a table of contents | **this server** |
+| Replace a term everywhere, with a preview | **this server** |
+| Work in a large file (about 5k tokens and up) without reading all of it | **this server** |
+| Fix one line in a small file | your client's built-in Edit: fewer calls |
+| Refactor source code | your client's own tools: this server knows headings, lines and text, not languages |
+| Rich-text or collaborative editing | another tool: there is no UI, and markdown stays plain text |
 
 ## Install
 
-`npx -y mcp-tiptap-editor` downloads and runs the latest published release.
+Requires Node.js 22 or later. `npx` downloads and runs the latest release; there is nothing to build.
 
-### Claude Code
+**Claude Code**
 
 ```bash
 claude mcp add tiptap --scope user -- npx -y mcp-tiptap-editor
-claude mcp list
+claude mcp get tiptap
 ```
 
-To pass settings, add them after the name: `claude mcp add tiptap --scope user -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
+To pass a setting, put it after the name: `claude mcp add tiptap --scope user -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
 
-### Claude Desktop
+**Codex CLI**
 
-Add to `claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`, Linux `~/.config/Claude/`), then restart the app:
+```bash
+codex mcp add tiptap -- npx -y mcp-tiptap-editor
+```
+
+**Claude Desktop, Cursor and most other clients**
 
 ```json
 {
@@ -51,13 +66,112 @@ Add to `claude_desktop_config.json` (macOS `~/Library/Application Support/Claude
 }
 ```
 
-Set `TIPTAP_ALLOWED_ROOTS` here. The default is the server's working directory, which a desktop app may set to `/` or your home directory, and the server refuses both.
+| Client | File |
+|---|---|
+| Claude Desktop | `claude_desktop_config.json` in `~/Library/Application Support/Claude/` (macOS), `%APPDATA%\Claude\` (Windows) or `~/.config/Claude/` (Linux) |
+| Claude Code, shared with a project | `.mcp.json` in the project root |
+| Cursor | `.cursor/mcp.json` in the project, or `~/.cursor/mcp.json` |
+| VS Code | `.vscode/mcp.json`, with the top-level key `servers` instead of `mcpServers` |
 
-### Other MCP clients
+**Which files can it open?** Only those inside `TIPTAP_ALLOWED_ROOTS`, by default the directory the server starts in. Desktop apps may start it in `/` or your home directory, and the server refuses both, so set the variable there.
 
-Use the same JSON: command `npx`, args `["-y", "mcp-tiptap-editor"]`, and the `env` block as needed.
+**Check it:** restart the client or start a new session, then call `document` with `{ "operation": "list_files" }`. It lists editable files (at most 50), or says why it cannot.
 
-## Configuration and limits
+## Guide for agents
+
+### The loop
+
+1. **Open:** `document` `load_from_file`. The document id is the file name without its extension (`guide.md` becomes `guide`), unless you pass a `documentId`.
+2. **Look:** `navigate` `outline` for the headings, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
+3. **Edit:** one operation from the table below. The file is saved when the call succeeds; no `save_to_file` is needed.
+4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed.
+
+### Which operation
+
+Each row is a tool and its arguments. Add `"documentId": "guide"` to all but the first.
+
+| To | Tool | Arguments |
+|---|---|---|
+| open a file | `document` | `{ "operation": "load_from_file", "filePath": "guide.md" }` |
+| see the headings | `navigate` | `{ "operation": "outline" }` |
+| read one section | `document` | `{ "operation": "read", "heading": "Usage" }` |
+| find text | `search` | `{ "operation": "find_text", "searchText": "colour" }` |
+| change one phrase | `edit` | `{ "operation": "replace_unique", "find": "teh cat", "with": "the cat", "within": "Intro" }` |
+| add a paragraph under a heading | `edit` | `{ "operation": "insert_after", "find": "## Intro", "text": "\n\nNew paragraph." }` |
+| add whole lines | `edit` | `{ "operation": "insert_lines", "line": 5, "lines": ["New line", ""] }` |
+| preview a replace everywhere | `edit` | `{ "operation": "bulk", "pattern": "colour", "replacement": "color" }` |
+| apply that preview | `edit` | `{ "operation": "bulk_commit", "token": "<token from the preview>" }` |
+| move a section | `section` | `{ "operation": "move", "path": "Appendix", "before": "Usage" }` |
+| rename a heading and its `#links` | `section` | `{ "operation": "rename", "path": "Appendix", "newTitle": "Extras" }` |
+| rewrite a section | `section` | `{ "operation": "replace_body", "path": "Extras > Notes", "text": "New text." }` |
+| tick a task | `data` | `{ "operation": "list_toggle_task", "text": "write tests" }` |
+| change a table cell | `data` | `{ "operation": "set_cell", "within": "Usage", "row": 1, "col": "Qty", "value": "3" }` |
+| add or refresh the table of contents | `structure` | `{ "operation": "update_toc", "insertLine": 3 }` |
+| undo the last edit | `history` | `{ "operation": "undo" }` |
+
+### Rules that prevent mistakes
+
+- **Prefer headings and quoted text to line numbers.** Lines shift after every edit; anchors do not.
+- **Positions** are 1-indexed `{line, column}`; the `to` of a range is exclusive. `startLine`/`endLine` are inclusive.
+- **Heading paths** look like `Parent > Child` and work in `section` and `within`. `document` `read` takes a single heading title only. In `section`, `Title#2` picks the second heading of that name.
+- **A section includes its subsections.** `replace_body`, `delete` and `move` act on them too.
+- **Case:** `replace_unique` and `insert_before`/`insert_after` match exactly. `find_text`, `bulk` and `replace_all` ignore case unless `caseSensitive: true`.
+- **`insert_after` continues the same line.** Start `text` with `\n` for a new one.
+- **Paths:** if `TIPTAP_ALLOWED_ROOTS` is not the server's working directory, pass absolute paths. `list_files` prints paths relative to the root, but relative paths are resolved from the working directory.
+- **Guard risky edits** with `"expect": { "rev": 6 }`, using the last footer you saw. The call is refused if the document has changed since.
+- **Before a large change,** `history` `checkpoint` with a `name`; `revert` with that name goes back.
+- **Use parameter names exactly as in the schema.** Unknown ones can be ignored without an error.
+
+### When a call fails
+
+A failed call on a loaded file changes nothing on disk.
+
+| Message contains | Do this |
+|---|---|
+| `Document … not found` | `load_from_file` first |
+| `3 matches; pass occurrence` | add surrounding text to `find`, set `within`, or pass `occurrence` |
+| `no match for` | copy the exact text from the candidates listed, or from `find_text` |
+| `heading not found` | use a heading from the message or from `outline` |
+| `expect failed: document is at rev` | see what changed with `document` `changes` and `sinceRev`, then retry. Do not only raise the number |
+| `[reloaded … changed on disk` | someone else edited the file: look up line numbers again. Undo history was reset |
+| `document changed since preview`, `unknown or expired token` | run `bulk` again for a new token (valid for 10 minutes) |
+| `commit not confirmed` | the user did not approve the bulk change: do not retry without asking |
+| `outside the allowed roots`, `too broad` | ask the user to set `TIPTAP_ALLOWED_ROOTS` |
+| `not auto-saved: Cannot write` | the extension is not writable: ask the user about `TIPTAP_ALLOWED_EXTENSIONS` |
+| `already open from another source` | pass a different `documentId` |
+
+### Several edits in one call
+
+`execute_sequence` runs steps in order. With `"mode": "mapped"` it is all-or-nothing, and every line and column means the document as it was before the call, so you need no offset arithmetic. Arguments go inside `params`:
+
+```json
+{
+  "documentId": "guide",
+  "mode": "mapped",
+  "operations": [
+    { "tool": "edit", "operation": "delete_lines", "params": { "startLine": 3, "endLine": 4 } },
+    { "tool": "edit", "operation": "insert_lines", "params": { "line": 10, "lines": ["New line"] } }
+  ]
+}
+```
+
+<details>
+<summary><strong>Snippet for your CLAUDE.md or AGENTS.md</strong></summary>
+
+```markdown
+## Editing markdown with the tiptap MCP server
+
+- Use it for sections, tables, task lists, bulk replaces and large files. Use built-in Edit for one-line fixes.
+- Start with document load_from_file, then navigate outline. Read one section, not the whole file.
+- Address by heading path (section) or quoted text (edit replace_unique), not by line number.
+- Edits to loaded files are saved automatically. After changing the same file with another tool, look up line numbers again.
+- Bulk replace: edit bulk shows a preview, edit bulk_commit applies it with the returned token.
+- After a failed `expect`, check document changes before retrying.
+```
+
+</details>
+
+## Configuration
 
 All settings are environment variables. A `.env` file is not read.
 
@@ -99,45 +213,12 @@ The server runs locally with your user's permissions and has no authentication; 
 - **Reads are not limited by extension.** `load_from_file` can read any UTF-8 file inside the roots, including `.env` files, and its content can reach the model. Choose the roots accordingly.
 - `find_text` regex searches have a length limit and a time limit.
 
-## How to work
-
-- **Address** with 1-indexed `{line, column}` (columns are UTF-16 units), with literal text (`replace_unique`, `insert_before`, `insert_after`) or with heading paths such as `Parent > Child` (`section`, `within`). ATX and setext headings are recognised outside code fences, comments and front matter.
-- **Look before reading:** `navigate` `outline`, then `document` `read` with `heading`, or `search` `find_text`.
-- **Guard:** edits end with `[rev N | lines a-b | Δlines d | hash …]`. Pass `expect: {rev: N}` (and/or `expect: {text}`) on the next call to refuse it if the document has moved on.
-- **Recover:** `history` `undo`, or `checkpoint` and `revert`.
-
-Each example is a tool name followed by its arguments. `load_from_file` without a `documentId` names the document after the file (`guide.md` becomes `guide`).
-
-```jsonc
-// document
-{ "operation": "load_from_file", "filePath": "guide.md" }
-// navigate
-{ "documentId": "guide", "operation": "outline" }
-// edit: fails with candidates if the text is missing or ambiguous
-{ "documentId": "guide", "operation": "replace_unique", "find": "teh cat", "with": "the cat", "within": "Intro" }
-// section: move a section without sending its text
-{ "documentId": "guide", "operation": "move", "path": "Appendix", "before": "Usage" }
-// edit: preview, then apply with the returned token
-{ "documentId": "guide", "operation": "bulk", "pattern": "colour", "replacement": "color" }
-{ "documentId": "guide", "operation": "bulk_commit", "token": "<token from the preview>" }
-```
-
-`execute_sequence` runs several operations in one call. With `"mode": "mapped"` it is atomic and every line and column refers to the document as it was before the call:
-
-```json
-{
-  "documentId": "guide",
-  "mode": "mapped",
-  "operations": [
-    { "tool": "edit", "operation": "delete_lines", "params": { "startLine": 3, "endLine": 4 } },
-    { "tool": "edit", "operation": "insert_lines", "params": { "line": 10, "lines": ["New line"] } }
-  ]
-}
-```
-
-## Tools
+## Tool reference
 
 Eleven tools; all but `execute_sequence` take an `operation`. Parameters are described in the schemas your client receives (`tools/list`).
+
+<details>
+<summary><strong>All tools and operations</strong></summary>
 
 | Tool | Operations |
 |---|---|
@@ -153,7 +234,10 @@ Eleven tools; all but `execute_sequence` take an `operation`. Parameters are des
 | `history` | `undo`, `redo`, `get_history`, `checkpoint`, `revert`, `list_checkpoints`, `diff` |
 | `execute_sequence` | `operations: [{tool, operation, params}]`, `mode`, `atomic` |
 
-## Resources, prompts and confirmation
+</details>
+
+<details>
+<summary><strong>Resources, prompts and confirmation</strong></summary>
 
 **Resources** (read-only; URL-encode ids and paths, a literal `%` as `%25`):
 
@@ -168,9 +252,13 @@ Text and section resources are cut at 20,000 characters. Subscriptions are not o
 
 **Elicitation:** `edit` `bulk_commit`, and `bulk` with `dryRun: false`, ask you to confirm when 50 or more matches would change, or 10 or more that amount to at least 25% of the line count. If the client declares elicitation support, anything but an explicit yes changes nothing. **A client without it gets no prompt** and the edit proceeds. Cancelling the tool call while the prompt is open is not detected; the edit still needs a yes.
 
-## Measured: real-client matrix (2026-12-23)
+</details>
 
-Headless Claude Code, 13 tasks, 3 runs per cell, 468 runs, all graded correct. `base` is Read/Edit/Write/Grep/Bash, `server` is this server only, `mixed` offers both with a neutral prompt. Large file is about 40k tokens.
+## Benchmark
+
+**The only claim these results support: it is cheaper for structural work that would otherwise need the whole file read. It is not a general output-token or cost saver.**
+
+Real-client matrix, 2026-12-23: headless Claude Code, 13 tasks, 3 runs per cell, 468 runs, all graded correct. `base` is Read/Edit/Write/Grep/Bash, `server` is this server only, `mixed` offers both with a neutral prompt. Large file is about 40k tokens.
 
 | large file | total $ (39 runs) | median $ per run | tasks cheaper than base | mean output tokens |
 |---|---|---|---|---|
@@ -184,7 +272,6 @@ Headless Claude Code, 13 tasks, 3 runs per cell, 468 runs, all graded correct. `
 - Sonnet's lower total comes from three tasks where the base arm read the whole file (table, TOC, five-edit session). On the other ten it was cheaper with built-in tools.
 - The server arm produced more output tokens than base for both models, and more on small files too.
 - A rule set before the run: in the mixed arm sonnet used the server in 24 of 27 large-file structural runs (89%, threshold 60%), so the server is positioned as a complement to Edit in Claude Code and similar clients. Haiku used it in 10 of 27.
-- The only claim this supports: cheaper for structural work that would otherwise need the whole file read; no general output-token or cost saving.
 
 These are results of one harness, one set of tasks and two models, with three runs per cell; your files and client may behave differently.
 
@@ -199,17 +286,7 @@ bun test
 bun run lint && npx tsc --noEmit && bun run format:check
 ```
 
-Run a local build with `node /absolute/path/to/dist/index.js` as the client's command. Contributor notes are in `CLAUDE.md` and `HANDOFF.md` in the repository. Releases are made by semantic-release from `main`, which also writes `CHANGELOG.md`. Issues and contributions: [GitHub](https://github.com/dseeker/mcp-tiptap-editor/issues).
-
-## Roadmap
-
-Details and acceptance criteria are in [HANDOFF.md](https://github.com/dseeker/mcp-tiptap-editor/blob/main/HANDOFF.md). Planned, not yet done:
-
-- one tool registry, accurate annotations and server instructions;
-- load a document by path on first use;
-- results that show the changed text, and bounded listings;
-- lists, tables and table of contents in one call;
-- property tests, a round-trip corpus and tests of the packed release.
+Run a local build with `node /absolute/path/to/dist/index.js` as the client's command. Contributor notes are in [CLAUDE.md](https://github.com/dseeker/mcp-tiptap-editor/blob/main/CLAUDE.md); planned work is in [HANDOFF.md](https://github.com/dseeker/mcp-tiptap-editor/blob/main/HANDOFF.md). Releases are made by semantic-release from `main`, which also writes `CHANGELOG.md`. Issues and contributions: [GitHub](https://github.com/dseeker/mcp-tiptap-editor/issues).
 
 ## License
 
