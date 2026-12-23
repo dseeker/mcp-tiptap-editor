@@ -1,3 +1,18 @@
+# [2.2.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.1.1...v2.2.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* refuse ignored params and keep paths bound to the right file ([e097ed1](https://github.com/dseeker/mcp-tiptap-editor/commit/e097ed1692b76bac78b224b11b4ea9de4845176c))
+* reject parameters an operation does not use ([485fac7](https://github.com/dseeker/mcp-tiptap-editor/commit/485fac79c9aa17312b4291b4b48fdc8144674567))
+
+
+### Features
+
+* describe the server as editing by reference ([68e70bd](https://github.com/dseeker/mcp-tiptap-editor/commit/68e70bd49a3275e5031f3dd1c1b41e9aa7239538))
+* make edit results self-verifying ([c9d457e](https://github.com/dseeker/mcp-tiptap-editor/commit/c9d457ef66d033fd5660f08e6cc8be54114813e0))
+* open files by path on first use and drop the save step ([1c0bbc2](https://github.com/dseeker/mcp-tiptap-editor/commit/1c0bbc2976c695af01c1ffb58b2f575b0426ed9e))
+
 ## [2.1.1](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.1.0...v2.1.1) (2026-12-23)
 
 
