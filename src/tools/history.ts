@@ -8,7 +8,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { tiptapClient } from '../tiptap/client.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // undo, redo, get_history and list_checkpoints need only documentId
 const REQUIRED: RequiredParams = {
@@ -16,6 +16,8 @@ const REQUIRED: RequiredParams = {
   revert: ['name'],
   diff: ['name']
 };
+
+const PARAMS: ParamTable = { required: REQUIRED, optional: {} };
 
 const MAX_CHECKPOINTS = 20;
 const MAX_DIFF_LINES = 40;
@@ -187,7 +189,7 @@ const inputSchema = z.object({
   ]),
   name: z.string().optional().describe('Checkpoint name (checkpoint, revert, diff)')
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const historyTool = {
   name: 'history',
@@ -195,9 +197,10 @@ export const historyTool = {
 checkpoint: max 20 per document, same name overwrites. revert: one undoable step. diff: checkpoint vs current text.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('history', args, REQUIRED);
+    checkParams('history', args, PARAMS);
     try {
       const { documentId, operation, name } = args;
       const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });

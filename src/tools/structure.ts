@@ -10,7 +10,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
   update_toc: ['insertLine']
@@ -190,6 +190,14 @@ function changedLinesEdit(before: string, after: string): { range: Range; text: 
   return { range: { from, to: { line: lastLine + 1, column: 1 } }, text: '' };
 }
 
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    update_toc: ['title'],
+    validate: ['autofix']
+  }
+};
+
 const inputSchema = z.object({
   documentId: z.string(),
   operation: z.enum([
@@ -209,7 +217,7 @@ const inputSchema = z.object({
   autofix: z.boolean().optional().describe('validate: apply safe mechanical fixes'),
   title: z.string().optional().describe('TOC title (default: "## Table of Contents")')
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const structureTool = {
   name: 'structure',
@@ -218,9 +226,10 @@ All read-only except update_toc, validate autofix:true and auto_format_code.
 validate: autofix:true applies safe fixes.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('structure', args, REQUIRED);
+    checkParams('structure', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

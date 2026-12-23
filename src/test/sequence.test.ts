@@ -95,7 +95,7 @@ describe('Execute Sequence Tool', () => {
         {
           tool: 'format',
           operation: 'normalize_whitespace',
-          params: { maxBlankLines: 1 }
+          params: {}
         },
         {
           tool: 'format',

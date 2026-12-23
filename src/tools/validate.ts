@@ -3,17 +3,42 @@ import { UserError } from 'fastmcp';
 /** Required params per operation. Operations not listed need only `documentId`. */
 export type RequiredParams = Record<string, readonly string[]>;
 
-/**
- * Fail fast with a clear message when an operation is missing required params.
- * Compensates for the flat schema, where every param is optional.
- */
-export function requireParams(
+/** What each operation reads; a param that is in neither list is rejected. */
+export interface ParamTable {
+  required: RequiredParams;
+  optional: Record<string, readonly string[]>;
+}
+
+/** Valid on every call: the wrapper reads `expect`, and `documentId` is harmless where unused */
+const COMMON = ['documentId', 'operation', 'expect'];
+
+/** Names the params the operation would silently ignore, or null */
+export function unusedParams(
   tool: string,
   args: Record<string, unknown>,
-  table: RequiredParams
-): void {
+  { required, optional }: ParamTable
+): string | null {
   const operation = String(args.operation);
-  const missing = (table[operation] ?? []).filter((name) => args[name] == null);
+  const own = [...(required[operation] ?? []), ...(optional[operation] ?? [])];
+  const unused = Object.keys(args).filter(
+    (name) => args[name] != null && !own.includes(name) && !COMMON.includes(name)
+  );
+  if (unused.length === 0) return null;
+  const common = args.operation === undefined ? ['documentId', 'expect'] : COMMON;
+  const accepted = [...new Set([...own, ...common])].join(', ');
+  const call = args.operation === undefined ? tool : `${tool}.${operation}`;
+  return `${call} does not use: ${unused.join(', ')} (accepts: ${accepted})`;
+}
+
+/**
+ * Fail fast with a clear message on a param the operation does not use, or a missing required one.
+ * Compensates for the flat schema, where every param is optional.
+ */
+export function checkParams(tool: string, args: Record<string, unknown>, table: ParamTable): void {
+  const unused = unusedParams(tool, args, table);
+  if (unused) throw new UserError(`${unused}; nothing applied`);
+  const operation = String(args.operation);
+  const missing = (table.required[operation] ?? []).filter((name) => args[name] == null);
   if (missing.length > 0) {
     throw new UserError(`${tool}.${operation} requires: ${missing.join(', ')}`);
   }

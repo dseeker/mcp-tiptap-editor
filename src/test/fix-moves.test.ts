@@ -49,7 +49,11 @@ describe('apply_patch over non-line blocks', () => {
     const before = html();
     for (const operation of ['delete_range', 'replace_range']) {
       await expect(
-        call(editTool as never, { operation, range: range(1, 1, 2, 1), text: 'x' })
+        call(editTool as never, {
+          operation,
+          range: range(1, 1, 2, 1),
+          ...(operation === 'replace_range' && { text: 'x' })
+        })
       ).rejects.toThrow('non-line block');
     }
     expect(html()).toBe(before);
@@ -77,8 +81,12 @@ describe('mapped mode', () => {
     '%s rejects an inverted range',
     async (operation) => {
       make('hello world\nsecond');
+      const params = {
+        range: range(2, 3, 1, 2),
+        ...(operation === 'replace_range' && { text: 'ZZ' })
+      };
       await expect(
-        seq([{ tool: 'edit', operation, params: { range: range(2, 3, 1, 2), text: 'ZZ' } }], {
+        seq([{ tool: 'edit', operation, params }], {
           mode: 'mapped'
         })
       ).rejects.toThrow('end is before start');

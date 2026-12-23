@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const MAX_PATTERN_LENGTH = 200;
 const MAX_MATCHES_SCANNED = 1000;
@@ -21,6 +21,16 @@ const REQUIRED: RequiredParams = {
   find_heading: ['text'],
   format_matches: ['searchText', 'format'],
   delete_matches: ['searchText']
+};
+
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    find_text: ['caseSensitive', 'regex', 'allDocuments', 'maxResults'],
+    find_heading: ['level', 'searchText'], // alias of text, by analogy with find_text
+    format_matches: ['caseSensitive'],
+    delete_matches: ['caseSensitive']
+  }
 };
 
 const inputSchema = z.object({
@@ -247,7 +257,7 @@ function requireDocumentId(args: Args): string {
   if (!args.documentId) throw new UserError(`search.${args.operation} requires: documentId`);
   return args.documentId;
 }
-// required params are checked by requireParams at runtime
+// required params are checked by checkParams at runtime
 
 export const searchTool = {
   name: 'search',
@@ -256,9 +266,11 @@ find_text: output "<docId> L<line>:C<col> [Section] ctx «match» ctx"; document
 get_changes: line numbers modified since create/load (prefer document.changes with sinceRev).`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('search', args, REQUIRED);
+    if (args.operation === 'find_heading') args.text ??= args.searchText;
+    checkParams('search', args, PARAMS);
     try {
       const { operation } = args;
       const documentId = operation === 'find_text' ? '' : requireDocumentId(args);

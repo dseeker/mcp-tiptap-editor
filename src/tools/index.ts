@@ -60,7 +60,10 @@ type Expect = { rev?: number; text?: string };
 type ToolResult = { content?: Array<{ type: string; text?: string }> };
 
 function withExpectSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
-  return schema instanceof z.ZodObject ? schema.extend({ expect: expectSchema }) : schema;
+  // passthrough: stripped params would be ignored silently, the handlers reject them by name
+  return schema instanceof z.ZodObject
+    ? schema.extend({ expect: expectSchema }).passthrough()
+    : schema;
 }
 
 function documentExists(documentId: unknown): documentId is string {

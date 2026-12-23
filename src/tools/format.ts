@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
@@ -45,6 +45,16 @@ const REQUIRED: RequiredParams = {
   kebabcase: ['range'],
   slugify: ['range'],
   reverse: ['range']
+};
+
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    indent: ['indentString'],
+    dedent: ['indentString'],
+    toggle_comment: ['commentSyntax'],
+    sort_lines: ['descending']
+  }
 };
 
 const inputSchema = z.object({
@@ -91,7 +101,7 @@ const inputSchema = z.object({
   line: z.number().optional(),
   descending: z.boolean().optional().describe('Sort descending (default: false)')
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const formatTool = {
   name: 'format',
@@ -99,9 +109,10 @@ export const formatTool = {
 Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newline act on the whole document.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('format', args, REQUIRED);
+    checkParams('format', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

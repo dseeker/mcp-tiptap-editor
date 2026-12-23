@@ -7,7 +7,7 @@ import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient } from '../tiptap/client.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import { resolveSection } from './section.js';
 
 const REQUIRED: RequiredParams = {
@@ -16,6 +16,20 @@ const REQUIRED: RequiredParams = {
   delete_row: ['row'],
   sort_by: ['col'],
   list_add_item: ['text']
+};
+
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    table_get: ['nth', 'within', 'line', 'maxRows'],
+    set_cell: ['nth', 'within', 'line'],
+    add_row: ['nth', 'within', 'line', 'at'],
+    delete_row: ['nth', 'within', 'line'],
+    sort_by: ['nth', 'within', 'line', 'desc', 'numeric'],
+    list_add_item: ['nth', 'within', 'line', 'at', 'task'],
+    list_toggle_task: ['nth', 'within', 'line', 'item', 'text'],
+    list_sort: ['nth', 'within', 'line', 'desc']
+  }
 };
 
 const inputSchema = z.object({
@@ -589,9 +603,10 @@ table_get{maxRows}; set_cell{row,col,value}; add_row{values:[..]|{col:v},at}; de
 list_add_item{text,at,task}; list_toggle_task{item|text}; list_sort{desc}.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('data', args, REQUIRED);
+    checkParams('data', args, PARAMS);
     try {
       return OPERATIONS[args.operation](args);
     } catch (error) {

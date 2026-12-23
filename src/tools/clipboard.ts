@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
@@ -29,6 +29,14 @@ const REQUIRED: RequiredParams = {
   paste_block: ['line']
 };
 
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    cut_block: ['level'],
+    copy_block: ['level']
+  }
+};
+
 const inputSchema = z.object({
   documentId: z.string(),
   operation: z.enum([
@@ -47,7 +55,7 @@ const inputSchema = z.object({
   level: z.number().min(1).max(6).optional(),
   line: z.number().optional()
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const clipboardTool = {
   name: 'clipboard',
@@ -55,9 +63,10 @@ export const clipboardTool = {
 Blocks run from the heading to the next heading of same or higher level.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('clipboard', args, REQUIRED);
+    checkParams('clipboard', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

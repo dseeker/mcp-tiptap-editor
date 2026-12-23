@@ -10,7 +10,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { scanLiteral } from '../tiptap/literal.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
@@ -36,6 +36,20 @@ const REQUIRED: RequiredParams = {
   expand_selection: ['range'],
   outline: [],
   select: ['selector']
+};
+
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    get_next: ['level'],
+    get_previous: ['level'],
+    get_block: ['level'],
+    move_block: ['level'],
+    expand_selection: ['rangeLevel'],
+    // maxResults: sent by analogy with select; the outline is always complete
+    outline: ['maxDepth', 'maxResults'],
+    select: ['maxResults']
+  }
 };
 
 const inputSchema = z.object({
@@ -72,7 +86,7 @@ const inputSchema = z.object({
     .optional()
     .describe('Expansion level for expand_selection')
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 function sectionEnd(
   toc: Array<{ line: number; level: number }>,
@@ -269,9 +283,10 @@ outline: heading map (line, level, words, hash; hashes show changed sections).
 select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('navigate', args, REQUIRED);
+    checkParams('navigate', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

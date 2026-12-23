@@ -154,10 +154,11 @@ describe('format tool', () => {
     test('list operations require line params', async () => {
       setup('a');
       for (const operation of ['to_list', 'toggle_list_type']) {
-        await expect(run({ operation, endLine: 1, listType: 'bullet' })).rejects.toThrow(
+        const extra = operation === 'to_list' ? { listType: 'bullet' as const } : {};
+        await expect(run({ operation, endLine: 1, ...extra })).rejects.toThrow(
           /requires:.*\bstartLine\b/
         );
-        await expect(run({ operation, startLine: 1, listType: 'bullet' })).rejects.toThrow(
+        await expect(run({ operation, startLine: 1, ...extra })).rejects.toThrow(
           /requires:.*\bendLine\b/
         );
       }

@@ -16,7 +16,7 @@ import {
   commitConfirmation,
   type BulkSpec
 } from './bulk-edit.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z.object({
@@ -193,6 +193,17 @@ function resolveAnchor(documentId: string, anchor: Anchor): { from: Position1; t
 
 const at = (p: Position1) => `${p.line}:${p.column}`;
 
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    replace_all: ['caseSensitive'],
+    replace_unique: ['occurrence', 'within'],
+    insert_before: ['occurrence', 'within'],
+    insert_after: ['occurrence', 'within'],
+    bulk: ['regex', 'caseSensitive', 'within', 'dryRun', 'maxPreview']
+  }
+};
+
 const inputSchema = z.object({
   documentId: z.string(),
   operation: z.enum([
@@ -243,7 +254,7 @@ const inputSchema = z.object({
   token: z.string().optional(),
   maxPreview: z.number().optional()
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 const bulkSpec = (args: Args): BulkSpec => ({
   pattern: args.pattern,
@@ -275,9 +286,10 @@ e.g. {operation:"replace_unique",find:"teh",with:"the",within:"Intro",expect:{re
 Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
 
   inputSchema,
+  params: PARAMS,
 
   confirmation: (args: Args): Confirmation | null => {
-    requireParams('edit', args, REQUIRED);
+    checkParams('edit', args, PARAMS);
     try {
       return confirmationFor(args);
     } catch (error) {
@@ -286,7 +298,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
   },
 
   handler: async (args: Args) => {
-    requireParams('edit', args, REQUIRED);
+    checkParams('edit', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

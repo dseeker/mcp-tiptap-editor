@@ -12,7 +12,7 @@ import { UserError } from 'fastmcp';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText, recordSnapshot } from './rev-history.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import {
   assertWritableTarget,
   fileHint,
@@ -462,6 +462,19 @@ function textResult(text: string) {
   return { content: [{ type: 'text', text }] };
 }
 
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    create: ['content', 'format'],
+    set_content: ['format'],
+    save_to_file: ['format', 'overwrite', 'force'],
+    get_content: ['format'],
+    // filePath: models repeat it from load_from_file; a read cannot harm
+    read: ['startLine', 'endLine', 'heading', 'maxTokens', 'cursor', 'filePath'],
+    apply_patch: ['dryRun']
+  }
+};
+
 const inputSchema = z.object({
   documentId: z
     .string()
@@ -544,7 +557,7 @@ const inputSchema = z.object({
     .describe('apply_patch: unified diff string (applied by context) or {operations}'),
   dryRun: z.boolean().optional().describe('apply_patch: validate only')
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 type HunkLine = { op: ' ' | '-' | '+'; text: string };
 type Hunk = {
@@ -720,10 +733,11 @@ changes: sinceRev from a [rev N] footer.
 apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
     const defaulted = defaultDocumentId(args);
-    requireParams('document', args, REQUIRED);
+    checkParams('document', args, PARAMS);
     try {
       const { documentId, operation } = args;
 

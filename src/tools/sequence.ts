@@ -27,10 +27,12 @@ import { formatTool } from './format.js';
 import { sectionTool } from './section.js';
 import { expectFailed } from './rev-history.js';
 import { dataTool } from './data.js';
+import { checkParams, unusedParams, type ParamTable } from './validate.js';
 
 // Map of tool groups
 interface ToolGroup {
   inputSchema: z.AnyZodObject;
+  params: ParamTable;
   handler: (args: never) => Promise<{ content: Array<{ text: string }> }>;
 }
 
@@ -51,17 +53,23 @@ const inputSchema = z.object({
   documentId: z.string(),
   operations: z
     .array(
-      z.object({
-        tool: z.string().describe('Tool group name (document, edit, clipboard, etc.)'),
-        operation: z.string().describe('Operation name within the tool group'),
-        params: z.record(z.any()).optional().describe('Parameters for the operation'),
-        expect: z
-          .object({
-            rev: z.number().int().optional(),
-            text: z.string().optional().describe('whole-document includes check, not range-scoped')
-          })
-          .optional()
-      })
+      // passthrough: a param written next to `params` must be refused, not dropped
+      z
+        .object({
+          tool: z.string().describe('Tool group name (document, edit, clipboard, etc.)'),
+          operation: z.string().describe('Operation name within the tool group'),
+          params: z.record(z.any()).optional().describe('Parameters for the operation'),
+          expect: z
+            .object({
+              rev: z.number().int().optional(),
+              text: z
+                .string()
+                .optional()
+                .describe('whole-document includes check, not range-scoped')
+            })
+            .optional()
+        })
+        .passthrough()
     )
     .describe('Array of operations to execute in sequence'),
   mode: z
@@ -73,13 +81,18 @@ const inputSchema = z.object({
     .optional()
     .describe('Roll back everything if a step fails (default true when mode=mapped)')
 });
-type Args = Omit<z.infer<typeof inputSchema>, 'mode' | 'atomic'> & {
-  operations: Array<z.infer<typeof inputSchema>['operations'][number]>;
+type Args = Omit<z.infer<typeof inputSchema>, 'operations' | 'mode' | 'atomic'> & {
+  operations: Step[];
   mode?: 'sequential' | 'mapped';
   atomic?: boolean;
 }; // required params are checked at runtime
 
-type Step = Args['operations'][number];
+interface Step {
+  tool: string;
+  operation: string;
+  params?: Params;
+  expect?: Expect;
+}
 type Params = Record<string, unknown>;
 type Pos = { line: number; column: number };
 type Expect = { rev?: number; text?: string };
@@ -162,8 +175,24 @@ function fractionalParam(value: unknown): string | null {
   return null;
 }
 
+const STEP_KEYS = ['tool', 'operation', 'params', 'expect'];
+
+/** Keys next to `params`; a documentId repeating the sequence's is harmless */
+function strayKeys(documentId: string, step: Step): string | null {
+  const stray = Object.entries(step)
+    .filter(([key, value]) => !STEP_KEYS.includes(key) && value != null)
+    .filter(([key, value]) => key !== 'documentId' || value !== documentId)
+    .map(([key]) => key);
+  return stray.length > 0
+    ? `a step does not use: ${stray.join(', ')} (accepts: ${STEP_KEYS.join(', ')}); operation params go inside params`
+    : null;
+}
+
 /** What is wrong with a step's params against its tool schema, or null */
-function paramsProblem(documentId: string, { tool, operation, params = {} }: Step): string | null {
+function paramsProblem(documentId: string, step: Step): string | null {
+  const { tool, operation, params = {} } = step;
+  const stray = strayKeys(documentId, step);
+  if (stray) return stray;
   const group = toolGroups[tool];
   if (!group) return null; // reported when the step runs
   if ('expect' in params) return 'put expect on the step, next to params, not inside params';
@@ -172,6 +201,8 @@ function paramsProblem(documentId: string, { tool, operation, params = {} }: Ste
   }
   // an unknown operation is left to fail in its turn, like an unknown tool
   if (!group.inputSchema.shape.operation.options.includes(operation)) return null;
+  const unused = unusedParams(tool, { ...params, operation }, group.params);
+  if (unused) return unused;
   const parsed = group.inputSchema.safeParse({ ...params, documentId, operation });
   if (!parsed.success) {
     return parsed.error.issues
@@ -411,6 +442,12 @@ function stepConfirmation(documentId: string, step: Step): Confirmation | null {
   }
 }
 
+/** The call's own keys; the steps are checked one by one */
+const PARAMS: ParamTable = {
+  required: {},
+  optional: { undefined: ['operations', 'mode', 'atomic'] }
+};
+
 export const sequenceTool = {
   name: 'execute_sequence',
   description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
@@ -433,6 +470,7 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
   },
 
   handler: async (args: Args) => {
+    checkParams('execute_sequence', args, PARAMS);
     const { documentId, operations } = args;
     if (!Array.isArray(operations)) {
       throw new UserError('execute_sequence requires: operations (array)');

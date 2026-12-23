@@ -9,7 +9,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient, parseHeadings, headingSignature } from '../tiptap/client.js';
 import { slugs } from '../utils/slug.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
-import { requireParams, type RequiredParams } from './validate.js';
+import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
   get: ['path'],
@@ -28,6 +28,19 @@ const MAX_GET_CHARS = 8000;
 type Heading = { line: number; endLine: number; level: number; text: string };
 /** 1-based inclusive line range of a section; the heading is start..headingEnd (setext: + underline). */
 type Section = { start: number; headingEnd: number; end: number; level: number; heading: string };
+
+const PARAMS: ParamTable = {
+  required: REQUIRED,
+  optional: {
+    get: ['bodyOnly'],
+    delete: ['fixLinks'],
+    move: ['before', 'after', 'atEnd', 'toDocumentId', 'fixLinks'],
+    duplicate: ['before', 'after', 'atEnd', 'toDocumentId', 'newTitle', 'fixLinks'],
+    swap: ['fixLinks'],
+    rename: ['fixLinks'],
+    split_by_heading: ['level', 'idPrefix']
+  }
+};
 
 const inputSchema = z.object({
   documentId: z.string(),
@@ -56,7 +69,7 @@ const inputSchema = z.object({
   idPrefix: z.string().optional(),
   fixLinks: z.boolean().optional()
 });
-type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by requireParams at runtime
+type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 const norm = (s: string) => s.trim().toLowerCase();
 const linesOf = (id: string) => tiptapClient.getContent(id, 'text').split('\n');
@@ -665,9 +678,10 @@ move: one of before/after (heading path) or atEnd; with toDocumentId they refer 
 rename: also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
 
   inputSchema,
+  params: PARAMS,
 
   handler: async (args: Args) => {
-    requireParams('section', args, REQUIRED);
+    checkParams('section', args, PARAMS);
     try {
       return OPERATIONS[args.operation](args);
     } catch (error) {
