@@ -294,7 +294,9 @@ export function wrapHandler(
         });
     const autosave = autosaveScope(args);
     const named = [...new Set(referencedIds(args))].filter(documentExists);
-    const statesBefore = named.map(documentState);
+    // the immutable tree: comparing is free, a content hash costs the whole document per call
+    const treeOf = (id: string) => (documentExists(id) ? tiptapClient.getSnapshot(id) : null);
+    const treesBefore = named.map(treeOf);
     let result: unknown;
     try {
       result = await (handler as (...a: unknown[]) => Promise<unknown>)(args, ...rest);
@@ -323,7 +325,7 @@ export function wrapHandler(
     }
     snapshotNewDocs();
     named.forEach((id, i) => {
-      const note = documentState(id) !== statesBefore[i] ? unsavedNote(id) : null;
+      const note = treeOf(id) !== treesBefore[i] ? unsavedNote(id) : null;
       if (note) notes.push(note);
     });
     const footer = joinFooter(finish(), finishTarget());
