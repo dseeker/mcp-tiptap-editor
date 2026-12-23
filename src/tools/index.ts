@@ -11,6 +11,7 @@ import {
   captureFileState,
   discardUnsaved,
   isBoundTarget,
+  openByPath,
   refreshFromDisk,
   saveBound
 } from './document.js';
@@ -232,7 +233,11 @@ export function wrapHandler(
     rest: unknown[],
     lock: Lock
   ): Promise<unknown> => {
-    const refresh = () => refreshAll(adaptArgs(rawArgs), notes);
+    const refresh = () => {
+      const adapted = adaptArgs(rawArgs);
+      notes.push(...openByPath(adapted, referencedIds(adapted)));
+      refreshAll(adapted, notes);
+    };
     refresh();
     // after the reload, which may change the file's line endings
     const { expect, ...args } = adaptArgs(rawArgs);

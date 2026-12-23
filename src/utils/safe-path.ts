@@ -90,7 +90,7 @@ function allowedExtensions(): string[] {
   return [...DEFAULT_EXTENSIONS, ...extra];
 }
 
-function hasAllowedExtension(name: string): boolean {
+export function hasAllowedExtension(name: string): boolean {
   const lower = name.toLowerCase();
   return allowedExtensions().some((ext) => lower.endsWith(ext));
 }

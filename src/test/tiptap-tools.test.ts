@@ -91,7 +91,7 @@ describe('TipTap MCP Grouped Tools', () => {
         overwrite: true
       });
 
-      expect(saveResult.content[0].text).toContain('Saved');
+      expect(saveResult.content[0].text).toContain('already saved');
     });
   });
 

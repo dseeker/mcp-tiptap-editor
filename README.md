@@ -81,7 +81,7 @@ codex mcp add tiptap -- npx -y mcp-tiptap-editor
 
 ### The loop
 
-1. **Open:** `document` `load_from_file`. The document id is the file name without its extension (`guide.md` becomes `guide`), unless you pass a `documentId`.
+1. **Open:** `document` `load_from_file`. The document id is the file name without its extension (`guide.md` becomes `guide`), unless you pass a `documentId`. This step is optional: a call whose `documentId` is the path of an existing file opens it first (the path is then the id).
 2. **Look:** `navigate` `outline` for the headings, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
 3. **Edit:** one operation from the table below. The file is saved when the call succeeds; no `save_to_file` is needed.
 4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed. `load_from_file`, `create`, `read`, `outline` and `get_info` report the current revision too.
@@ -193,12 +193,12 @@ Fixed limits: a file over 10 MiB is never read; files must be valid UTF-8; 100 u
 
 ### Auto-save
 
-A document is bound to a file when it is loaded with `load_from_file`, or first saved with `save_to_file` in text format. After that:
+A document is bound to a file when it is loaded with `load_from_file`, opened by using its path as `documentId` (allowed extensions only; a path that does not exist creates nothing), or first saved with `save_to_file` in text format. After that:
 
 - each successful mutating call (also undo, redo and revert) ends with one atomic write; `execute_sequence` writes once, at the end;
 - failed calls, rolled-back sequences and dry runs write nothing; in a bound document a failed sequence is rolled back even if not atomic;
 - if the file changed on disk, the next call reloads it, says so and restarts undo history. Check line numbers again, or pass `expect: {rev}` so that a stale call fails;
-- `save_to_file` onto the bound file refuses after an outside change unless `force: true`; saving to another path makes a copy and keeps the binding.
+- `save_to_file` onto the bound file refuses after an outside change unless `force: true`; saving to another path makes a copy and keeps the binding. If the file already holds the text, it answers `already saved`.
 
 Documents made with `create` stay in memory until saved. A file that cannot be written (for example a disallowed extension) is loaded without auto-save, and the result says so.
 

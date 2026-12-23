@@ -5,7 +5,7 @@
 
 import path from 'path';
 import { createHash } from 'crypto';
-import { accessSync, constants, statSync, readFileSync } from 'fs';
+import { accessSync, constants, existsSync, statSync, readFileSync } from 'fs';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
@@ -16,6 +16,7 @@ import { checkParams, type ParamTable, type RequiredParams } from './validate.js
 import {
   assertWritableTarget,
   fileHint,
+  hasAllowedExtension,
   listTextFiles,
   readFileCapped,
   resolveSafePath,
@@ -67,11 +68,38 @@ function assertIdFree(documentId: string, filePath: string): void {
   );
 }
 
-/** The id itself if open, else the one document loaded from a file of that name */
+/** The existing file a path-like id names; throws where load_from_file would refuse the path */
+function fileAt(id: string): string | null {
+  if (!hasAllowedExtension(id)) return null;
+  const safePath = resolveSafePath(id);
+  return existsSync(safePath) ? safePath : null;
+}
+
+/**
+ * The id itself if open; for the path of an existing file, the document holding that file (else the
+ * path, which openByPath opens); else the one document loaded from a file of that name.
+ */
 function resolveDocumentId(id: string): string {
   if (tiptapClient.listDocuments().includes(id)) return id;
-  const loaded = [...sourceByDoc].filter(([, source]) => source.name === id);
-  return loaded.length === 1 ? loaded[0][0] : id;
+  const named = [...sourceByDoc].filter(([, source]) => source.name === id);
+  const alias = named.length === 1 ? named[0][0] : null;
+  let file: string | null;
+  try {
+    file = fileAt(id);
+  } catch (error) {
+    if (alias) return alias;
+    throw new UserError(errorMessage(error));
+  }
+  if (!file) return alias ?? id;
+  const holder = [...sourceByDoc].find(([, source]) => source.path === file);
+  if (holder) return holder[0];
+  if (named.length > 0) {
+    const ids = named.map(([documentId]) => `"${documentId}"`).join(', ');
+    throw new UserError(
+      `"${id}" is also the file name of ${ids}, loaded from another path; pass that id or "./${id}"`
+    );
+  }
+  return id;
 }
 
 type ToolArgs = Record<string, unknown>;
@@ -394,6 +422,57 @@ function loadFileContent(filePath: string): string {
     throw error;
   }
 }
+
+/** Reads the file into the document and binds it; returns why it cannot be auto-saved, or null */
+function openFile(documentId: string, filePath: string): string | null {
+  const { text, encoding } = decodeFileText(loadFileContent(filePath));
+  const safePath = resolveSafePath(filePath);
+  const previousFile = boundByDoc.get(documentId) ?? sourceByDoc.get(documentId)?.path ?? null;
+  // checkpoints of another file must not be revertible into (and saved to) this one
+  if (previousFile !== safePath) {
+    clearCheckpoints(documentId);
+    clearRevHistory(documentId);
+  }
+  // New docs start with the file text so undo cannot revert past the load
+  if (tiptapClient.listDocuments().includes(documentId)) {
+    // auto-save: an undo past the load would write the old text into this file
+    if (autosaveEnabled()) tiptapClient.reloadDocument(documentId, text);
+    else tiptapClient.setContent(documentId, text, 'text');
+    tiptapClient.resetBaseline(documentId);
+  } else {
+    tiptapClient.createDocument(documentId, text);
+  }
+  encodingByDoc.set(documentId, encoding);
+  recordSource(documentId, filePath);
+  return autosaveEnabled() ? bindFile(documentId, safePath) : null;
+}
+
+const saveNote = (unbound: string | null): string => {
+  if (unbound) return `; not auto-saved: ${unbound}`;
+  return autosaveEnabled() ? '; auto-saved after each edit' : '';
+};
+
+/** These name a new document, or one that is about to go: never read a file for them */
+const NEVER_OPENS = ['create', 'load_from_file', 'delete'];
+
+/** Opens the files that a call names by path and no document holds yet; returns what to report */
+export function openByPath(args: ToolArgs, ids: string[]): string[] {
+  if (NEVER_OPENS.includes(args.operation as string) || namesNewDocument(args)) return [];
+  const notes: string[] = [];
+  for (const id of new Set(ids)) {
+    if (tiptapClient.listDocuments().includes(id) || !fileAt(id)) continue;
+    try {
+      notes.push(`[opened "${id}"${saveNote(openFile(id, id))}]`);
+    } catch (error) {
+      throw new UserError(`Cannot open "${id}": ${errorMessage(error)}`);
+    }
+  }
+  return notes;
+}
+
+/** Whether saving would change nothing: the bound file already holds exactly this */
+const alreadySaved = (documentId: string, safePath: string, content: string): boolean =>
+  boundPath(documentId) === safePath && readFileCapped(safePath) === content;
 
 /** load_from_file may omit documentId: the file name without extension is used. */
 function defaultDocumentId(args: Args): boolean {
@@ -752,35 +831,14 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           const { filePath } = args;
 
           if (defaulted) assertIdFree(documentId, filePath);
-          const content = loadFileContent(filePath);
-
-          const { text, encoding } = decodeFileText(content);
-          const previousFile =
-            boundByDoc.get(documentId) ?? sourceByDoc.get(documentId)?.path ?? null;
-          // checkpoints of another file must not be revertible into (and saved to) this one
-          if (previousFile !== resolveSafePath(filePath)) {
-            clearCheckpoints(documentId);
-            clearRevHistory(documentId);
-          }
-          // New docs start with the file text so undo cannot revert past the load
-          if (tiptapClient.listDocuments().includes(documentId)) {
-            // auto-save: an undo past the load would write the old text into this file
-            if (autosaveEnabled()) tiptapClient.reloadDocument(documentId, text);
-            else tiptapClient.setContent(documentId, text, 'text');
-            tiptapClient.resetBaseline(documentId);
-          } else {
-            tiptapClient.createDocument(documentId, text);
-          }
-          encodingByDoc.set(documentId, encoding);
-          recordSource(documentId, filePath);
-          const unbound = autosaveEnabled() && bindFile(documentId, resolveSafePath(filePath));
+          const unbound = openFile(documentId, filePath);
           const info = tiptapClient.getDocumentInfo(documentId);
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words ${revTag(documentId)}${unbound ? `; not auto-saved: ${unbound}` : ''}`
+                text: `Loaded file "${filePath}" into "${documentId}": ${info.lineCount} lines, ${info.wordCount} words ${revTag(documentId)}${saveNote(unbound)}`
               }
             ]
           };
@@ -807,6 +865,9 @@ apply_patch: unified diff (matched by context, atomic) or {operations}.`,
           const safePath = resolveSafePath(filePath);
           assertWritableTarget(safePath); // before the disk check reads the target
           if (force !== true) assertUnchangedOnDisk(documentId, safePath);
+          if (format === 'text' && alreadySaved(documentId, safePath, contentStr)) {
+            return textResult(`"${documentId}" is already saved: auto-saved to "${filePath}"`);
+          }
           saveFileContent(filePath, contentStr, overwrite === true);
           recordFile(documentId, safePath);
           if (autosaveEnabled()) {
