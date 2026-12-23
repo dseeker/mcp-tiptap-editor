@@ -1,3 +1,11 @@
+## [2.1.1](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.1.0...v2.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* honest expect errors in sequences, no duplicate slots in list_files ([44ba0fb](https://github.com/dseeker/mcp-tiptap-editor/commit/44ba0fba96c25abe830ee3c252a9bf049953c47a))
+* reusable listed paths, safer expect errors, revision in reads, case-exact replace ([808518b](https://github.com/dseeker/mcp-tiptap-editor/commit/808518b72f1954429c449fa97934580da259c11d))
+
 # [2.1.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.0.0...v2.1.0) (2026-12-23)
 
 
