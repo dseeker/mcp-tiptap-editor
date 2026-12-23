@@ -76,3 +76,7 @@ Cell id is `size-arm-model-task` (arms `base`, `server`, `mixed`); `--runs`, `--
 - Use `bun add` / `bun remove`, never `npm install` without save.
 - No new docs; update README or CLAUDE.md. Delete this file when task 4.2 is reached.
 - Scratch output goes in `scripts/eval/results/<name>/`.
+
+## Benchmark result (2026-12-23)
+
+The 3-run matrix (task 1.3) is done; see README Roadmap "Measured". Raw rows: `scripts/eval/results/bench-3runs.json` (gitignored). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.

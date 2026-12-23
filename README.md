@@ -563,6 +563,24 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 - **What we claim:** lower cost on large files because the file is never read whole, and large output savings on move and duplicate. We do not claim general output-token savings: on large files the server produced more output tokens than Read/Edit on 8 of 11 haiku tasks and 7 of 11 sonnet tasks.
 - **Open question, settled in Phase 1:** whether a model picks this server unprompted when Edit is also available. The result changes only the README wording and the audience, not the engineering plan (rule in task 1.3).
 
+### Measured: real-client matrix (2026-12-23)
+
+Headless Claude Code, 13 tasks, 3 runs per cell, 468 runs, all graded correct. `base` is Read/Edit/Write/Grep/Bash, `server` is this server only, `mixed` offers both with a neutral prompt. Large file is about 40k tokens.
+
+| large file | total $ (39 runs) | median $ per run | tasks cheaper than base | mean output tokens |
+|---|---|---|---|---|
+| sonnet base | 2.33 | 0.024 | - | 807 |
+| sonnet server | 1.42 | 0.030 | 3 of 13 | 1131 |
+| sonnet mixed | 1.53 | 0.031 | 3 of 13 | 1091 |
+| haiku base | 0.40 | 0.011 | - | 1304 |
+| haiku server | 0.13 | 0.003 | 12 of 13 | 2000 |
+| haiku mixed | 0.22 | 0.003 | 9 of 13 | 1496 |
+
+- Sonnet's lower total comes from three tasks where the base arm read the whole file (table, TOC, five-edit session). On the other ten it was cheaper with built-in tools.
+- The server arm produced more output tokens than base for both models, and more on small files too.
+- Decision rule of task 1.3: in the mixed arm sonnet used the server in 24 of 27 large-file structural runs (89%, threshold 60%), so the server is positioned as a complement to Edit in Claude Code and similar clients. Haiku used it in 10 of 27.
+- Claim only this: cheaper for structural work that would otherwise need the whole file read; no general output-token or cost saving.
+
 ### Decisions
 
 **Taken**
@@ -648,7 +666,7 @@ Harness work (1.1, 1.2) runs in parallel with Phase 0. The run (1.3) needs the P
   - Files: `scripts/eval/rc/*`.
   - Accept: the bulk golden accepts grammatical variants ("an approach"), and the 6 `blank-lines` grades are explained or fixed. Arms: base with Read, Edit, Write, Grep and Bash; server only; mixed (both toolsets, neutral prompt that names neither). A small-file base arm exists. One multi-edit session task (5 edits in one session) and one rename task with real `#anchor` links are added. The prompt that mentions "revision precondition" is made neutral. Output per cell: correctness, dollars, output tokens, calls, fixed prefix tokens times turns, and in the mixed arm which toolset was chosen.
   - Done: `3a8a9fa`; not yet run against a model.
-- [ ] **1.3 Run three runs per cell and record the decision.** S, plus model spend (my estimate: under $50)
+- [x] **1.3 Run three runs per cell and record the decision.** S, plus model spend (my estimate: under $50)
   - Files: `scripts/eval/results/` (gitignored), a summary table in `README.md` at Phase 4.
   - Accept and decision rule: if sonnet in the mixed arm uses the server on at least 60% of large-file structural runs, the README targets Claude Code and similar clients as a complement to Edit. If not, the README targets clients without file tools and gives one line to add to a project's instructions to route large-file edits here. The "3x cheaper" figure is published only as measured here, with the multi-edit session result beside it.
 
