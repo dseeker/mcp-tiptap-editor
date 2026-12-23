@@ -75,7 +75,7 @@ codex mcp add text-refs -- npx -y mcp-tiptap-editor
 ### The loop
 
 1. **Name the file:** use its path as `documentId` (`guide.md`). The first call that names an existing file with an allowed extension opens it. `document` `load_from_file` is only needed for another id or another extension; without a `documentId` the id is the file name without its extension.
-2. **Look, if needed:** if the request names the heading or text, edit directly. Otherwise `navigate` `outline`, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
+2. **Look, if needed:** if the request names the heading or text, edit directly. Otherwise `navigate` `outline` (rows like `L9 ## Chapter 1 (483w)`; `hashes: true` adds a hash per section), then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole: listings stop at about 8,000 characters and say `[truncated; …]` with how to narrow.
 3. **Edit:** one operation from the table below. The file is saved when the call succeeds: there is no save step (unless `TIPTAP_AUTOSAVE=off`). Do not re-read to verify.
 4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed. `load_from_file`, `create`, `read`, `outline` and `get_info` report the current revision too.
 
@@ -94,6 +94,8 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 | preview a replace everywhere | `edit` | `{ "operation": "bulk", "pattern": "colour", "replacement": "color" }` |
 | apply that preview | `edit` | `{ "operation": "bulk_commit", "token": "<token from the preview>" }` |
 | move a section | `section` | `{ "operation": "move", "path": "Appendix", "before": "Usage" }` |
+| copy a section into another file (created if missing) | `section` | `{ "operation": "duplicate", "path": "Usage", "toDocumentId": "notes.md" }` |
+| copy lines into another file (omit `copy` to move) | `edit` | `{ "operation": "move_lines", "startLine": 1, "endLine": 3, "targetLine": 1, "toDocumentId": "excerpt.md", "copy": true }` |
 | rename a heading and its `#links` | `section` | `{ "operation": "rename", "path": "Appendix", "newTitle": "Extras" }` |
 | rewrite a section | `section` | `{ "operation": "replace_body", "path": "Extras > Notes", "text": "New text." }` |
 | tick a task | `data` | `{ "operation": "list_toggle_task", "text": "write tests" }` |
@@ -105,7 +107,8 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 
 - **Prefer headings and quoted text to line numbers.** Lines shift after every edit; anchors do not.
 - **Positions** are 1-indexed `{line, column}`; the `to` of a range is exclusive. `startLine`/`endLine` are inclusive.
-- **Heading paths** look like `Parent > Child` and work in `section` and `within`. `document` `read` takes a single heading title only. In `section`, `Title#2` picks the second heading of that name.
+- **Headings** are addressed the same way by `section` paths, `within` and `document` `read` `heading`: `Title`, `Parent > Child`, `## Title` (that level only) or `Title#2` (the second heading of that name). A `>` that is part of a title can be written as it is. An ambiguous heading lists the lines.
+- **Other files:** `section` `move`/`duplicate` and `edit` `move_lines` take `toDocumentId`. A path that does not exist is created (inside the roots, allowed extensions only) and the result says so. If the call fails, neither file changes.
 - **A section includes its subsections.** `replace_body`, `delete` and `move` act on them too.
 - **Case:** `replace_unique`, `insert_before`/`insert_after`, `bulk` and `replace_all` match case exactly; `bulk` and `replace_all` ignore it with `caseSensitive: false`. `find_text`, `format_matches` and `delete_matches` ignore case unless `caseSensitive: true`.
 - **`insert_after` continues the same line.** Start `text` with `\n` for a new one.
@@ -125,6 +128,8 @@ A failed call on a file-bound document changes nothing on disk.
 | `3 matches; pass occurrence` | add surrounding text to `find`, set `within`, or pass `occurrence` |
 | `no match for` | copy the exact text from the candidates listed, or from `find_text` |
 | `heading not found` | use a heading from the message or from `outline` |
+| `is ambiguous (lines …)` | use a parent path, `## Title` or `Title#2` |
+| `[truncated; …]` | narrow as the note says (`maxDepth`, a filter, `cursor`, `startLine`); for one very long line use `edit` `get_text_range` |
 | `expect failed: document is at rev` (in a sequence also `expect failed at step`) | see what changed with `document` `changes` and `sinceRev`, or re-read, then retry. Do not only raise the number |
 | `expect failed: text not found` | re-read: the text you expected is no longer there |
 | `[reloaded … changed on disk` | someone else edited the file: look up line numbers again. Undo history was reset |

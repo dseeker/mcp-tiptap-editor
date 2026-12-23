@@ -8,9 +8,9 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 ## State
 
-- 2.1.0 is on npm (release commit `e0ad2b8`), published by `release.yml` with trusted publishing. Its npm page shows the old README; this README reaches npm with the next release, and a `docs:` commit alone does not trigger one.
+- 2.2.0 is released (commit `dcd1fd3`), published by `release.yml` with trusted publishing.
 - Branch `main-mbi260`. Any push to `main` runs semantic-release.
-- On `main-mbi260`, not yet released: strict per-operation parameters, open by path on first use, no save step, self-verifying results, server instructions, by-reference descriptions, `navigate` not destructive, new README top and package metadata, server key `text-refs` in install snippets.
+- On `main-mbi260`, not yet released: moves and copies across files in one call (B1), one heading resolver (B2), `update_toc` levels (B3), candidate lists for ambiguous list items (B4), bounded listings and outline hashes on request (B5). Strict parameters, open by path and the other Phase A work shipped in 2.2.0.
 - Open tasks are below.
 
 ## Layout
@@ -83,7 +83,7 @@ Design choices that still hold: no `outputSchema`, no real markdown nodes (the l
 | Three docs: README, CLAUDE.md, CHANGELOG (owned by semantic-release). HANDOFF.md holds the roadmap until the tasks close | Every hand-kept number and list has drifted |
 | Keep the package name; fix the description and keywords | A rename costs more than it returns |
 | Implicit opening by path uses the extension allowlist; `load_from_file` stays unrestricted (owner) | An explicit load is a deliberate call |
-| `toDocumentId` may create a missing file (owner; task B1) | Copy to a new file in one call |
+| `toDocumentId` may create a missing file (owner) | Copy to a new file in one call |
 | Only `navigate` is marked not destructive | Every other tool can change text, and edits are auto-saved |
 | No general "fewer tokens", "faster" or "cheaper" claim until measured (task 3.5) | The matrix does not show it |
 
@@ -114,24 +114,17 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Phase 2: reshape the surface, keeping every operation
 
-The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,878 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,971 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
 - [ ] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
   - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum.
 - [ ] **2.4 (lane H) Path addressing, remainder.** S. Opening by path, write-through and reload are done.
   - Accept: killing the process with SIGKILL after any call loses nothing, proven by a test.
-- [ ] **B1 Cross-file in one call.** M
-  - Files: `section.ts`, `edit.ts`, `document.ts`.
-  - Accept: with nothing loaded, one `section.duplicate` with `toDocumentId` creates a missing `notes.md` (inside the roots, allowed extensions only, said in the result) and leaves the source byte-identical. `edit.move_lines` takes `toDocumentId` and `copy:true`. If either write fails, both files are unchanged.
-- [ ] **B2 One heading resolver.** M
-  - Accept: `path`, `within` and `heading` accept `A > B`, `Title#2`, `## Title` and a literal `>`; ambiguity errors list lines. Today `document.read` takes a bare title only.
-- [ ] **2.5 (lane I) Self-verifying results; budgets on every listing.** L
-  - Files: `src/tools/edit.ts`, `src/tools/bulk-edit.ts`, `src/tools/search.ts`, `src/tools/navigate.ts`, result footer code.
-  - Accept: every existing replace operation stays; ambiguity errors list candidates. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash. Outline lines read `L9 ## Chapter 1 (483w)`. `outline`, `get_toc`, `get_lines`, `read`, `find`, `extract_*` and `select` stay within about 2,000 tokens by default, say `[truncated; ...]` with how to narrow, and window over-long lines by column. A 5,000-heading document and a 2 MB single line both return under 10k chars.
-- [ ] **2.6 (lane J) Lists, tables and TOC in one call.** M
-  - Files: `src/tools/data.ts`, `src/tools/structure.ts`.
-  - Accept: `list_toggle_task` and `list_add_item` given only text search the whole document and fail only on zero or several matches, listing candidates with line and heading path. `update_toc {levels, after, title}` writes links, replaces an existing TOC in place, is idempotent, and returns only the range and entry count.
+- [ ] **2.5 (lane I) Result echo, remainder.** S. Listings are bounded (`src/tools/listing.ts`; B5).
+  - Files: `src/tools/edit.ts`, `src/tools/bulk-edit.ts`, result footer code.
+  - Accept: ambiguity errors of every replace operation list candidates. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash.
+  - Not bounded, because they return content that was asked for: `get_content`, `get_text_range`, `get_block`, `data.table_get` (rows limited, cells not), the outline resource.
 - [ ] **2.7 (lane K) Section operations as line splices; bounded undo memory.** M
   - Files: `src/tools/section.ts`, `src/tiptap/headless.ts`.
   - Accept: no whole-document rebuild remains in `section.ts`. After 100 `section.move` calls on a 1.3 MB document, retained heap after GC is 50 MB or less (today about 840 MB). `document.changes` above 1 MiB either works or states the limit in its error and description.
