@@ -58,12 +58,19 @@ describe('stdio e2e', () => {
     expect(JSON.stringify({ tools }).length).toBeLessThan(21_000);
   });
 
+  test('sends short server instructions', () => {
+    const instructions = client.getInstructions() ?? '';
+    expect(instructions).toContain('by reference');
+    expect(instructions.length).toBeLessThanOrEqual(1000);
+  });
+
   test('lists exactly the 11 tools with annotations', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...EXPECTED_TOOLS].sort());
     for (const tool of tools) {
       expect(tool.annotations?.title).toBeTruthy();
       expect(tool.annotations?.openWorldHint).toBe(false);
+      expect(tool.annotations?.destructiveHint).toBe(tool.name !== 'navigate');
     }
   }, 30000);
 

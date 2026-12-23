@@ -277,7 +277,8 @@ const editError = (operation: string, error: unknown) =>
 
 export const editTool = {
   name: 'edit',
-  description: `Edits by line:column (1-indexed, UTF-16 columns). For a one-line fix in a small file a plain Edit is cheaper.
+  description: `Change text that already exists, by quoted anchor or line range. Not for drafting.
+Positions are line:column (1-indexed, UTF-16 columns).
 replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
 bulk: find/replace, matches case; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
 Range = { "from": {line,column}, "to": {line,column} }.

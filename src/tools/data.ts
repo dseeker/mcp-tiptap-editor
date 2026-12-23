@@ -598,7 +598,8 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const dataTool = {
   name: 'data',
-  description: `Markdown tables/lists as data. Target: nth (default 1) [within heading path] or line.
+  description: `Edit existing markdown tables and task lists by row, column or item text.
+Target: nth (default 1) [within heading path] or line.
 table_get{maxRows}; set_cell{row,col,value}; add_row{values:[..]|{col:v},at}; delete_row{row}; sort_by{col,desc,numeric}. col=index|header name.
 list_add_item{text,at,task}; list_toggle_task{item|text}; list_sort{desc}.`,
 

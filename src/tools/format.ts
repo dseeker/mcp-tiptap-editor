@@ -105,7 +105,7 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const formatTool = {
   name: 'format',
-  description: `Styling, layout and text transforms.
+  description: `Transform existing text in place: case, sort, lists, quotes, whitespace. You send the range, not the text.
 Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newline act on the whole document.`,
 
   inputSchema,

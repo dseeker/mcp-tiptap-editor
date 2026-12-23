@@ -10,7 +10,8 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 - 2.1.0 is on npm (release commit `e0ad2b8`), published by `release.yml` with trusted publishing. Its npm page shows the old README; this README reaches npm with the next release, and a `docs:` commit alone does not trigger one.
 - Branch `main-mbi260`. Any push to `main` runs semantic-release.
-- Open tasks are below. Also open: `load_from_file` reads any file inside the allowed roots (for example `.env`), and only writing is limited by extension. Decide whether loading should use the allowlist too.
+- On `main-mbi260`, not yet released: strict per-operation parameters, open by path on first use, no save step, self-verifying results, server instructions, by-reference descriptions, `navigate` not destructive, new README top and package metadata, server key `text-refs` in install snippets.
+- Open tasks are below.
 
 ## Layout
 
@@ -81,6 +82,10 @@ Design choices that still hold: no `outputSchema`, no real markdown nodes (the l
 | Guarantee wording ("byte-exact", "one undo step", "atomic") appears in docs only next to the test that proves it | 62 confirmed data-damage bugs sat behind those words |
 | Three docs: README, CLAUDE.md, CHANGELOG (owned by semantic-release). HANDOFF.md holds the roadmap until the tasks close | Every hand-kept number and list has drifted |
 | Keep the package name; fix the description and keywords | A rename costs more than it returns |
+| Implicit opening by path uses the extension allowlist; `load_from_file` stays unrestricted (owner) | An explicit load is a deliberate call |
+| `toDocumentId` may create a missing file (owner; task B1) | Copy to a new file in one call |
+| Only `navigate` is marked not destructive | Every other tool can change text, and edits are auto-saved |
+| No general "fewer tokens", "faster" or "cheaper" claim until measured (task 3.5) | The matrix does not show it |
 
 **Not doing**
 
@@ -109,14 +114,18 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Phase 2: reshape the surface, keeping every operation
 
-The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,995 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,878 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
-- [ ] **2.3 (lane G) One registry, correct annotations, server instructions.** M
-  - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`, `src/index.ts`, `src/prompts.ts`.
-  - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum. Unknown keys and misplaced `expect` are errors. Annotations are correct per tool; in-memory edit tools are not marked destructive; no operation moves or is removed. `instructions` (700 chars or less) teach: address by path, outline then scoped read, quoted anchors and heading paths before columns. "Trust the footer" wording is tied to the Phase 3 invariant or removed.
-- [ ] **2.4 (lane H) Path addressing.** M. Write-through (auto-save, reload on external change, serialised calls) is done in `4dfb524` and `f958633`.
-  - Files: `src/tools/document.ts`, `src/utils/safe-path.ts`, the document store in `src/tiptap/client.ts`.
-  - Accept: any `documentId` that is a path loads on first use. Killing the process with SIGKILL after any call loses nothing, proven by a test. `force` and `TIPTAP_AUTOSAVE=off` stay.
+- [ ] **2.3 (lane G) One registry.** S
+  - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
+  - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum.
+- [ ] **2.4 (lane H) Path addressing, remainder.** S. Opening by path, write-through and reload are done.
+  - Accept: killing the process with SIGKILL after any call loses nothing, proven by a test.
+- [ ] **B1 Cross-file in one call.** M
+  - Files: `section.ts`, `edit.ts`, `document.ts`.
+  - Accept: with nothing loaded, one `section.duplicate` with `toDocumentId` creates a missing `notes.md` (inside the roots, allowed extensions only, said in the result) and leaves the source byte-identical. `edit.move_lines` takes `toDocumentId` and `copy:true`. If either write fails, both files are unchanged.
+- [ ] **B2 One heading resolver.** M
+  - Accept: `path`, `within` and `heading` accept `A > B`, `Title#2`, `## Title` and a literal `>`; ambiguity errors list lines. Today `document.read` takes a bare title only.
 - [ ] **2.5 (lane I) Self-verifying results; budgets on every listing.** L
   - Files: `src/tools/edit.ts`, `src/tools/bulk-edit.ts`, `src/tools/search.ts`, `src/tools/navigate.ts`, result footer code.
   - Accept: every existing replace operation stays; ambiguity errors list candidates. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash. Outline lines read `L9 ## Chapter 1 (483w)`. `outline`, `get_toc`, `get_lines`, `read`, `find`, `extract_*` and `select` stay within about 2,000 tokens by default, say `[truncated; ...]` with how to narrow, and window over-long lines by column. A 5,000-heading document and a 2 MB single line both return under 10k chars.
@@ -154,9 +163,9 @@ Lanes L-O run in parallel; 3.5 follows them.
 
 - [ ] **4.2 Rewrite `CLAUDE.md`** to about 80 lines; delete `HANDOFF.md` once no task is open. S
   - Accept: architecture map, invariants (stdout, line model, one undo per call, write-through, description budget), verify commands and working rules; no dead paths and no tool list.
-- [ ] **4.3 Package metadata.** S
+- [ ] **4.3 Package metadata, remainder.** S
   - Files: `package.json`, `src/utils/logger.ts`, header comments in `src/tools/*.ts`. Do not hand-edit `CHANGELOG.md`; semantic-release owns it.
-  - Accept: description and keywords say markdown and plain-text editing (no `wysiwyg`); the `module` field is removed; runtime dependencies are zero because the bundle is self-contained; `--version` and `--help` work.
+  - Accept: the `module` field is removed; runtime dependencies are zero because the bundle is self-contained; `--version` and `--help` work.
 - [ ] **4.4 Harden the release workflow.** M
   - Files: `.github/workflows/release.yml`.
   - Accept: it still publishes with semantic-release on push to `main`, and only after frozen install, all checks, build, the node suite and a smoke test of the `npm pack` tarball in a clean directory.
@@ -187,4 +196,4 @@ MCP roots for confinement; MCP registry listing; Windows and macOS CI; pinned ac
 
 ## Unverified observations
 
-Seen in earlier transcripts, not re-checked: models missed `data.list_toggle_task`/`list_add_item`; `section.duplicate` line count off by one; a no-op `replace_unique` bumps rev; inconsistent error formats.
+Seen in earlier transcripts, not re-checked: models missed `data.list_toggle_task`/`list_add_item`; inconsistent error formats.

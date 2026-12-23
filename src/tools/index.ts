@@ -56,7 +56,7 @@ const expectSchema = z
     text: z.string().optional()
   })
   .optional()
-  .describe('Precondition (needs documentId): fail unless doc is at rev, and contains text');
+  .describe('Fail unless doc is at rev / has text');
 
 type Expect = { rev?: number; text?: string };
 type ToolResult = { content?: Array<{ type: string; text?: string }> };
@@ -346,7 +346,7 @@ export function registerTools(server: FastMCP): void {
       parameters: withExpectSchema(tool.inputSchema),
       // Conservative hints: every group contains at least one mutating operation.
       annotations: {
-        title: `TipTap ${name}`,
+        title: name,
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: false,

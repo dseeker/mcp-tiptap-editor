@@ -261,7 +261,7 @@ function requireDocumentId(args: Args): string {
 
 export const searchTool = {
   name: 'search',
-  description: `Find text/headings and bulk-act on matches.
+  description: `Locate text or headings to edit, and format or delete the matches.
 find_text: output "<docId> L<line>:C<col> [Section] ctx «match» ctx"; documentId optional with allDocuments:true; regex max 200 chars, 300ms; maxResults default 20, scan capped at 1000.
 get_changes: line numbers modified since create/load (prefer document.changes with sinceRev).`,
 

@@ -1,37 +1,30 @@
-# MCP TipTap Editor
+# mcp-tiptap-editor
 
 [![npm version](https://img.shields.io/npm/v/mcp-tiptap-editor)](https://www.npmjs.com/package/mcp-tiptap-editor)
 [![CI](https://img.shields.io/github/actions/workflow/status/dseeker/mcp-tiptap-editor/release.yml?branch=main&label=CI)](https://github.com/dseeker/mcp-tiptap-editor/actions/workflows/release.yml)
 [![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/dseeker/mcp-tiptap-editor/blob/main/LICENSE)
 
-**Let your AI agent move, rename and rewrite parts of a markdown or text file without retyping the rest.**
+**Edit existing text by reference. Your agent moves, copies and transforms parts of a file without writing them out again.**
 
-A local [MCP](https://modelcontextprotocol.io/) server (STDIO). The agent points at text by heading path, quoted text or line:column, and the server makes the edit:
+This is not a writing tool. An LLM that moves a section with a normal edit tool has to output that section again, token by token. Here it sends only a pointer (a heading, a quoted phrase or a line range) and the server moves the text.
 
-```text
-section  { "documentId": "guide", "operation": "move", "path": "Appendix", "before": "Usage" }
-      -> moved 'Appendix' (7 lines) -> before 'Usage'
+`section {"operation":"move","documentId":"guide.md","path":"Appendix","before":"Usage"}` is the whole edit, whether Appendix has 5 lines or 500.
 
-section  { "documentId": "guide", "operation": "rename", "path": "Appendix", "newTitle": "Extras" }
-      -> renamed 'Appendix' -> 'Extras' (1 links updated)
-```
+| Use it for | Do not use it for |
+|---|---|
+| Moving, copying, deleting or renaming sections, also between files | Writing new documents or long new passages |
+| Changing case, sorting or reformatting long existing text | One-line fixes in a small file: built-in Edit needs fewer calls |
+| Tables, task lists and tables of contents in large files | Source code |
+| Agents without a shell, where the alternative is retyping | Expecting lower token use on every task: see [Benchmark](#benchmark) |
 
-> **This server writes to your files.** A file opened with `load_from_file` is **saved automatically** after every successful edit. Set `TIPTAP_AUTOSAVE=off` to write only on `save_to_file`.
+*About the name: TipTap's ProseMirror libraries hold the text in memory. There is no editor window and nothing to write in.*
+
+It is a local [MCP](https://modelcontextprotocol.io/) server (STDIO).
+
+> **This server writes to your files.** A file that a call names by its path, or opens with `load_from_file`, is **saved automatically** after every successful edit. Set `TIPTAP_AUTOSAVE=off` to write only on `save_to_file`.
 
 [Install](#install) · [Guide for agents](#guide-for-agents) · [Configuration](#configuration) · [Security](#security-model) · [All tools](#tool-reference) · [Benchmark](#benchmark)
-
-## When to use it
-
-| Task | Use |
-|---|---|
-| Move, duplicate, swap, rename or delete a section | **this server** |
-| Edit tables, task lists or a table of contents | **this server** |
-| Replace a term everywhere, with a preview | **this server** |
-| Work in a large file (about 5k tokens and up) without reading all of it | **this server** |
-| Fix one line in a small file | your client's built-in Edit: fewer calls |
-| Refactor source code | your client's own tools: this server knows headings, lines and text, not languages |
-| Rich-text or collaborative editing | another tool: there is no UI, and markdown stays plain text |
 
 ## Install
 
@@ -40,16 +33,16 @@ Requires Node.js 22 or later. `npx` downloads and runs the latest release; there
 **Claude Code**
 
 ```bash
-claude mcp add tiptap --scope user -- npx -y mcp-tiptap-editor
-claude mcp get tiptap
+claude mcp add text-refs --scope user -- npx -y mcp-tiptap-editor
+claude mcp get text-refs
 ```
 
-To pass a setting, put it after the name: `claude mcp add tiptap --scope user -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
+To pass a setting, put it after the name: `claude mcp add text-refs --scope user -e TIPTAP_AUTOSAVE=off -- npx -y mcp-tiptap-editor`.
 
 **Codex CLI**
 
 ```bash
-codex mcp add tiptap -- npx -y mcp-tiptap-editor
+codex mcp add text-refs -- npx -y mcp-tiptap-editor
 ```
 
 **Claude Desktop, Cursor and most other clients**
@@ -57,7 +50,7 @@ codex mcp add tiptap -- npx -y mcp-tiptap-editor
 ```json
 {
   "mcpServers": {
-    "tiptap": {
+    "text-refs": {
       "command": "npx",
       "args": ["-y", "mcp-tiptap-editor"],
       "env": { "TIPTAP_ALLOWED_ROOTS": "/absolute/path/to/your/notes" }
@@ -81,18 +74,17 @@ codex mcp add tiptap -- npx -y mcp-tiptap-editor
 
 ### The loop
 
-1. **Open:** `document` `load_from_file`. The document id is the file name without its extension (`guide.md` becomes `guide`), unless you pass a `documentId`. This step is optional: a call whose `documentId` is the path of an existing file opens it first (the path is then the id).
-2. **Look:** `navigate` `outline` for the headings, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
-3. **Edit:** one operation from the table below. The file is saved when the call succeeds; no `save_to_file` is needed.
+1. **Name the file:** use its path as `documentId` (`guide.md`). The first call that names an existing file with an allowed extension opens it. `document` `load_from_file` is only needed for another id or another extension; without a `documentId` the id is the file name without its extension.
+2. **Look, if needed:** if the request names the heading or text, edit directly. Otherwise `navigate` `outline`, then `document` `read` with `heading`, or `search` `find_text`. Do not read a large file whole.
+3. **Edit:** one operation from the table below. The file is saved when the call succeeds: there is no save step (unless `TIPTAP_AUTOSAVE=off`). Do not re-read to verify.
 4. **Check the footer:** `[rev 6 | lines 7-23 | Δlines +0 | hash …]` gives the new revision and the lines that changed. `load_from_file`, `create`, `read`, `outline` and `get_info` report the current revision too.
 
 ### Which operation
 
-Each row is a tool and its arguments. Add `"documentId": "guide"` to all but the first.
+Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 
 | To | Tool | Arguments |
 |---|---|---|
-| open a file | `document` | `{ "operation": "load_from_file", "filePath": "guide.md" }` |
 | see the headings | `navigate` | `{ "operation": "outline" }` |
 | read one section | `document` | `{ "operation": "read", "heading": "Usage" }` |
 | find text | `search` | `{ "operation": "find_text", "searchText": "colour" }` |
@@ -120,15 +112,16 @@ Each row is a tool and its arguments. Add `"documentId": "guide"` to all but the
 - **Paths:** pass a path from `list_files` as it is. Relative paths are resolved from the server's working directory, so files outside it are listed as absolute paths.
 - **Guard risky edits** with `"expect": { "rev": 6 }`, using the last revision you saw. The call is refused if the document has changed since.
 - **Before a large change,** `history` `checkpoint` with a `name`; `revert` with that name goes back.
-- **Use parameter names exactly as in the schema.** Unknown ones can be ignored without an error.
+- **Use parameter names exactly as in the schema.** A parameter the operation does not use is an error, and nothing is applied.
 
 ### When a call fails
 
-A failed call on a loaded file changes nothing on disk.
+A failed call on a file-bound document changes nothing on disk.
 
 | Message contains | Do this |
 |---|---|
-| `Document … not found` | `load_from_file` first |
+| `Document … not found` | use the path of an existing file, or `load_from_file` (needed for other extensions) |
+| `does not use:` | keep only the parameters the message lists |
 | `3 matches; pass occurrence` | add surrounding text to `find`, set `within`, or pass `occurrence` |
 | `no match for` | copy the exact text from the candidates listed, or from `find_text` |
 | `heading not found` | use a heading from the message or from `outline` |
@@ -147,7 +140,7 @@ A failed call on a loaded file changes nothing on disk.
 
 ```json
 {
-  "documentId": "guide",
+  "documentId": "guide.md",
   "mode": "mapped",
   "operations": [
     { "tool": "edit", "operation": "delete_lines", "params": { "startLine": 3, "endLine": 4 } },
@@ -160,12 +153,12 @@ A failed call on a loaded file changes nothing on disk.
 <summary><strong>Snippet for your CLAUDE.md or AGENTS.md</strong></summary>
 
 ```markdown
-## Editing markdown with the tiptap MCP server
+## Editing markdown with the text-refs MCP server
 
 - Use it for sections, tables, task lists, bulk replaces and large files. Use built-in Edit for one-line fixes.
-- Start with document load_from_file, then navigate outline. Read one section, not the whole file.
+- Use the file path as documentId; it opens on first use. If you do not know the heading, use navigate outline and read one section.
 - Address by heading path (section) or quoted text (edit replace_unique), not by line number.
-- Edits to loaded files are saved automatically. After changing the same file with another tool, look up line numbers again.
+- Edits to files are saved automatically; do not call save_to_file. After changing the same file with another tool, look up line numbers again.
 - Bulk replace: edit bulk shows a preview, edit bulk_commit applies it with the returned token. It matches case exactly unless caseSensitive is false.
 - After a failed `expect`, check document changes before retrying.
 ```
@@ -273,6 +266,8 @@ Real-client matrix, 2026-12-23: headless Claude Code, 13 tasks, 3 runs per cell,
 - Sonnet's lower total comes from three tasks where the base arm read the whole file (table, TOC, five-edit session). On the other ten it was cheaper with built-in tools.
 - The server arm produced more output tokens than base for both models, and more on small files too.
 - A rule set before the run: in the mixed arm sonnet used the server in 24 of 27 large-file structural runs (89%, threshold 60%), so the server is positioned as a complement to Edit in Claude Code and similar clients. Haiku used it in 10 of 27.
+
+The matrix ran before files could be opened by path and before unused parameters were rejected.
 
 These are results of one harness, one set of tasks and two models, with three runs per cell; your files and client may behave differently.
 

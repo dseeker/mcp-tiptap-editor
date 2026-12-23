@@ -59,7 +59,7 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const clipboardTool = {
   name: 'clipboard',
-  description: `Cut/copy/paste text ranges and heading blocks; each document has its own clipboard.
+  description: `Cut, copy and paste existing text or sections within one document by reference. Across files use section with toDocumentId.
 Blocks run from the heading to the next heading of same or higher level.`,
 
   inputSchema,

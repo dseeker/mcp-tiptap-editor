@@ -1,7 +1,7 @@
 {
   "name": "mcp-tiptap-editor",
   "version": "2.1.1",
-  "description": "MCP server providing line/column level text editing capabilities using TipTap",
+  "description": "MCP server for editing existing markdown and text files by reference: move, copy, cut and transform sections without the LLM retyping them",
   "bin": {
     "mcp-tiptap-editor": "dist/index.js"
   },
@@ -34,14 +34,17 @@
   "license": "MIT",
   "keywords": [
     "mcp",
-    "tiptap",
-    "text-editor",
-    "prosemirror",
-    "ai",
-    "llm",
+    "mcp-server",
     "model-context-protocol",
+    "llm",
+    "ai-agents",
     "markdown",
-    "wysiwyg"
+    "text-editing",
+    "edit-by-reference",
+    "move-section",
+    "copy-paste",
+    "refactor-markdown",
+    "tiptap"
   ],
   "bugs": {
     "url": "https://github.com/dseeker/mcp-tiptap-editor/issues"

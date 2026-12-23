@@ -276,7 +276,7 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
 
 export const navigateTool = {
   name: 'navigate',
-  description: `Structure navigation.
+  description: `Map an existing document: outline, blocks, neighbours; move a block.
 Read-only except move_block.
 expand_selection: grow range to word|sentence|paragraph (rangeLevel).
 outline: heading map (line, level, words, hash; hashes show changed sections).
@@ -284,6 +284,8 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
   inputSchema,
   params: PARAMS,
+  // its one mutating operation, move_block, only reorders
+  annotations: { destructiveHint: false },
 
   handler: async (args: Args) => {
     checkParams('navigate', args, PARAMS);

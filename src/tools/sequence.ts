@@ -450,7 +450,8 @@ const PARAMS: ParamTable = {
 
 export const sequenceTool = {
   name: 'execute_sequence',
-  description: `Run several operations in order in one call: operations: [{tool, operation, params, expect?}].
+  description: `Run several edits in one call instead of many.
+Runs in order: operations: [{tool, operation, params, expect?}].
 Default mode aborts on first error (may leave partial edits, except in auto-saved files; history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back).`,
 
   inputSchema,
