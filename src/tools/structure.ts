@@ -10,6 +10,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
+import { boundedRows, clip } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {};
@@ -248,12 +249,12 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             };
           }
 
-          const tocText = toc
-            .map((h) => {
-              const indent = '  '.repeat(h.level - 1);
-              return `${indent}${h.level}. Line ${h.line}: ${h.text}`;
-            })
-            .join('\n');
+          const tocText = boundedRows(
+            toc.map(
+              (h) => `${'  '.repeat(h.level - 1)}${h.level}. Line ${h.line}: ${clip(h.text)}`
+            ),
+            'use navigate outline with maxDepth'
+          ).join('\n');
 
           return {
             content: [
@@ -282,7 +283,7 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
           // Format hierarchy as tree
           function formatNode(node: HeadingNode, depth = 0): string {
             const indent = '  '.repeat(depth);
-            let result = `${indent}${node.text} (line ${node.line}, h${node.level})\n`;
+            let result = `${indent}${clip(node.text)} (line ${node.line}, h${node.level})\n`;
             if (node.children && node.children.length > 0) {
               for (const child of node.children) {
                 result += formatNode(child, depth + 1);
@@ -291,7 +292,14 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             return result;
           }
 
-          const tree = hierarchy.map((node) => formatNode(node)).join('');
+          const rows = hierarchy
+            .map((node) => formatNode(node))
+            .join('')
+            .split('\n')
+            .slice(0, -1);
+          const tree = boundedRows(rows, 'use navigate outline with maxDepth')
+            .map((row) => `${row}\n`)
+            .join('');
 
           return {
             content: [
@@ -317,13 +325,12 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             };
           }
 
-          const codeList = codeBlocks
-            .map((block) => {
-              const preview =
-                block.code.length > 50 ? block.code.substring(0, 50) + '...' : block.code;
-              return `  Line ${block.line} (${block.language}): ${preview}`;
-            })
-            .join('\n');
+          const rows = codeBlocks.map((block) => {
+            const preview =
+              block.code.length > 50 ? block.code.substring(0, 50) + '...' : block.code;
+            return `  Line ${block.line} (${clip(block.language, 40)}): ${preview}`;
+          });
+          const codeList = boundedRows(rows, 'use navigate select codeblock[lang=..]').join('\n');
 
           return {
             content: [
@@ -349,9 +356,10 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             };
           }
 
-          const linkList = links
-            .map((link) => `  Line ${link.line} (${link.type}): [${link.text}](${link.url})`)
-            .join('\n');
+          const rows = links.map(
+            (link) => `  Line ${link.line} (${link.type}): [${clip(link.text)}](${clip(link.url)})`
+          );
+          const linkList = boundedRows(rows, 'use search find_text').join('\n');
 
           return {
             content: [
@@ -377,9 +385,10 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             };
           }
 
-          const imageList = images
-            .map((img) => `  Line ${img.line}: ![${img.alt}](${img.url})`)
-            .join('\n');
+          const rows = images.map(
+            (img) => `  Line ${img.line}: ![${clip(img.alt)}](${clip(img.url)})`
+          );
+          const imageList = boundedRows(rows, 'use search find_text').join('\n');
 
           return {
             content: [
@@ -406,9 +415,10 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
             };
           }
 
-          const errorList = validation.errors
-            .map((err) => `  Line ${err.line}: ${err.message}`)
-            .join('\n');
+          const errorList = boundedRows(
+            validation.errors.map((err) => `  Line ${err.line}: ${clip(err.message)}`),
+            'fix these, then validate again'
+          ).join('\n');
 
           return {
             content: [

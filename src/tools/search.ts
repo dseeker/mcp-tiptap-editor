@@ -9,6 +9,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
+import { boundedRows, clip } from './listing.js';
 import { headingPath } from './headings.js';
 
 const MAX_PATTERN_LENGTH = 200;
@@ -190,7 +191,7 @@ function snippetOf(match: Match): string {
   const matchEnd = match.column - 1 + match.length;
   const end = Math.min(match.lineText.length, matchEnd + SNIPPET_RADIUS);
   const before = match.lineText.slice(start, match.column - 1);
-  const hit = match.lineText.slice(match.column - 1, matchEnd);
+  const hit = clip(match.lineText.slice(match.column - 1, matchEnd));
   const after = match.lineText.slice(matchEnd, end);
   return `…${before}«${hit}»${after}…`;
 }
@@ -209,7 +210,7 @@ function formatMatch(
   const parts = [
     showDocument ? match.documentId : '',
     `L${match.line}:C${match.column}`,
-    section ? `[${section}]` : '',
+    section ? `[${clip(section)}]` : '',
     snippetOf(match)
   ];
   return parts.filter(Boolean).join(' ');
@@ -234,7 +235,7 @@ function runFindText(args: Args): string {
   }
   const limited = matches.length >= MAX_MATCHES_SCANNED || budget.chars < 0;
   const flag = limited ? ' [scan limit reached]' : '';
-  if (matches.length === 0) return `No occurrences of "${searchText}" found${flag}`;
+  if (matches.length === 0) return `No occurrences of "${clip(searchText)}" found${flag}`;
 
   const sections = new Map<string, (line: number) => string>();
   const lines = matches
@@ -242,8 +243,10 @@ function runFindText(args: Args): string {
     .map((m) => formatMatch(m, Boolean(allDocuments), sections));
   const total = matches.length;
   const header = `${total} match${total !== 1 ? 'es' : ''}${limited ? ' (scan limit reached)' : ''}`;
-  const more = total > maxResults ? `\n[+${total - maxResults} more]` : '';
-  return `${header}\n${lines.join('\n')}${more}`;
+  if (total > maxResults) {
+    lines.push(`[+${total - maxResults} more] [truncated; narrow searchText or raise maxResults]`);
+  }
+  return [header, ...boundedRows(lines, 'narrow searchText or lower maxResults')].join('\n');
 }
 
 function requireDocumentId(args: Args): string {
@@ -285,7 +288,7 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
               content: [
                 {
                   type: 'text',
-                  text: `Heading "${text}"${level ? ` (level ${level})` : ''} not found`
+                  text: `Heading "${clip(text)}"${level ? ` (level ${level})` : ''} not found`
                 }
               ]
             };
@@ -295,7 +298,7 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
             content: [
               {
                 type: 'text',
-                text: `Found heading "${heading.text}" at line ${heading.line} (level ${heading.level})`
+                text: `Found heading "${clip(heading.text)}" at line ${heading.line} (level ${heading.level})`
               }
             ]
           };
@@ -363,7 +366,10 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
             content: [
               {
                 type: 'text',
-                text: `Changed lines: ${changedLines.join(', ')}`
+                text: boundedRows(
+                  [`Changed lines: ${clip(changedLines.join(', '), 4000)}`],
+                  'use document changes'
+                )[0]
               }
             ]
           };

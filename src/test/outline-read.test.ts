@@ -18,10 +18,10 @@ describe('navigate.outline', () => {
   beforeEach(() => tiptapClient.createDocument(id, SOURCE));
   afterEach(() => tiptapClient.deleteDocument(id));
 
-  test('lists headings with words and hash, no body text', async () => {
+  test('lists headings with word counts, no body text', async () => {
     const out = text(await navigateTool.handler({ operation: 'outline', documentId: id } as never));
     expect(out).toContain('L1 # Title');
-    expect(out).toMatch(/L3\s+## Alpha {2}\(words 3, sec-hash [0-9a-f]{6}\)/);
+    expect(out).toMatch(/L3 ## Alpha \(3w\)$/m);
     expect(out).not.toContain('secret alpha body');
     expect(out).toContain('lines');
   });

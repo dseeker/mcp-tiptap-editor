@@ -114,7 +114,7 @@ describe('setext consumers', () => {
     create();
     const outline = await call(navigateTool, { operation: 'outline' });
     expect(outline).toContain('L1 # Guide');
-    expect(outline).toContain('L6   ## Setup  (words 6,');
+    expect(outline).toContain('L6 ## Setup (6w)');
     expect(await call(structureTool, { operation: 'get_toc' })).toContain('2. Line 15: Usage');
     expect(await call(structureTool, { operation: 'get_hierarchy' })).toContain(
       '  Setup (line 6, h2)\n    Install (line 11, h3)'

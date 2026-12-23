@@ -13,6 +13,7 @@ import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import { clearCheckpoints, compactDiff } from './history.js';
 import { clearRevHistory, findSnapshotText, recordSnapshot } from './rev-history.js';
 import { findHeadingIndex } from './headings.js';
+import { windowLine } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import {
   assertWritableTarget,
@@ -433,7 +434,7 @@ function readWindow(
   const out: string[] = [];
   let used = 0;
   for (let n = start; n <= end; n++) {
-    const row = `L${n}: ${lines[n - 1]}`;
+    const row = `L${n}: ${windowLine(lines[n - 1], n, budget * 4)}`;
     used += estimateTokens(row + '\n');
     if (used > budget && out.length > 0) {
       out.push(`[truncated; next cursor=${n - offset}]`);

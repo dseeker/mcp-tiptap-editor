@@ -79,7 +79,9 @@ export function registerResources(server: FastMCP): void {
     description: 'Heading map with line numbers, word counts and hashes',
     mimeType: 'text/plain',
     arguments: [documentIdArg],
-    load: (args: TemplateArgs) => fresh(asText(args.documentId), buildOutline)
+    load: (args: TemplateArgs) =>
+      // a resource is attached by the user, so it stays complete
+      fresh(asText(args.documentId), (id) => buildOutline(id, 6, false, false))
   });
   server.addResourceTemplate({
     uriTemplate: DOC_URI,

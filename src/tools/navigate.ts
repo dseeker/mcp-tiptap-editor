@@ -10,6 +10,7 @@ import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
 import { scanLiteral } from '../tiptap/literal.js';
+import { boundedRows, clip } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -50,8 +51,8 @@ const PARAMS: ParamTable = {
     get_block: ['level'],
     move_block: ['level'],
     expand_selection: ['rangeLevel'],
-    // maxResults: sent by analogy with select; the outline is always complete
-    outline: ['maxDepth', 'maxResults'],
+    // maxResults: sent by analogy with select; the outline is bounded by size only
+    outline: ['maxDepth', 'maxResults', 'hashes'],
     select: ['maxResults']
   }
 };
@@ -85,10 +86,8 @@ const inputSchema = z.object({
   selector: z.string().optional().describe('select: kind[filters]:pseudo'),
   maxResults: z.number().int().positive().optional(),
   maxDepth: z.number().min(1).max(6).optional().describe('Deepest heading level for outline'),
-  rangeLevel: z
-    .enum(['word', 'sentence', 'paragraph'])
-    .optional()
-    .describe('Expansion level for expand_selection')
+  rangeLevel: z.enum(['word', 'sentence', 'paragraph']).optional(),
+  hashes: z.boolean().optional()
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
@@ -105,23 +104,28 @@ function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-export function buildOutline(documentId: string, maxDepth = 6): string {
+export function buildOutline(
+  documentId: string,
+  maxDepth = 6,
+  hashes = false,
+  bounded = true
+): string {
   const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
   const toc = tiptapClient.getTableOfContents(documentId);
   const totalWords = countWords(lines.join(' '));
-  const out = [
-    `Outline "${documentId}": ${lines.length} lines, ${totalWords} words, rev ${tiptapClient.getRevision(documentId)}`
-  ];
-  toc.forEach((h, i) => {
-    if (h.level > maxDepth) return;
-    const body = lines.slice(h.endLine, sectionEnd(toc, i, lines.length)).join('\n');
-    const hash = createHash('sha1').update(body).digest('hex').slice(0, 6);
-    const indent = '  '.repeat(h.level - 1);
-    out.push(
-      `L${h.line} ${indent}${'#'.repeat(h.level)} ${h.text}  (words ${countWords(body)}, sec-hash ${hash})`
-    );
-  });
-  return out.join('\n');
+  const header = `Outline "${documentId}": ${lines.length} lines, ${totalWords} words, rev ${tiptapClient.getRevision(documentId)}`;
+  const rows = toc
+    .map((h, i) => ({ h, i }))
+    .filter(({ h }) => h.level <= maxDepth)
+    .map(({ h, i }) => {
+      const body = lines.slice(h.endLine, sectionEnd(toc, i, lines.length)).join('\n');
+      const hash = hashes
+        ? `, sec-hash ${createHash('sha1').update(body).digest('hex').slice(0, 6)}`
+        : '';
+      return `L${h.line} ${'#'.repeat(h.level)} ${clip(h.text)} (${countWords(body)}w${hash})`;
+    });
+  const shown = bounded ? boundedRows(rows, 'narrow with maxDepth or search find_heading') : rows;
+  return [header, ...shown].join('\n');
 }
 
 const GRAMMAR =
@@ -262,7 +266,7 @@ function selectBlocks(lines: string[], sel: Selector): Block[] {
 
 function formatMatch(b: Block): string {
   const range = b.start === b.end ? `L${b.start}` : `L${b.start}-${b.end}`;
-  const tag = b.tag ? `[${b.tag}]` : '';
+  const tag = b.tag ? `[${clip(b.tag, 40)}]` : '';
   const count = b.end - b.start + 1;
   const first = b.text.split('\n')[0].trim().slice(0, 60);
   return `${range} ${b.kind}${tag} (${count} line${count === 1 ? '' : 's'}) | ${first}`;
@@ -272,10 +276,12 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
   const sel = parseSelector(selector);
   const lines = (tiptapClient.getContent(documentId, 'text') as string).split('\n');
   const matches = selectBlocks(lines, sel);
-  if (matches.length === 0) return `No match for ${selector}`;
+  if (matches.length === 0) return `No match for ${clip(selector)}`;
   const out = matches.slice(0, maxResults).map(formatMatch);
-  if (matches.length > maxResults) out.push(`[+${matches.length - maxResults} more]`);
-  return out.join('\n');
+  if (matches.length > maxResults) {
+    out.push(`[+${matches.length - maxResults} more] [truncated; raise maxResults or add filters]`);
+  }
+  return boundedRows(out, 'add filters to the selector').join('\n');
 }
 
 export const navigateTool = {
@@ -283,7 +289,7 @@ export const navigateTool = {
   description: `Map an existing document: outline, blocks, neighbours; move a block.
 Read-only except move_block.
 expand_selection: grow range to word|sentence|paragraph (rangeLevel).
-outline: heading map (line, level, words, hash; hashes show changed sections).
+outline: heading map (line, level, words); hashes:true shows changed sections.
 select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
   inputSchema,
@@ -303,7 +309,9 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
           };
 
         case 'outline':
-          return { content: [{ type: 'text', text: buildOutline(documentId, args.maxDepth) }] };
+          return {
+            content: [{ type: 'text', text: buildOutline(documentId, args.maxDepth, args.hashes) }]
+          };
 
         case 'get_next': {
           const { fromLine, level } = args;
@@ -403,9 +411,10 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
             };
           }
 
-          const siblingList = siblings
-            .map((s) => `  Line ${s.line}: ${s.text} (h${s.level})`)
-            .join('\n');
+          const siblingList = boundedRows(
+            siblings.map((s) => `  Line ${s.line}: ${clip(s.text)} (h${s.level})`),
+            'use outline with maxDepth'
+          ).join('\n');
 
           return {
             content: [

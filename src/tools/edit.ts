@@ -18,6 +18,7 @@ import {
 } from './bulk-edit.js';
 import { bodyOf, save } from './section.js';
 import { findHeadingIndex } from './headings.js';
+import { LISTING_CHARS, windowLine } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -198,6 +199,22 @@ function transferLines(args: Args): string {
 }
 
 const at = (p: Position1) => `${p.line}:${p.column}`;
+
+/** get_lines text within the listing budget; over-long lines are windowed by column */
+function boundedLines(lines: string[], startLine: number): string {
+  const out: string[] = [];
+  let used = 0;
+  for (const [i, line] of lines.entries()) {
+    const row = windowLine(line, startLine + i, LISTING_CHARS);
+    used += row.length + 1;
+    if (used > LISTING_CHARS && out.length > 0) {
+      out.push(`[truncated; continue with startLine=${startLine + i}]`);
+      break;
+    }
+    out.push(row);
+  }
+  return out.join('\n');
+}
 
 const PARAMS: ParamTable = {
   required: REQUIRED,
@@ -401,7 +418,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
             content: [
               {
                 type: 'text',
-                text: lines.join('\n')
+                text: boundedLines(lines, startLine)
               }
             ]
           };
