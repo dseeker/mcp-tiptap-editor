@@ -3,7 +3,9 @@
  *
  * Runs real tool handlers in-process and compares what a model must EMIT (tool-call arguments)
  * and READ (tool results) against a baseline that only has built-in Read/Edit/Write.
- * Token proxy: ceil(chars / 4). Run: `bun scripts/eval/bench.ts [small|medium|large ...]`
+ * Token proxy: ceil(chars / 4) for text, chars / 2.5 for tool schemas. Each tool call also adds
+ * ~90 output tokens, and the server arm pays one load_from_file call per task (fitted on the real-client
+ * matrix, see results/plan2/PLAN.md). Locate and verify calls are not modelled. Run: `bun scripts/eval/bench.ts [small|medium|large ...]`
  */
 import vm from 'node:vm';
 import { zodToJsonSchema } from 'zod-to-json-schema';
@@ -37,6 +39,9 @@ const TARGET_FILE = '/work/target.md';
 const EDIT_RESULT = 'The file has been updated successfully.';
 const CHARS_PER_TOKEN = 4;
 const tokens = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
+const SCHEMA_CHARS_PER_TOKEN = 2.5;
+const CALL_OVERHEAD_TOKENS = 90;
+const output = (c: Cost) => tokens(c.outChars) + c.trips * CALL_OVERHEAD_TOKENS;
 
 // ---------------------------------------------------------------- fixtures
 
@@ -233,6 +238,14 @@ class Server implements Cost {
   outChars = 0;
   inChars = 0;
   trips = 0;
+
+  /** The load call a real client makes first; the document already exists in-process. */
+  load(path: string) {
+    this.outChars +=
+      'document'.length + JSON.stringify({ operation: 'load_from_file', filePath: path }).length;
+    this.inChars += `Loaded ${path} as ${DOC} (auto-saved after each edit).`.length;
+    this.trips++;
+  }
 
   async call(tool: string, args: Record<string, unknown>, documentId = DOC): Promise<string> {
     const full = { documentId, ...args };
@@ -542,17 +555,18 @@ async function runTask(task: Task, size: Size, text: string): Promise<Row> {
   tiptapClient.createDocument(DOC, text);
   tiptapClient.createDocument(TARGET, TARGET_TEXT);
   const server = new Server();
+  server.load(FILE);
   await task.server(server, text);
   const serverOk = finalText(DOC) === norm(golden.doc) && finalText(TARGET) === norm(goldenTarget);
 
   return {
     task: task.name,
     size,
-    baseOut: tokens(base.outChars),
+    baseOut: output(base),
     baseIn: tokens(base.inChars),
     baseTrips: base.trips,
     baseReadIn: tokens(base.readChars),
-    srvOut: tokens(server.outChars),
+    srvOut: output(server),
     srvIn: tokens(server.inChars),
     srvTrips: server.trips,
     correct: baseOk && serverOk
@@ -575,7 +589,7 @@ export function toolsListTokens(): number {
     description: t.description,
     inputSchema: zodToJsonSchema(t.inputSchema)
   }));
-  return tokens(JSON.stringify({ tools }).length);
+  return Math.ceil(JSON.stringify({ tools }).length / SCHEMA_CHARS_PER_TOKEN);
 }
 
 // ---------------------------------------------------------------- reporting
@@ -653,7 +667,7 @@ async function measureOutline(text: string): Promise<number> {
   tiptapClient.createDocument(DOC, text);
   const server = new Server();
   await server.call('navigate', { operation: 'outline' });
-  return tokens(server.outChars + server.inChars);
+  return output(server) + tokens(server.inChars);
 }
 
 function sessionLines(rows: Row[], facts: SessionFacts): string {

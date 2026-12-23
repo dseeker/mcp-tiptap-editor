@@ -3,6 +3,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startText, TASKS } from './tasks.mjs';
 
+// server operations that change nothing (navigate is read-only except move_block)
+const READ_OPS = /^(read|get|get_.*|list|list_checkpoints|find_.*|changes|compute_diff|diff|extract_.*|table_get|validate)$/;
+export const CATEGORIES = ['toolsearch', 'load', 'locate', 'edit', 'between', 'verify', 'save', 'other'];
+
+function kind({ name, input }) {
+  if (name === 'ToolSearch') return 'toolsearch';
+  if (['Read', 'Grep', 'Glob'].includes(name)) return 'read';
+  if (name === 'Edit' || name === 'Write') return 'edit';
+  // heuristic: a command that redirects, moves or writes is an edit
+  if (name === 'Bash') return /sed\s+-i|(^|[^0-9&>])>(?!\s*\/dev\/null)|\btee\b|\bmv\b|\bcp\b|write/.test(input.command ?? '') ? 'edit' : 'read';
+  if (!name.startsWith('mcp__tiptap__')) return 'other';
+  const tool = name.slice('mcp__tiptap__'.length);
+  const op = input.operation ?? '';
+  if (op === 'save_to_file') return 'save';
+  if (op === 'load_from_file' || op === 'list_files') return 'load';
+  if (tool === 'navigate') return op === 'move_block' ? 'edit' : 'read';
+  return READ_OPS.test(op) && !input.autofix ? 'read' : 'edit';
+}
+
+// reads are split by position: before the first edit, between edits, after the last one
+function categorize(calls) {
+  const kinds = calls.map(kind);
+  const first = kinds.indexOf('edit');
+  const last = kinds.lastIndexOf('edit');
+  const cats = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+  kinds.forEach((k, i) => cats[k !== 'read' ? k : first < 0 || i < first ? 'locate' : i < last ? 'between' : 'verify']++);
+  return cats;
+}
+
 function gradeRun(dir) {
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
   const cwd = path.join(dir, 'cwd');
@@ -13,7 +42,8 @@ function gradeRun(dir) {
   const blocks = events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
   const calls = blocks.filter((b) => b.type === 'tool_use');
   const server = calls.filter((c) => c.name.startsWith('mcp__tiptap__')).length;
-  const builtin = calls.filter((c) => ['Read', 'Edit', 'Write', 'Grep', 'Bash'].includes(c.name)).length;
+  const builtin = calls.filter((c) => !c.name.startsWith('mcp__') && c.name !== 'ToolSearch').length;
+  const init = events.find((e) => e.type === 'system' && e.subtype === 'init');
   const total = (u) => (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
   // input of the first request: tool definitions, system prompt and task
   const first = events.find((e) => e.type === 'assistant');
@@ -23,7 +53,11 @@ function gradeRun(dir) {
     ended: res?.subtype ?? 'no-result',
     cost: res?.total_cost_usd,
     out: res?.usage?.output_tokens,
+    think: res?.usage?.output_tokens_details?.thinking_tokens,
     calls: calls.length,
+    cats: categorize(calls),
+    // tool search: whether the client offered ToolSearch (compare prefix to see that schemas stayed out)
+    toolSearch: init?.tools?.includes('ToolSearch') ?? false,
     toolset: server && builtin ? 'both' : server ? 'server' : builtin ? 'builtin' : 'none',
     serverCalls: server,
     builtinCalls: builtin,
