@@ -27,7 +27,7 @@ import { formatTool } from './format.js';
 import { sectionTool } from './section.js';
 import { expectFailed } from './rev-history.js';
 import { dataTool } from './data.js';
-import { checkParams, unusedParams, type ParamTable } from './validate.js';
+import { checkParams, unusedParams, RolledBackError, type ParamTable } from './validate.js';
 
 // Map of tool groups
 interface ToolGroup {
@@ -528,7 +528,7 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
       const failed = results.length + 1;
       if (atomic) {
         const kept = written.length ? `; still written: ${written.join(', ')}` : '';
-        throw new UserError(
+        throw new RolledBackError(
           `Sequence rolled back at step ${failed}: ${errorMessage(error)} (clipboard not restored; rev advanced${kept})`
         );
       }

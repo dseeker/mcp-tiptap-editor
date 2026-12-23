@@ -22,6 +22,7 @@ import {
   cacheText,
   expectFailed
 } from './rev-history.js';
+import { RolledBackError } from './validate.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
 
@@ -292,7 +293,16 @@ export function wrapHandler(
     } catch (error) {
       snapshotNewDocs();
       const rolledBack = autosave.rollback();
-      const footer = joinFooter(finish(), finishTarget());
+      const edited = finish();
+      // an edit footer after a rollback would read as if something had changed
+      const undone =
+        edited !== null &&
+        (rolledBack || error instanceof RolledBackError) &&
+        textAtCurrentRev(documentId) === textBefore;
+      const main = undone
+        ? `[rolled back; text unchanged; rev ${tiptapClient.getRevision(documentId)}]`
+        : edited;
+      const footer = joinFooter(main, finishTarget());
       if (!footer && !rolledBack) throw error;
       const message = error instanceof Error ? error.message : String(error);
       const lines = [

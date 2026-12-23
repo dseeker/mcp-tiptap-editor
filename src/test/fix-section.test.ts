@@ -173,14 +173,16 @@ describe('titles', () => {
 
 describe('replies', () => {
   test.each([
-    ['## A\na\n\n\n\n## B\nb\n\n\n\n## C\nc', 'B'],
-    ['## A\na\n## B\nb\n## C\nc', 'B'],
-    ['# T\n\nx\n\n## A\na\n\n## B\nb\n', 'B']
-  ])('duplicate reports the real range', async (doc, path) => {
+    ['## A\na\n\n\n\n## B\nb\n\n\n\n## C\nc', 'B', 5],
+    ['## A\na\n## B\nb\n## C\nc', 'B', 4],
+    ['# T\n\nx\n\n## A\na\n\n## B\nb\n', 'B', 3]
+  ])('duplicate reports the real range', async (doc, path, added) => {
     create(doc);
+    const before = text().split('\n').length;
     const out = await run({ operation: 'duplicate', path, newTitle: 'B2' });
     const start = text().split('\n').indexOf('## B2') + 1;
-    expect(out).toContain(`(2 lines) -> L${start}-${start + 1}`);
+    expect(text().split('\n').length - before).toBe(added);
+    expect(out).toContain(`(${added} lines incl. blank lines) -> L${start}-${start + 1}`);
   });
 
   test('duplicate to another document defaults to the end', async () => {

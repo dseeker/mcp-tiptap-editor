@@ -43,3 +43,6 @@ export function checkParams(tool: string, args: Record<string, unknown>, table: 
     throw new UserError(`${tool}.${operation} requires: ${missing.join(', ')}`);
   }
 }
+
+/** A failed call that has already undone its own edits */
+export class RolledBackError extends UserError {}

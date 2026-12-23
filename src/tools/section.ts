@@ -278,7 +278,24 @@ function replaceBody(args: Args) {
   if (open) out[out.length - 1] = out[out.length - 1].replace(/\r$/, '');
   save(args.documentId, out, eol);
   const count = trimBlankEnd(body.slice(leadingBlanks(body).length)).length;
-  return reply(`replaced body of ${describe(s)} (${count} lines)`);
+  const removed = removedSubsections(lines, out, s);
+  return reply(`replaced body of ${describe(s)} (${count} lines)${removed}`);
+}
+
+/** '; removed subsections: ...' for headings of the old body that the new one no longer has. */
+function removedSubsections(before: string[], after: string[], s: Section): string {
+  const titles = (lines: string[], end: number) =>
+    parseHeadings(lines)
+      .filter((h) => h.index >= s.headingEnd && h.index < end)
+      .map((h) => h.text);
+  const kept = titles(after, after.length - Math.max(0, before.length - s.end));
+  const removed = titles(before, s.end).filter((title) => {
+    const at = kept.findIndex((k) => norm(k) === norm(title));
+    if (at >= 0) kept.splice(at, 1);
+    return at < 0;
+  });
+  if (removed.length === 0) return '';
+  return `; removed subsections: ${removed.map((t) => `'${t}'`).join(', ')}`;
 }
 
 /** Old heading numbers inside section `s`. */
@@ -362,6 +379,20 @@ function placement(args: Args): string {
   return args.toDocumentId ? `${where} in '${args.toDocumentId}'` : where;
 }
 
+/**
+ * '; now: Previous > [Moved] > Next' for the heading at line index `at`: the previous sibling (or
+ * parent) and the first heading after the moved section.
+ */
+function neighbours(lines: string[], at: number): string {
+  const headings = parseHeadings(lines);
+  const i = headings.findIndex((h) => h.index >= at);
+  const { level, text } = headings[i];
+  const previous = headings.slice(0, i).filter((h) => h.level <= level);
+  const next = headings.slice(i + 1).find((h) => h.level <= level);
+  const names = [previous[previous.length - 1]?.text, `[${text}]`, next?.text];
+  return `; now: ${names.filter((n) => n !== undefined).join(' > ')}`;
+}
+
 /** Refuses a reordering that would swallow a heading into a fence or merge two */
 function assertHeadingsKept(after: string[], ...before: string[][]): void {
   if (headingSignature(after) !== headingSignature(...before)) {
@@ -393,7 +424,7 @@ function moveAcrossDocuments(args: Args, s: Section) {
     throw error;
   }
   return reply(
-    `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}${source.note}${target.note}`
+    `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}${neighbours(target.lines, placed.at)}${source.note}${target.note}`
   );
 }
 
@@ -407,18 +438,20 @@ function move(args: Args) {
   const { chunk, gap } = cut(lines, s);
   const moved = `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}`;
   const end = Math.min(s.end, lines.length);
-  if (index === s.start - 1 || index === end) return reply(moved);
+  if (index === s.start - 1 || index === end) {
+    return reply(`${moved}${neighbours(lines, s.start - 1)}`);
+  }
   const rest = without(lines, s, true);
   // Past the section, shift by what `without` really did (it may add a blank before a setext)
   const adjusted = index > end ? Math.min(index + rest.length - lines.length, rest.length) : index;
   const block = headingsIn(lines, s);
   const others = headingNumbers(lines).filter((i) => !block.includes(i));
   const order = reorder(lines, others, index, block);
-  const placed = insert(rest, adjusted, chunk, gap).lines;
-  assertHeadingsKept(placed, lines);
-  const result = relink(lines, placed, order, args);
+  const placed = insert(rest, adjusted, chunk, gap);
+  assertHeadingsKept(placed.lines, lines);
+  const result = relink(lines, placed.lines, order, args);
   save(documentId, result.lines, eol);
-  return reply(`${moved}${result.note}`);
+  return reply(`${moved}${neighbours(result.lines, placed.at)}${result.note}`);
 }
 
 /** Drops '## ' markers a caller typed in front of a title. */
@@ -482,10 +515,14 @@ function duplicate(args: Args) {
     ? undefined
     : [placed.at, placed.at + chunk.length];
   const result = relink(lines, placed.lines, order, args, skip);
+  const lineCount = tiptapClient.getLineCount(target);
   save(target, result.lines, eol);
+  // In the same document the count includes the separator, matching the footer's line delta
+  const added = sameDoc ? tiptapClient.getLineCount(target) - lineCount : chunk.length;
+  const counted = `${added} lines${added > chunk.length ? ' incl. blank lines' : ''}`;
   const range = `L${placed.at + 1}-${placed.at + chunk.length}`;
   return reply(
-    `duplicated ${describe(s)} (${chunk.length} lines) -> ${sameDoc ? '' : `'${target}' `}${range}${result.note}`
+    `duplicated ${describe(s)} (${counted}) -> ${sameDoc ? '' : `'${target}' `}${range}${result.note}`
   );
 }
 
