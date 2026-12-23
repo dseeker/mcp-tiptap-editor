@@ -82,7 +82,7 @@ describe('find_text snippets', () => {
       entrypoints: [join(import.meta.dir, 'fixtures/redos.ts')],
       outdir: dir,
       target: 'node',
-      external: ['sury']
+      external: ['sury', 'effect', '@valibot/to-json-schema']
     });
     expect(built.success).toBe(true);
     const child = Bun.spawnSync(['node', built.outputs[0].path], { timeout: 20_000 });
