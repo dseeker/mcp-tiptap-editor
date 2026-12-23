@@ -448,14 +448,13 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
 
           const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels);
 
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `Updated table of contents: L${toc.startLine}-${toc.endLine}, ${toc.entries} entries`
-              }
-            ]
-          };
+          const kept =
+            insertLine !== undefined && insertLine !== toc.startLine
+              ? '; the existing one was refreshed in place, insertLine not used'
+              : '';
+          return textResult(
+            `Updated table of contents: L${toc.startLine}-${toc.endLine}, ${toc.entries} entries${kept}`
+          );
         }
 
         case 'get_statistics': {

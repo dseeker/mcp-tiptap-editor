@@ -279,7 +279,14 @@ get_changes: line numbers modified since create/load (prefer document.changes wi
   params: PARAMS,
 
   handler: async (args: Args) => {
-    if (args.operation === 'find_heading') args.text ??= args.searchText;
+    if (args.operation === 'find_heading') {
+      if (args.text && args.searchText && args.text !== args.searchText) {
+        throw new UserError(
+          'search.find_heading: pass text or searchText, not both; nothing applied'
+        );
+      }
+      args.text ??= args.searchText;
+    }
     checkParams('search', args, PARAMS);
     try {
       const { operation } = args;

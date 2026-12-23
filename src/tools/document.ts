@@ -432,8 +432,9 @@ function readWindow(
     const range = headingRange(documentId, opts.heading, lines.length);
     offset = range.start - 1;
     start = offset + (opts.cursor ?? opts.startLine ?? 1);
-    end = range.end;
-    if (start > end) return textResult(`[end of section]\n${revTag(documentId)}`);
+    // endLine counts from the heading too, and stops at the end of the section
+    end = Math.min(range.end, offset + (opts.endLine ?? range.end));
+    if (start > range.end) return textResult(`[end of section]\n${revTag(documentId)}`);
   }
   if (start < 1 || end < start || start > lines.length) {
     throw new UserError(`Invalid range: ${start}-${end} (document has ${lines.length} lines)`);
@@ -723,7 +724,7 @@ const inputSchema = z.object({
     .describe('text|html|json (create: text|html only)'),
   startLine: z.number().int().optional().describe('read: first line (1-indexed)'),
   endLine: z.number().int().optional().describe('read: last line (inclusive)'),
-  heading: z.string().optional().describe('read: heading path; startLine/cursor are relative'),
+  heading: z.string().optional().describe('read: heading path; line params are relative'),
   maxTokens: z.number().int().positive().optional().describe('read: token budget (default 2000)'),
   cursor: z.number().int().optional().describe('read: next start line from a truncated read'),
   sinceRev: z.number().int().optional().describe('changes: revision to diff against'),
