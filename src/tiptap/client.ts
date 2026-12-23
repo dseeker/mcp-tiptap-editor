@@ -8,7 +8,7 @@ import type { Transaction } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { Plugin } from '@tiptap/pm/state';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
-import { Mapping, StepMap } from '@tiptap/pm/transform';
+import { Mapping, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.js';
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
 import log from '../utils/logger.js';
@@ -481,26 +481,24 @@ function splitLines(lines: string[]): string[] {
   return lines.flatMap((line) => line.split('\n'));
 }
 
-/** Change only the differing middle of one line, keeping its node type and surrounding marks */
-function rewriteLine(tr: Transaction, offset: number, node: PMNode, text: string): void {
+/** The differing middle of one line, so its node type and surrounding marks are kept */
+function lineSplice(node: PMNode, text: string): Splice {
   const old = node.textContent;
-  if (old === text) return;
-  if (old.length !== node.content.size) {
-    // hard breaks: text offsets do not match document positions
-    tr.replaceWith(offset + 1, offset + node.nodeSize - 1, text ? schema.text(text) : []);
-    return;
-  }
+  // hard breaks: text offsets do not match document positions
+  if (old.length !== node.content.size) return { from: 0, to: node.content.size, text };
   const limit = Math.min(old.length, text.length);
   let head = 0;
   while (head < limit && old[head] === text[head]) head++;
   let tail = 0;
   while (tail < limit - head && old[old.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
-  applyReplace(
-    tr,
-    offset + 1 + head,
-    offset + 1 + old.length - tail,
-    text.slice(head, -tail || undefined)
-  );
+  return { from: head, to: old.length - tail, text: text.slice(head, -tail || undefined) };
+}
+
+/** Change only the differing middle of one line */
+function rewriteLine(tr: Transaction, offset: number, node: PMNode, text: string): void {
+  if (node.textContent === text) return;
+  const { from, to, text: middle } = lineSplice(node, text);
+  applyReplace(tr, offset + 1 + from, offset + 1 + to, middle);
 }
 
 /** True when nothing of the original line node at `offset` survives the mapping */
@@ -616,33 +614,128 @@ function changedLines(before: string[], after: string[]): number[] {
 /** Above this many single-line edits, rewrite the affected blocks in one step */
 const BATCH_EDIT_THRESHOLD = 200;
 
+/** StepMap triples (start, oldSize, newSize) in old-document positions; adjacent changes merge */
+function addRange(ranges: number[], start: number, oldSize: number, newSize: number): void {
+  const last = ranges.length - 3;
+  if (last >= 0 && ranges[last] + ranges[last + 1] === start) {
+    ranges[last + 1] += oldSize;
+    ranges[last + 2] += newSize;
+  } else ranges.push(start, oldSize, newSize);
+}
+
 /**
- * One step per edit is quadratic (each step copies the block list), so build the new blocks and
- * replace their span once. False (nothing queued) when an edit is not confined to one line.
+ * Many changes as ONE step: the span is replaced once (a step per line copies the block list every
+ * time, which is quadratic), while the step map still lists each change, so positions between them
+ * map as if they had been edited one by one.
  */
+class BatchStep extends Step {
+  constructor(
+    private readonly from: number,
+    private readonly to: number,
+    private readonly slice: Slice,
+    private readonly ranges: number[]
+  ) {
+    super();
+  }
+
+  apply(doc: PMNode): StepResult {
+    return StepResult.fromReplace(doc, this.from, this.to, this.slice);
+  }
+
+  getMap(): StepMap {
+    return new StepMap(this.ranges);
+  }
+
+  invert(doc: PMNode): BatchStep {
+    const inverse: number[] = [];
+    let shift = 0;
+    for (let i = 0; i < this.ranges.length; i += 3) {
+      const [start, oldSize, newSize] = this.ranges.slice(i, i + 3);
+      inverse.push(start + shift, newSize, oldSize);
+      shift += newSize - oldSize;
+    }
+    const slice = doc.slice(this.from, this.to);
+    return new BatchStep(this.from, this.from + this.slice.size, slice, inverse);
+  }
+
+  /** Only history rebasing (collaboration, unused here) maps steps: drop rather than guess */
+  map(): null {
+    return null;
+  }
+
+  toJSON(): { stepType: string } {
+    return { stepType: 'batch' };
+  }
+}
+
+/** A replacement inside one block, in offsets of its content */
+interface Splice {
+  from: number;
+  to: number;
+  text: string;
+}
+
+/** `node` with non-overlapping, ordered splices applied, with the marks insertText would give */
+function spliceNode(node: PMNode, splices: Splice[]): PMNode {
+  let content = Fragment.empty;
+  let done = 0;
+  for (const { from, to, text } of splices) {
+    content = content.append(node.content.cut(done, from));
+    if (text) {
+      // resolved within the block: doc.resolve is linear in the block count
+      const $from = node.resolve(from);
+      const marks = to === from ? $from.marks() : $from.marksAcross(node.resolve(to));
+      content = content.append(Fragment.from(schema.text(text, marks ?? [])));
+    }
+    done = to;
+  }
+  return node.copy(content.append(node.content.cut(done)));
+}
+
+/** A new node for the top-level block at `offset`, or null to delete it */
+interface BlockChange {
+  offset: number;
+  node: PMNode;
+  next: PMNode | null;
+  /** StepMap triples of this change */
+  ranges: number[];
+}
+
+/** Queue ordered block changes on tr as one step; the blocks between them are kept as they are */
+function applyBlocks(tr: Transaction, changes: BlockChange[]): void {
+  if (changes.length === 0) return;
+  const from = changes[0].offset;
+  const last = changes[changes.length - 1];
+  const to = last.offset + last.node.nodeSize;
+  const blocks: PMNode[] = [];
+  const ranges: number[] = [];
+  let k = 0;
+  tr.doc.forEach((node, offset) => {
+    if (offset < from || offset >= to) return;
+    const change = changes[k]?.offset === offset ? changes[k++] : undefined;
+    const next = change ? change.next : node;
+    if (next) blocks.push(next);
+    for (let i = 0; i < (change?.ranges.length ?? 0); i += 3) {
+      addRange(ranges, change!.ranges[i], change!.ranges[i + 1], change!.ranges[i + 2]);
+    }
+  });
+  tr.step(new BatchStep(from, to, new Slice(Fragment.from(blocks), 0, 0), ranges));
+}
+
+/** False (nothing queued) when an edit is not confined to one line */
 function applyBatch(
   tr: Transaction,
   edits: Array<{ from: number; to: number; text: string }>
 ): boolean {
-  const doc = tr.doc;
-  const blocks: PMNode[] = [];
-  let spanFrom = -1;
-  let spanTo = -1;
+  const changes: BlockChange[] = [];
   let next = 0;
-  let count = 0;
   let single = true;
-  doc.forEach((node, offset) => {
+  tr.doc.forEach((node, offset) => {
     const start = offset + 1;
     const end = start + node.content.size;
-    if (next >= edits.length) return;
-    if (edits[next].from > end) {
-      if (spanFrom >= 0) blocks.push(node);
-      return;
-    }
-    if (spanFrom < 0) spanFrom = offset;
-    spanTo = offset + node.nodeSize;
-    let content = Fragment.empty;
-    let done = 0;
+    if (next >= edits.length || edits[next].from > end) return;
+    const splices: Splice[] = [];
+    const ranges: number[] = [];
     for (; next < edits.length && edits[next].from <= end; next++) {
       const e = edits[next];
       if (e.to > end || e.text.includes('\n') || !node.isTextblock) {
@@ -650,20 +743,13 @@ function applyBatch(
         next = edits.length;
         return;
       }
-      // Same marks insertText would give
-      // (resolved within the block: doc.resolve is linear in the block count)
-      const $from = node.resolve(e.from - start);
-      const marks = e.to === e.from ? $from.marks() : $from.marksAcross(node.resolve(e.to - start));
-      content = content.append(node.content.cut(done, e.from - start));
-      if (e.text) content = content.append(Fragment.from(doc.type.schema.text(e.text, marks)));
-      done = e.to - start;
+      splices.push({ from: e.from - start, to: e.to - start, text: e.text });
+      ranges.push(e.from, e.to - e.from, e.text.length);
     }
-    blocks.push(node.copy(content.append(node.content.cut(done))));
-    count = blocks.length;
+    changes.push({ offset, node, next: spliceNode(node, splices), ranges });
   });
   if (!single) return false;
-  // blocks collected after the last edited one are outside the span
-  tr.replaceWith(spanFrom, spanTo, blocks.slice(0, count));
+  applyBlocks(tr, changes);
   return true;
 }
 
@@ -1298,8 +1384,7 @@ class TipTapClient {
     assertLineSpan(editor.state.doc, ordered);
     if (dryRun) return;
     const tr = editor.state.tr;
-    // Mapped mode keeps per-edit steps so positions inside the span stay precise
-    const batch = ordered.length > BATCH_EDIT_THRESHOLD && !this.documents.get(documentId)?.mapping;
+    const batch = ordered.length > BATCH_EDIT_THRESHOLD;
     if (!batch || !applyBatch(tr, ordered)) {
       for (const e of [...ordered].reverse()) applyReplace(tr, e.from, e.to, e.text);
     }
@@ -1978,15 +2063,28 @@ class TipTapClient {
     const texts = splitLines(lines);
     const editor = this.getEditor(documentId);
     const tr = editor.state.tr;
-    if (texts.length === block.length) {
-      // bottom-up, so earlier offsets stay valid
+    if (texts.length === block.length && asNewNodes && this.documents.get(documentId)?.mapping) {
+      // one step per line, so each old line maps as deleted; bottom-up keeps offsets valid
       for (let i = block.length - 1; i >= 0; i--) {
         const { node, offset } = block[i];
-        if (!asNewNodes) rewriteLine(tr, offset, node, texts[i]);
-        else if (node.textContent !== texts[i]) {
+        if (node.textContent !== texts[i]) {
           tr.replaceWith(offset, offset + node.nodeSize, paragraphsFor([texts[i]]));
         }
       }
+    } else if (texts.length === block.length) {
+      const changes = block.flatMap(({ node, offset }, i): BlockChange[] => {
+        const text = texts[i];
+        if (node.textContent === text) return [];
+        if (asNewNodes) {
+          const [next] = paragraphsFor([text]);
+          return [{ offset, node, next, ranges: [offset, node.nodeSize, next.nodeSize] }];
+        }
+        const splice = lineSplice(node, text);
+        const next = spliceNode(node, [splice]);
+        const ranges = [offset + 1 + splice.from, splice.to - splice.from, splice.text.length];
+        return [{ offset, node, next, ranges }];
+      });
+      applyBlocks(tr, changes);
     } else {
       const emptiesDoc = texts.length === 0 && from === 0 && to === tr.doc.content.size;
       tr.replaceWith(from, to, paragraphsFor(emptiesDoc ? [''] : texts));
@@ -2777,17 +2875,25 @@ class TipTapClient {
    * Remove duplicate lines in range
    */
   deduplicateLines(documentId: string, startLine: number, endLine: number): void {
-    this.lineBlock(documentId, startLine, endLine);
-    const lines = this.getLines(documentId, startLine, endLine);
-    const unique = [...new Set(lines)];
-
-    // Delete only the repeats, bottom-up, so the kept lines stay untouched
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (lines.indexOf(lines[i]) !== i) this.deleteLines(documentId, startLine + i, startLine + i);
-    }
+    const { block } = this.lineBlock(documentId, startLine, endLine);
+    const seen = new Set<string>();
+    // Delete only the repeats, so the kept lines stay untouched
+    const repeats = block.flatMap(({ node, offset }): BlockChange[] => {
+      const text = node.textContent;
+      if (!seen.has(text)) {
+        seen.add(text);
+        return [];
+      }
+      return [{ offset, node, next: null, ranges: [offset, node.nodeSize, 0] }];
+    });
+    const editor = this.getEditor(documentId);
+    const tr = editor.state.tr;
+    // one step: per-line deletions could merge in history into an undo that lost a line
+    applyBlocks(tr, repeats);
+    if (tr.docChanged) editor.dispatch(tr);
 
     log.info(
-      `Deduplicated lines ${startLine}-${endLine} (removed ${lines.length - unique.length} duplicates) in document ${documentId}`
+      `Deduplicated lines ${startLine}-${endLine} (removed ${repeats.length} duplicates) in document ${documentId}`
     );
   }
 

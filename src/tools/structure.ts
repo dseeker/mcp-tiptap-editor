@@ -48,15 +48,22 @@ function trimTrailing(lines: string[], counts: FixCounts): string[] {
   });
 }
 
-function nextNonBlank(lines: string[], from: number): string | undefined {
-  return lines.slice(from + 1).find((line) => !isBlank(line));
+/** The next non-blank line after `from`; calls must have increasing `from` (one pass in total) */
+function nextNonBlank(lines: string[]): (from: number) => string | undefined {
+  let at = 0;
+  return (from) => {
+    if (at <= from) at = from + 1;
+    while (at < lines.length && isBlank(lines[at])) at++;
+    return lines[at];
+  };
 }
 
 function normalizeListMarkers(lines: string[], counts: FixCounts): string[] {
   const markers = new Map<number, string>();
+  const nextAfter = nextNonBlank(lines);
   return mapOutsideFences(lines, (line, i) => {
     if (isBlank(line)) {
-      const next = nextNonBlank(lines, i);
+      const next = nextAfter(i);
       if (next === undefined || !/^\s/.test(next)) markers.clear();
       return line;
     }

@@ -221,3 +221,47 @@ describe('move_block', () => {
     expect(text()).toBe('# A\nx\n# B\ny');
   });
 });
+
+describe('one-step rewrites of many lines', () => {
+  const numbered = (n: number) => Array.from({ length: n }, (_, i) => `item ${i + 1}`).join('\n');
+
+  test('indent over many lines is one undo step and redoes', async () => {
+    const doc = numbered(500);
+    make(doc);
+    await call(formatTool, 'indent', range(1, 500));
+    const indented = text();
+    expect(indented.split('\n').every((line) => line.startsWith('  item'))).toBe(true);
+    tiptapClient.undo(id);
+    expect(text()).toBe(doc);
+    tiptapClient.redo(id);
+    expect(text()).toBe(indented);
+  });
+
+  test('mapped mode keeps positions between the edits of a large bulk step', async () => {
+    make(numbered(500));
+    const step = (tool: string, operation: string, params: Record<string, unknown>) => ({
+      tool,
+      operation,
+      params
+    });
+    const operations = [
+      step('edit', 'bulk', { pattern: 'item', replacement: 'entry!!', dryRun: false }),
+      step('edit', 'insert_text', { position: { line: 300, column: 6 }, text: '#' }),
+      step('edit', 'delete_lines', range(2, 2))
+    ];
+    await sequenceTool.handler({ documentId: id, mode: 'mapped', operations } as never);
+    const lines = text().split('\n');
+    expect(lines).toHaveLength(499);
+    expect(lines[0]).toBe('entry!! 1');
+    expect(lines[298]).toBe('entry!! #300');
+  });
+
+  test('deduplicate_lines then undo restores a document with a lone CR', async () => {
+    const doc = '```js\nTitle\nTitle\ntrail  \n\na\rb\n1. one\n\na\rb';
+    make(doc);
+    await call(formatTool, 'deduplicate_lines', range(1, 9));
+    expect(text()).toBe('```js\nTitle\ntrail  \n\na\rb\n1. one');
+    tiptapClient.undo(id);
+    expect(text()).toBe(doc);
+  });
+});
