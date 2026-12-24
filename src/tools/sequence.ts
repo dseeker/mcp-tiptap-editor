@@ -356,11 +356,15 @@ const PARAMS: ParamTable = {
   optional: { undefined: ['operations', 'mode', 'atomic'] }
 };
 
+// Opt-in: loading this schema at session start saves clients with tool search a request, but with
+// it haiku took its own tools on large edits far more often (scripts/eval/rc, default arm, big-*).
+const alwaysLoad = process.env.TIPTAP_ALWAYS_LOAD?.trim().toLowerCase() === 'on';
+
 export const sequenceTool = {
   name: 'execute_sequence',
-  // the one schema clients with tool search load up front; test/e2e checks the cheat sheet
-  meta: { 'anthropic/alwaysLoad': true },
-  description: `Edit .md/.txt by reference: one or many steps, no ToolSearch needed for these.
+  // test/e2e checks the cheat sheet
+  meta: alwaysLoad ? { 'anthropic/alwaysLoad': true } : undefined,
+  description: `Edit .md/.txt by reference: one or many steps${alwaysLoad ? ', no ToolSearch needed for these' : ''}.
 operations: [{tool, operation, params, expect?}], run in order.
 section rename{path,newTitle} (fixes links) move{path,before|after|atEnd,toDocumentId} delete{path} duplicate{path,newTitle}
 edit replace_unique{find,with,within} insert_after{find,text,within} delete_lines{startLine,endLine} bulk{pattern,replacement,within,dryRun:false}

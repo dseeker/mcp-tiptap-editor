@@ -14,13 +14,20 @@ const saving =
 
 // Clients with tool search load only tool names and this text at session start, so it decides whether
 // the tools are used at all. "Before you read ..." is what makes haiku use them: re-measure with
-// scripts/eval/rc (default arm, --variant v230 is the earlier text) before rewording it.
+// scripts/eval/rc (default arm, --variant v230 is the earlier text) before rewording it. The
+// "A -> tool" lines matter too: without them haiku more often took its own tools on large edits.
 const instructions = `Edit existing .md and .txt files by reference, without sending their text.
-Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section or passage, replace a word inside one section, make several edits, or change a table, list or table of contents, use these tools. Do not start with Read, grep, sed or python.
-execute_sequence does the common ones at once (its description lists them), also a single edit; load other tools with ToolSearch.
-Request names a heading, table or list item: call now, no Read or outline first; update_toc reads the headings.
-documentId is the file path (relative ok); ${saving}.
-Never retype text a file has. Not for drafting/rewording: own tools for new files and prose. One-line fix or added line: built-in edit.`;
+Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section or passage, replace a word inside one section, make several edits, or change a table, list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python.
+If the request names the heading, edit straight away: no outline first.
+rename, move, copy, delete a section, also into a new file; join/split -> section
+quote, capitals, numbered list -> format
+copy/move text that is no section, to one or many places -> clipboard
+table, list, task -> data
+table of contents -> structure
+word in one section -> edit
+several edits -> one execute_sequence
+documentId is the file path; ${saving}.
+Never retype text a file has. Not for drafting or rewording: write new files and prose with your own tools. One-line fix or added line: built-in edit.`;
 
 const usage = `mcp-tiptap-editor ${packageJson.version}
 MCP server (STDIO) for editing markdown and text files by reference. An MCP client starts it; see
@@ -32,6 +39,7 @@ Options:
 
 Environment:
   TIPTAP_AUTOSAVE            off: write only on save_to_file
+  TIPTAP_ALWAYS_LOAD         on: load execute_sequence at session start
   TIPTAP_ALLOWED_ROOTS       directories to read and write (default: the working directory)
   TIPTAP_ALLOWED_EXTENSIONS  further writable extensions
 `;

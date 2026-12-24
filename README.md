@@ -190,6 +190,7 @@ All settings are environment variables. A `.env` file is not read.
 | Variable | Default | Effect |
 |---|---|---|
 | `TIPTAP_AUTOSAVE` | **on** | `off`: nothing is written or reloaded except by `save_to_file` / `load_from_file` |
+| `TIPTAP_ALWAYS_LOAD` | off | `on`: a client with tool search (Claude Code) loads `execute_sequence` at session start instead of on demand. Sonnet 5.6 was cheaper with it; Haiku 5.5 more often did large edits with its own tools instead |
 | `TIPTAP_ALLOWED_ROOTS` | working directory | directories where files may be read and written, separated like `PATH`; `/` and the home directory are refused |
 | `TIPTAP_ALLOWED_EXTENSIONS` | none | writable extensions in addition to `.md .mdx .markdown .txt .html .htm .json` (comma or space separated) |
 | `TIPTAP_MAX_DOCUMENTS` | 50 | open documents |
@@ -272,7 +273,7 @@ Text and section resources are cut at 20,000 characters. Subscriptions are not o
 
 ### Cost per task, this build against the previous one
 
-The previous build is 2.5.0 plus edit receipts. This build also loads `execute_sequence` up front with a short list of common operations, places a table of contents by anchor, and has shorter descriptions. Measured with Claude Code 2.1.358 (Haiku 5.5, Sonnet 5.6, Opus 5.6) on the large file and the 13 tasks of the matrix below, both builds interleaved in one session, 2 to 3 runs per task, list prices with the 1-hour prompt cache. `default` is every built-in tool plus this server; the last column is the same client without the server. Dollars per task, lower is better:
+The previous build is 2.5.0 plus edit receipts. The build measured here also loaded `execute_sequence` up front (now opt-in, `TIPTAP_ALWAYS_LOAD=on`) with a short list of common operations, places a table of contents by anchor, and has shorter descriptions. Measured with Claude Code 2.1.358 (Haiku 5.5, Sonnet 5.6, Opus 5.6) on the large file and the 13 tasks of the matrix below, both builds interleaved in one session, 2 to 3 runs per task, list prices with the 1-hour prompt cache. `default` is every built-in tool plus this server; the last column is the same client without the server. Dollars per task, lower is better:
 
 | Model, setup | Previous build | This build | No server |
 |---|---|---|---|

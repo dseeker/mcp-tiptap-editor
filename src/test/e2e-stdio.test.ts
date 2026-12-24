@@ -25,6 +25,26 @@ type ToolResult = { isError?: boolean; content?: Array<{ type: string; text?: st
 
 let client: Client;
 
+/** A server process with the test's environment plus `extra`; TIPTAP_ALWAYS_LOAD only from there */
+async function connect(extra: Record<string, string>): Promise<Client> {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (e): e is [string, string] =>
+        e[1] !== undefined && e[0] !== 'TIPTAP_ALLOWED_ROOTS' && e[0] !== 'TIPTAP_ALWAYS_LOAD'
+    )
+  );
+  const started = new Client({ name: 'e2e-test', version: '1.0.0' });
+  await started.connect(
+    new StdioClientTransport({
+      command: 'bun',
+      args: ['run', 'src/index.ts'],
+      cwd: ROOT,
+      env: { ...env, ...extra }
+    })
+  );
+  return started;
+}
+
 function textOf(result: ToolResult): string {
   return (result.content ?? []).map((c) => c.text ?? '').join('\n');
 }
@@ -36,15 +56,8 @@ async function call(name: string, args: Record<string, unknown>): Promise<ToolRe
 beforeAll(async () => {
   mkdirSync(TMP_DIR, { recursive: true });
   writeFileSync(TMP_FILE, 'first line\n\nsecond line\n');
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (e): e is [string, string] => e[1] !== undefined && e[0] !== 'TIPTAP_ALLOWED_ROOTS'
-    )
-  );
-  client = new Client({ name: 'e2e-test', version: '1.0.0' });
-  await client.connect(
-    new StdioClientTransport({ command: 'bun', args: ['run', 'src/index.ts'], cwd: ROOT, env })
-  );
+  // opted in: the largest tools/list, and the cheat sheet under test
+  client = await connect({ TIPTAP_ALWAYS_LOAD: 'on' });
 }, 30000);
 
 afterAll(async () => {
@@ -68,6 +81,7 @@ describe('stdio e2e', () => {
     const { tools } = await client.listTools();
     const loaded = tools.filter((t) => t._meta?.['anthropic/alwaysLoad']);
     expect(loaded.map((t) => t.name)).toEqual(['execute_sequence']);
+    expect(loaded[0].description).toContain('no ToolSearch needed');
     const sheet = (loaded[0].description ?? '').split('\n');
     const rows = sheet.filter((line) => /^[a-z]+ [a-z_]+\{/.test(line));
     expect(rows.length).toBeGreaterThanOrEqual(5);
@@ -83,6 +97,23 @@ describe('stdio e2e', () => {
           expect(Object.keys(props)).toContain(param.split(':')[0]);
         }
       }
+    }
+  }, 30000);
+
+  // haiku did worse on large edits with a tool loaded up front, so that is opt-in
+  test('loads no tool up front unless TIPTAP_ALWAYS_LOAD is on', async () => {
+    const plain = await connect({});
+    try {
+      const { tools } = await plain.listTools();
+      expect(tools.filter((t) => t._meta?.['anthropic/alwaysLoad'])).toEqual([]);
+      const sequence = tools.find((t) => t.name === 'execute_sequence');
+      expect(sequence?.description).not.toContain('no ToolSearch');
+      // the measured text: it says how to reach the tools, and which one does what
+      expect(plain.getInstructions()).toContain('load these tools with ToolSearch');
+      expect(plain.getInstructions()).toContain('-> clipboard');
+      expect(plain.getInstructions()?.length).toBeLessThanOrEqual(1000);
+    } finally {
+      await plain.close();
     }
   }, 30000);
 
