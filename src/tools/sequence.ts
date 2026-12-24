@@ -47,7 +47,7 @@ const inputSchema = z.object({
         expect: z
           .object({
             rev: z.number().int().optional(),
-            text: z.string().optional().describe('whole-document includes check, not range-scoped')
+            text: z.string().optional().describe('checks whole doc includes it')
           })
           .strict()
           .optional()
@@ -57,8 +57,8 @@ const inputSchema = z.object({
   mode: z
     .enum(['sequential', 'mapped'])
     .optional()
-    .describe('mapped: every line/column in ALL steps refers to the document as of this call'),
-  atomic: z.boolean().optional().describe('Roll back everything if a step fails')
+    .describe("mapped: all steps' line/column refer to doc as of call"),
+  atomic: z.boolean().optional().describe('roll back all if a step fails')
 });
 type Args = Omit<z.infer<typeof inputSchema>, 'operations' | 'mode' | 'atomic'> & {
   operations: Step[];
@@ -333,9 +333,9 @@ const PARAMS: ParamTable = {
 
 export const sequenceTool = {
   name: 'execute_sequence',
-  description: `Run several edits in one call instead of many.
+  description: `Several edits in one call.
 Runs in order: operations: [{tool, operation, params, expect?}].
-Default mode aborts on first error (may leave partial edits, except in auto-saved files; history.undo). mode "mapped": ALL line/column coordinates refer to the document as of the call, so no offset arithmetic (e.g. delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls everything back).`,
+Default mode stops at first error (earlier steps stay unless file auto-saved; history.undo). mode "mapped": all line/column refer to doc as of call, no offset math (delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls back all).`,
 
   inputSchema,
 

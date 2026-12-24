@@ -187,14 +187,14 @@ const inputSchema = z.object({
     'list_checkpoints',
     'diff'
   ]),
-  name: z.string().optional().describe('Checkpoint name (checkpoint, revert, diff)')
+  name: z.string().optional().describe('checkpoint/revert/diff')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const historyTool = {
   name: 'history',
-  description: `Undo, redo and checkpoints for edits.
-checkpoint: max 20 per document, same name overwrites. revert: one undoable step. diff: checkpoint vs current text.`,
+  description: `Undo, redo, checkpoints.
+checkpoint: max 20 per doc, same name overwrites. revert: one undoable step. diff: checkpoint vs now.`,
 
   inputSchema,
   params: PARAMS,

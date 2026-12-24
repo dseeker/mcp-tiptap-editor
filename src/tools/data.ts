@@ -664,7 +664,7 @@ export const dataTool = {
   name: 'data',
   description: `Edit existing markdown tables and task lists by row, column or item text.
 Target: nth (default 1) [within heading path] or line.
-table_get{maxRows}; set_cell{row,col,value}; add_row{values:[..]|{col:v},at}; delete_row{row}; sort_by{col,desc,numeric}. col=index|header name.
+table_get{maxRows}; set_cell{row,col,value}; add_row{values:[..]|{col:v},at}; delete_row{row}; sort_by{col,desc,numeric}. col=index|header.
 list_add_item{text,after:item text|at,task}; list_toggle_task{item|text}; list_sort{desc}.`,
 
   inputSchema,

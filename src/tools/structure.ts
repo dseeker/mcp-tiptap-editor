@@ -214,16 +214,16 @@ const inputSchema = z.object({
   // Operation-specific parameters (all optional)
   insertLine: z.number().optional(),
   levels: z.array(z.number()).optional(),
-  autofix: z.boolean().optional().describe('validate: apply safe mechanical fixes'),
+  autofix: z.boolean().optional().describe('validate: apply safe fixes'),
   title: z.string().optional().describe('default "## Table of Contents"')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const structureTool = {
   name: 'structure',
-  description: `Create or refresh a table of contents, validate, extract links and code. Do not type a TOC by hand.
-update_toc{levels}; insertLine only for a new TOC.
-Read-only except update_toc, validate autofix:true and auto_format_code.`,
+  description: `Make or refresh table of contents, validate, extract links/code. Don't type a TOC by hand.
+update_toc{levels}; insertLine only for new TOC.
+Read-only except update_toc, validate autofix:true, auto_format_code.`,
 
   inputSchema,
   params: PARAMS,

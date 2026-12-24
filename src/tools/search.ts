@@ -36,7 +36,7 @@ const PARAMS: ParamTable = {
 };
 
 const inputSchema = z.object({
-  documentId: z.string().optional().describe('optional for find_text with allDocuments'),
+  documentId: z.string().optional().describe('optional with allDocuments'),
   operation: z.enum([
     'find_text',
     'find_heading',
@@ -46,19 +46,16 @@ const inputSchema = z.object({
   ]),
 
   // Operation-specific parameters (all optional)
-  searchText: z.string().optional().describe('Text to search for'),
+  searchText: z.string().optional(),
   caseSensitive: z.boolean().optional().describe('default false'),
-  regex: z
-    .boolean()
-    .optional()
-    .describe(`find_text: treat searchText as a regex (max ${MAX_PATTERN_LENGTH} chars)`),
-  allDocuments: z.boolean().optional().describe('find_text: search every open document'),
+  regex: z.boolean().optional().describe(`find_text: regex (max ${MAX_PATTERN_LENGTH} chars)`),
+  allDocuments: z.boolean().optional().describe('find_text: all open docs'),
   maxResults: z
     .number()
     .int()
     .min(1)
     .optional()
-    .describe(`find_text: max matches listed (default ${DEFAULT_MAX_RESULTS})`),
+    .describe(`find_text: default ${DEFAULT_MAX_RESULTS}`),
   text: z.string().optional(),
   level: z.number().min(1).max(6).optional(),
   format: z
@@ -264,9 +261,9 @@ function requireDocumentId(args: Args): string {
 
 export const searchTool = {
   name: 'search',
-  description: `Locate text or headings to edit, and format or delete the matches.
-find_text: output "<docId> L<line>:C<col> [Section] ctx «match» ctx"; documentId optional with allDocuments:true.
-get_changes: line numbers modified since create/load (prefer document.changes with sinceRev).`,
+  description: `Locate text/headings to edit; format or delete matches.
+find_text: "<docId> L<line>:C<col> [Section] ctx «match» ctx"; allDocuments:true needs no documentId.
+get_changes: lines changed since create/load (prefer document.changes sinceRev).`,
 
   inputSchema,
   params: PARAMS,

@@ -195,9 +195,9 @@ function pasteText(args: Args): string {
 
 export const clipboardTool = {
   name: 'clipboard',
-  description: `Copy or cut existing text and place it elsewhere in one call, instead of typing it again.
-copy_text/cut_text: source is startLine+endLine, find (quoted start) + through (quoted end), or range. Destination is into (one or several headings, at their start or end) or after (quoted text); in another file with toDocumentId (new file ok; alone: at its end). Blank lines and spaces around it are handled. Without destination: kept for paste_text, same destinations or position.
-A whole section: use the section tool; *_block needs several calls.`,
+  description: `Copy/cut existing text and place it elsewhere in one call, without retyping.
+copy_text/cut_text: source startLine+endLine, find (quoted start) + through (quoted end), or range. Destination: into (heading(s), start or end) or after (quoted text); other file via toDocumentId (new ok; alone: at its end). Spacing handled. No destination: kept for paste_text (same destinations, or position).
+Whole section: use section tool; *_block needs several calls.`,
 
   inputSchema,
   params: PARAMS,

@@ -727,7 +727,7 @@ const inputSchema = z.object({
   documentId: z
     .string()
     .optional()
-    .describe('Document id you choose (load_from_file: defaults to the file name; not for list)'),
+    .describe('your id (load_from_file: default file name; not for list)'),
   operation: z.enum([
     'create',
     'set_content',
@@ -749,22 +749,19 @@ const inputSchema = z.object({
   filePath: z
     .string()
     .optional()
-    .describe('load/save path; must be inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
-  overwrite: z.boolean().optional().describe('save_to_file: replace an existing file '),
-  force: z
-    .boolean()
-    .optional()
-    .describe('save_to_file: skip the changed-on-disk check for files loaded earlier'),
+    .describe('load/save path; inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
+  overwrite: z.boolean().optional().describe('save_to_file: replace existing file'),
+  force: z.boolean().optional().describe('save_to_file: skip changed-on-disk check'),
   format: z
     .enum(['text', 'html', 'json'])
     .optional()
     .describe('text|html|json (create: text|html only)'),
-  startLine: z.number().int().optional().describe('read: first line (1-indexed)'),
+  startLine: z.number().int().optional().describe('read: first line (1-based)'),
   endLine: z.number().int().optional().describe('read: last line (inclusive)'),
-  heading: z.string().optional().describe('read: heading path; line params are relative'),
+  heading: z.string().optional().describe('read: heading path; lines relative'),
   maxTokens: z.number().int().positive().optional().describe('read: token budget (default 2000)'),
-  cursor: z.number().int().optional().describe('read: next start line from a truncated read'),
-  sinceRev: z.number().int().optional().describe('changes: revision to diff against'),
+  cursor: z.number().int().optional().describe('read: from truncated read'),
+  sinceRev: z.number().int().optional().describe('changes: base revision'),
   sourceDocId: z.string().optional(),
   targetDocId: z.string().optional(),
   patch: z
@@ -787,7 +784,7 @@ const inputSchema = z.object({
         .strict()
     ])
     .optional()
-    .describe('apply_patch: unified diff string (applied by context) or {operations}'),
+    .describe('apply_patch: unified diff or {operations}'),
   dryRun: z.boolean().optional().describe('apply_patch: validate only')
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
@@ -957,13 +954,13 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 
 export const documentTool = {
   name: 'document',
-  description: `Open, read and save files to edit. create is for scratch or target documents, not for drafting.
-Loaded/saved files auto-save on edit and reload if changed (TIPTAP_AUTOSAVE=off).
-load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json files under the allowed roots (list = open docs).
-save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/.
-read: windowed "L<n>: text" output, prefer for large docs; page with cursor from "[truncated; next cursor=N]".
-changes: sinceRev from a [rev N] footer; docs up to 1 MiB.
-apply_patch: unified diff (matched by context, atomic) or {operations}.`,
+  description: `Open, read, save files to edit. create: scratch/target docs, not drafting.
+Loaded/saved files auto-save on edit, reload if changed (TIPTAP_AUTOSAVE=off).
+load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json under allowed roots (list = open docs).
+save_to_file: those extensions only (TIPTAP_ALLOWED_EXTENSIONS adds), never .git/.
+read: "L<n>: text" window, best for large docs; page with cursor from "[truncated; next cursor=N]".
+changes: sinceRev from [rev N] footer; docs up to 1 MiB.
+apply_patch: unified diff (context match, atomic) or {operations}.`,
 
   inputSchema,
   params: PARAMS,

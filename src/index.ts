@@ -17,16 +17,16 @@ const saving =
 // scripts/eval/rc (default arm, --variant v230 is the earlier text) before rewording it.
 const instructions = `Edit existing .md and .txt files by reference, without sending their text.
 Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section or passage, replace a word inside one section, make several edits, or change a table, list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python.
-If the request names the heading, edit straight away: no outline first.
+Request names the heading: edit now, no outline first.
 rename, move, copy, delete a section, also into a new file; join/split -> section
 quote, capitals, numbered list -> format
-copy/move text that is no section, to one or many places -> clipboard
+copy/move non-section text, one or many places -> clipboard
 table, list, task -> data
 table of contents -> structure
 word in one section -> edit
 several edits -> one execute_sequence
 documentId is the file path; ${saving}.
-Never retype text a file has. Not for drafting or rewording: write new files and prose with your own tools. One-line fix or added line: built-in edit.`;
+Never retype text a file has. Not for drafting/rewording: own tools for new files and prose. One-line fix or added line: built-in edit.`;
 
 const usage = `mcp-tiptap-editor ${packageJson.version}
 MCP server (STDIO) for editing markdown and text files by reference. An MCP client starts it; see

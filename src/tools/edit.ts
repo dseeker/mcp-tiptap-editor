@@ -160,7 +160,7 @@ const inputSchema = z.object({
   // Operation-specific parameters (all optional)
   position: PositionSchema.optional(),
   range: RangeSchema.optional(),
-  text: z.string().optional().describe('insert_text/replace_range/insert_before/insert_after text'),
+  text: z.string().optional().describe('insert_*/replace_range text'),
   searchText: z.string().optional(),
   replaceText: z.string().optional(),
   caseSensitive: z.boolean().optional().describe('default true'),
@@ -170,21 +170,16 @@ const inputSchema = z.object({
   line: z
     .number()
     .optional()
-    .describe(
-      'insert_lines: insert before this line (lineCount+1 appends); no blank separators added'
-    ),
+    .describe('insert_lines: before this line (lineCount+1 appends); adds no blank lines'),
   find: z.string().optional().describe('literal anchor text'),
   with: z.string().optional().describe('replace_unique: new text'),
-  occurrence: z.number().optional().describe('1-based match when several'),
-  within: z
-    .string()
-    .optional()
-    .describe("replace_unique/insert_*/bulk: heading or 'Parent > Child' path to search in"),
-  targetLine: z.number().optional().describe('move_lines: before this original line'),
+  occurrence: z.number().optional().describe('1-based, if several matches'),
+  within: z.string().optional().describe("search scope: heading or 'Parent > Child'"),
+  targetLine: z.number().optional().describe('move_lines: before original line'),
   toDocumentId: z.string().optional(),
   copy: z.boolean().optional(),
   pattern: z.string().optional().describe('bulk: text/regex (single-line)'),
-  replacement: z.string().optional().describe('bulk: replacement; regex allows $1'),
+  replacement: z.string().optional().describe('bulk: new text; regex allows $1'),
   regex: z.boolean().optional(),
   dryRun: z.boolean().optional().describe('bulk: default true'),
   token: z.string().optional(),
@@ -213,14 +208,14 @@ const editError = (operation: string, error: unknown) =>
 
 export const editTool = {
   name: 'edit',
-  description: `Change text that already exists, by quoted anchor or line range. Not for drafting.
-Positions are line:column (1-indexed, UTF-16 columns).
-replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
-bulk: find/replace, matches case; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
+  description: `Change existing text by quoted anchor or line range. Not for drafting.
+Positions line:column (1-indexed, UTF-16).
+replace_unique/insert_before/insert_after: literal match; 0 or several matches error with candidates unless occurrence.
+bulk: find/replace, case-sensitive; dryRun (default) returns token for bulk_commit, refused if doc changed.
 replace_all: searchText/replaceText.
 move_lines: toDocumentId (new file ok), copy.
 e.g. {operation:"replace_unique",find:"teh",with:"the",within:"Intro",expect:{rev:7}}
-Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,
+Edits end [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} next; don't re-read to verify.`,
 
   inputSchema,
   params: PARAMS,

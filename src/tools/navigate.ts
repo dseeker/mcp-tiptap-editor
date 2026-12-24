@@ -84,7 +84,7 @@ const inputSchema = z.object({
   range: RangeSchema.optional(),
   selector: z.string().optional().describe('select: kind[filters]:pseudo'),
   maxResults: z.number().int().positive().optional(),
-  maxDepth: z.number().min(1).max(6).optional().describe('Deepest heading level for outline'),
+  maxDepth: z.number().min(1).max(6).optional().describe('outline: deepest level'),
   rangeLevel: z.enum(['word', 'sentence', 'paragraph']).optional(),
   hashes: z.boolean().optional()
 });
@@ -297,11 +297,10 @@ function blockAt(documentId: string, line: number, level?: number): string {
 
 export const navigateTool = {
   name: 'navigate',
-  description: `Map an existing document: outline, blocks, neighbours; move a block.
-Read-only except move_block.
+  description: `Map existing doc: outline, blocks, neighbours; move block. Read-only except move_block.
 expand_selection: grow range to word|sentence|paragraph (rangeLevel).
-outline: heading map (line, level, words); hashes:true shows changed sections.
-select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
+outline: headings (line, level, words); hashes:true shows changed sections.
+select: e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
 
   inputSchema,
   params: PARAMS,

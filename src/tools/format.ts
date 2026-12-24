@@ -196,8 +196,8 @@ const inputSchema = z.object({
   fromLevel: z.number().min(1).max(6).optional(),
   toLevel: z.number().min(1).max(6).optional(),
   line: z.number().optional(),
-  within: z.string().optional().describe('heading path; without block: its only block or list'),
-  block: z.number().optional().describe('1 = first below the heading'),
+  within: z.string().optional().describe('heading path; no block: its only block/list'),
+  block: z.number().optional().describe('1 = first below heading'),
   toBlock: z.number().optional(),
   descending: z.boolean().optional()
 });
@@ -205,9 +205,9 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 
 export const formatTool = {
   name: 'format',
-  description: `Transform existing text in place: case, lists, quotes, sort, whitespace. Never read or retype the text for it: name the heading (within) and the block below it (block, toBlock; blocks are separated by blank lines).
+  description: `Transform existing text in place: case, lists, quotes, sort, whitespace. Don't read or retype it: name heading (within) and block below it (block, toBlock; blocks split by blank lines).
 e.g. {operation:"wrap_quote",within:"Setup",block:2,toBlock:4}
-Or startLine/endLine; case ops also range. normalize_whitespace, trim_trailing, ensure_newline act on the whole document.`,
+Or startLine/endLine; case ops also range. normalize_whitespace, trim_trailing, ensure_newline: whole doc.`,
 
   inputSchema,
   params: PARAMS,
