@@ -9,52 +9,26 @@ import { UserError } from 'fastmcp';
 import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 
-// Import all grouped tools for execution
-import {
-  documentTool,
-  autosaveEnabled,
-  captureFileState,
-  boundPath,
-  isBoundTarget
-} from './document.js';
-import { clipboardTool } from './clipboard.js';
-import { historyTool } from './history.js';
+import { autosaveEnabled, captureFileState, boundPath, isBoundTarget } from './document.js';
 import { editTool } from './edit.js';
-import { searchTool } from './search.js';
-import { navigateTool } from './navigate.js';
-import { structureTool } from './structure.js';
-import { formatTool } from './format.js';
-import { sectionTool } from './section.js';
 import { expectFailed } from './rev-history.js';
-import { dataTool } from './data.js';
 import { checkParams, unusedParams, RolledBackError, type ParamTable } from './validate.js';
+import { operationTools, coordsOf, isMutating, type Kind } from './registry.js';
 
-// Map of tool groups
 interface ToolGroup {
   inputSchema: z.AnyZodObject;
   params: ParamTable;
   handler: (args: never) => Promise<{ content: Array<{ text: string }> }>;
 }
 
-const toolGroups: Record<string, ToolGroup> = {
-  document: documentTool,
-  clipboard: clipboardTool,
-  history: historyTool,
-  edit: editTool,
-  search: searchTool,
-  navigate: navigateTool,
-  structure: structureTool,
-  format: formatTool,
-  section: sectionTool,
-  data: dataTool
-};
+const toolGroups: Record<string, ToolGroup> = operationTools;
 
 /** Clients show the tools as mcp__<server>__<tool>; a step may name them that way */
 const shortName = (tool: unknown): unknown =>
   typeof tool === 'string' ? tool.replace(/^mcp__.+__/, '') : tool;
 
 /** Still a plain enum to clients and tools/list; only parsing also takes the client's name */
-const toolName = z.enum(Object.keys(toolGroups) as [string, ...string[]]);
+const toolName = z.enum(Object.keys(operationTools) as [string, ...string[]]);
 const parseToolName = toolName._parse.bind(toolName);
 toolName._parse = (input) => {
   input.data = shortName(input.data);
@@ -101,67 +75,6 @@ interface Step {
 type Params = Record<string, unknown>;
 type Pos = { line: number; column: number };
 type Expect = { rev?: number; text?: string };
-
-/**
- * Coordinate params per operation, original-document based in mapped mode.
- * Bias (prosemirror assoc): insert points and range starts use 1 and range ends use -1, so text another
- * step inserts at a range boundary stays outside the range, and inserts at the same point keep step order.
- * (A start with assoc -1 would pull a neighbour's insertion into the range.)
- * pos: line:column insert point; range: {from,to}; start/end/insert: line numbers.
- */
-type Kind = 'pos' | 'range' | 'start' | 'end' | 'insert';
-const LINES = { startLine: 'start', endLine: 'end' } as const;
-const COORDS: Record<string, Record<string, Kind>> = {
-  'edit.insert_text': { position: 'pos' },
-  'edit.delete_range': { range: 'range' },
-  'edit.replace_range': { range: 'range' },
-  'edit.get_text_range': { range: 'range' },
-  'edit.get_lines': LINES,
-  'edit.insert_lines': { line: 'insert' },
-  'edit.delete_lines': LINES,
-  'edit.move_lines': { ...LINES, targetLine: 'insert' },
-  'clipboard.cut_text': { range: 'range', ...LINES },
-  'clipboard.copy_text': { range: 'range', ...LINES },
-  'clipboard.paste_text': { position: 'pos' },
-  'clipboard.paste_block': { line: 'insert' },
-  'format.apply_style': { range: 'range' },
-  'format.apply_heading': { line: 'start' },
-  'format.indent': LINES,
-  'format.dedent': LINES,
-  'format.to_list': LINES,
-  'format.toggle_list_type': LINES,
-  'format.wrap_quote': LINES,
-  'format.extract_quote': LINES,
-  'format.sort_lines': LINES,
-  'format.deduplicate_lines': LINES,
-  'format.toggle_comment': LINES,
-  'format.uppercase': { range: 'range', ...LINES },
-  'format.lowercase': { range: 'range', ...LINES },
-  'format.titlecase': { range: 'range', ...LINES },
-  'format.camelcase': { range: 'range', ...LINES },
-  'format.snakecase': { range: 'range', ...LINES },
-  'format.kebabcase': { range: 'range', ...LINES },
-  'format.slugify': { range: 'range', ...LINES },
-  'format.reverse': { range: 'range', ...LINES },
-  'navigate.get_next': { fromLine: 'start' },
-  'navigate.get_previous': { fromLine: 'start' },
-  'navigate.get_parent': { fromLine: 'start' },
-  'navigate.get_siblings': { fromLine: 'start' },
-  'navigate.get_boundaries': { startLine: 'start' },
-  'navigate.select_paragraph': { line: 'start' },
-  'navigate.select_word': { position: 'pos' },
-  'navigate.expand_selection': { range: 'range' },
-  'navigate.move_block': { targetLine: 'insert' },
-  'structure.update_toc': { insertLine: 'insert' },
-  'data.table_get': { line: 'start' },
-  'data.set_cell': { line: 'start' },
-  'data.add_row': { line: 'start' },
-  'data.delete_row': { line: 'start' },
-  'data.sort_by': { line: 'start' },
-  'data.list_add_item': { line: 'start' },
-  'data.list_toggle_task': { line: 'start' },
-  'data.list_sort': { line: 'start' }
-};
 
 const LINE_PARAMS = ['line', 'startLine', 'endLine', 'targetLine', 'insertLine', 'fromLine'];
 const COORD_PARAMS = [...LINE_PARAMS, 'position', 'range'];
@@ -226,7 +139,7 @@ function paramsProblem(documentId: string, step: Step): string | null {
 function mappingProblem({ tool, operation, params = {} }: Step): string | null {
   const key = `${tool}.${operation}`;
   const patchLines = key === 'document.apply_patch' && typeof params.patch === 'object';
-  const unmappable = !COORDS[key] && COORD_PARAMS.some((name) => params[name] !== undefined);
+  const unmappable = !coordsOf(key) && COORD_PARAMS.some((name) => params[name] !== undefined);
   return patchLines || unmappable ? `mapped mode cannot map the line numbers of ${key}` : null;
 }
 
@@ -305,7 +218,7 @@ function mapCoord(documentId: string, kind: Kind, value: unknown): unknown {
 
 /** Rewrites original-document coordinates to the current document; returns null when op is unmapped */
 function mapParams(documentId: string, key: string, params: Params, step: number): Params | null {
-  let table = COORDS[key];
+  let table = coordsOf(key);
   if (!table) return null;
   // a line of another document is not part of this one's mapping
   if ((params.toDocumentId ?? documentId) !== documentId) {
@@ -346,60 +259,6 @@ function checkStepExpect(documentId: string, expect: Expect | undefined, step: n
 }
 
 const READ_OPS = /^(get_|extract_)/;
-
-/** Operations that edit the document; `format` is left out because all of its operations do */
-const MUTATING_OPS: Record<string, readonly string[]> = {
-  document: ['create', 'set_content', 'load_from_file', 'delete'],
-  edit: [
-    'insert_text',
-    'delete_range',
-    'replace_range',
-    'replace_all',
-    'insert_lines',
-    'delete_lines',
-    'move_lines',
-    'replace_unique',
-    'insert_before',
-    'insert_after',
-    'bulk_commit'
-  ],
-  clipboard: ['cut_text', 'paste_text', 'cut_block', 'paste_block'],
-  history: ['undo', 'redo', 'revert'],
-  search: ['format_matches', 'delete_matches'],
-  navigate: ['move_block'],
-  structure: ['auto_format_code', 'update_toc'],
-  section: ['replace_body', 'delete', 'move', 'swap', 'rename', 'concat'],
-  data: [
-    'set_cell',
-    'add_row',
-    'delete_row',
-    'sort_by',
-    'list_add_item',
-    'list_toggle_task',
-    'list_sort'
-  ]
-};
-
-function isMutating(documentId: string, { tool, operation, params = {} }: Step): boolean {
-  switch (`${tool}.${operation}`) {
-    case 'edit.bulk':
-      return params.dryRun === false;
-    case 'document.apply_patch':
-      return params.dryRun !== true;
-    case 'structure.validate':
-      return params.autofix === true;
-    case 'edit.move_lines':
-      return !params.copy || (params.toDocumentId ?? documentId) === documentId;
-    case 'clipboard.copy_text': {
-      const placed = params.into ?? params.after;
-      return placed != null && (params.toDocumentId ?? documentId) === documentId;
-    }
-    case 'section.duplicate':
-      return !params.toDocumentId || params.toDocumentId === documentId;
-    default:
-      return tool === 'format' || (MUTATING_OPS[tool]?.includes(operation) ?? false);
-  }
-}
 
 /** 1-based bulk_commit step that follows an edit, which always makes its token stale; 0 if none */
 function staleCommitStep(documentId: string, steps: Step[]): number {
