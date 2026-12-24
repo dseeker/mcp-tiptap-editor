@@ -13,6 +13,8 @@
   "scripts": {
     "build": "bun build ./src/index.ts --outdir dist --target node --external sury --external effect --external @valibot/to-json-schema --minify && shx chmod +x dist/index.js",
     "test": "bun test",
+    "test:node": "node --test src/test/node/golden.mjs",
+    "pack:check": "node scripts/eval/pack-check.mjs",
     "test:watch": "bun test --watch",
     "test:coverage": "bun test --coverage",
     "lint": "eslint .",
