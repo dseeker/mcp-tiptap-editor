@@ -24,6 +24,16 @@ const toolsWith = (operation: string): string[] =>
 const SEARCHED = ['find', 'pattern', 'query', 'searchText'];
 const given = (params: Params, names: string[]) => names.some((name) => params[name] != null);
 
+/**
+ * Words and numbers that say where an item stands, not what it says. As text they would match an item
+ * that only happens to hold them ("2." in "release 2.0", "last" in "elastic").
+ */
+const POSITION =
+  /^(?:[\d\s#.,:;()[\]+-]|(?<=\d)(?:st|nd|rd|th)|\b(?:the|item|entry|task|number|no|nr|line|row|index|bullet|checkbox|of|to|end|first|second|third|fourth|fifth|last|next|previous|final|top|bottom|one|two|three|four|five|all|and)\b)*$/i;
+
+/** Not moved to the tool that has it: it replaces the whole document, and a section may be meant */
+const NEVER_MOVED = ['set_content'];
+
 function operationAlias({ tool, operation, params }: Call): string {
   // named lines are copied by copy_text, whatever the call was named
   const lines = params.startLine != null && params.endLine != null && params.headingText == null;
@@ -48,8 +58,8 @@ function paramAliases(call: string, params: Params): Params {
     // not `text`: the tool has that param for find_heading, so here it is refused
     for (const name of ['find', 'pattern', 'query']) rename(out, name, 'searchText');
   }
-  // an item number is a number: words can only be the item's text
-  const words = typeof out.item === 'string' && !/^\s*\d*\s*$/.test(out.item);
+  // an item number is a number: words that name no position can only be the item's text
+  const words = typeof out.item === 'string' && !POSITION.test(out.item);
   if (call === 'data.list_toggle_task' && words) rename(out, 'item', 'text');
   return out;
 }
@@ -57,7 +67,7 @@ function paramAliases(call: string, params: Params): Params {
 function canonical({ tool, operation, params }: Call): Call {
   const owners = toolsWith(operation);
   // an operation that only one tool has can only be that one
-  const owner = owners.length === 1 ? owners[0] : tool;
+  const owner = owners.length === 1 && !NEVER_MOVED.includes(operation) ? owners[0] : tool;
   const call = { tool: owner, operation, params };
   const name = operationAlias(call);
   return { tool: owner, operation: name, params: paramAliases(`${owner}.${name}`, params) };
@@ -119,8 +129,16 @@ export function canonicalArgs(tool: string, args: unknown): unknown {
   };
 }
 
+/** Names that more or less than a section can be meant by: the hint says what each call takes away */
+const SCOPED: Record<string, string> = {
+  set_content:
+    'document set_content replaces the whole document; for one section use section replace_body',
+  delete: 'section delete {path} removes a section; document delete closes the whole document'
+};
+
 /** What to call instead of an operation the tool does not have */
 export function operationHint(tool: string, operation: string): string {
+  if (has(SCOPED, operation) && !toolsWith(operation).includes(tool)) return SCOPED[operation];
   if (tool === 'search' && (operation === 'find' || operation === 'text')) {
     return 'for text call find_text {searchText}, for headings find_heading {text}';
   }

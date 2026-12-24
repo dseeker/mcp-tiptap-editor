@@ -88,7 +88,7 @@ function partOfPath(toc: Heading[], path: string): string {
   for (let n = parts.length - 1; n > 0; n--) {
     const start = parts.slice(0, n).join(' > ');
     if (matchPath(toc, start, false).length !== 1) continue;
-    return `no heading "${parts[n]}" under "${start}" (a path names headings only): use "${start}"`;
+    return `"${start}" has no heading "${parts[n]}" under it (a path names headings only); for within use "${start}"`;
   }
   return '';
 }
@@ -103,9 +103,9 @@ export function findHeadingIndex(
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) {
     const stop = partOfPath(toc, path);
-    const near = stop || nearestHeadings(toc, path);
-    const label = stop ? '' : '\nNearest headings:';
-    throw new UserError(`heading not found: "${path}"${near ? `${label}\n${near}` : ''}`);
+    const near = nearestHeadings(toc, path);
+    const lines = [`heading not found: "${path}"`, stop, near && `Nearest headings:\n${near}`];
+    throw new UserError(lines.filter(Boolean).join('\n'));
   }
   const shown = hits.slice(0, LISTED);
   const lines = shown.map((i) => toc[i].line).join(', ');

@@ -19,6 +19,10 @@ function correction(call: string, unused: string[]): string {
   if (ANCHORED.includes(call) && unused.includes('caseSensitive')) {
     return '; it always matches case: drop caseSensitive';
   }
+  // without this the next try drops the scope and changes the whole document
+  if (call === 'edit.replace_all' && (unused.includes('within') || unused.includes('path'))) {
+    return '; it replaces in the whole document: for one section use edit bulk with within';
+  }
   if (call === 'search.find_text' && unused.includes('text')) return '; send text as searchText';
   if (call === 'search.find_text' && unused.includes('within')) {
     return '; it searches the whole document: drop within';

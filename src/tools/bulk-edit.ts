@@ -289,7 +289,7 @@ export function bulkCommit(documentId: string, token: string, sectionBounds: Bou
   if (isStale(entry)) {
     previews.delete(token);
     throw new UserError(
-      `document changed since preview; nothing applied. Redo in one call: edit bulk ${again(entry.spec)}`
+      `document changed since preview; nothing applied. Redo in one call, on every match as the text is now: edit bulk ${again(entry.spec)}`
     );
   }
   const hits = scan(documentId, entry.spec, sectionBounds);

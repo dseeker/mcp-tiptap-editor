@@ -206,7 +206,72 @@ describe('a replace that cannot go ahead says how to make it', () => {
     const token = preview.split('token: ')[1].split('\n')[0];
     await call('edit', { operation: 'replace_unique', find: 'Ten.', with: '10.' });
     await expect(call('edit', { operation: 'bulk_commit', token })).rejects.toThrow(
-      'edit bulk {"pattern":"algorithm","replacement":"heuristic","within":"Chapter 1","dryRun":false}'
+      'on every match as the text is now: edit bulk {"pattern":"algorithm","replacement":"heuristic","within":"Chapter 1","dryRun":false}'
     );
+  });
+});
+
+describe('a guess never widens what a call changes', () => {
+  test.each(['2.', 'last', 'the second one', 'line 5', '3rd item', 'item 2 of 3'])(
+    'a position is not taken as item text: %s',
+    async (item) => {
+      const doc = '- [ ] release 2.0 line 5\n- [ ] one more elastic second\n- [ ] 3rd item 2 of 3';
+      tiptapClient.createDocument(ID, doc);
+      await expect(step('data', 'list_toggle_task', { item })).rejects.toThrow('item');
+      expect(lines().join('\n')).toBe(doc);
+    }
+  );
+
+  test.each(['section', 'edit'])('set_content under %s is not moved', async (tool) => {
+    setup();
+    const error = step(tool, 'set_content', { content: 'New body.' });
+    await expect(error).rejects.toThrow('section replace_body');
+    await expect(call(tool, { operation: 'set_content', content: 'x' })).rejects.toThrow(
+      'replaces the whole document'
+    );
+    expect(lines().join('\n')).toBe(DOC);
+  });
+
+  test('delete under another tool says what each delete removes', async () => {
+    setup();
+    await expect(call('edit', { operation: 'delete', path: 'Chapter 1' })).rejects.toThrow(
+      'document delete closes the whole document'
+    );
+  });
+
+  test('replace_all with a scope says how to keep the scope', async () => {
+    setup();
+    const params = { searchText: 'a', replaceText: 'b', path: 'Chapter 1' };
+    await expect(step('section', 'replace_all', params)).rejects.toThrow('edit bulk with within');
+    expect(lines().join('\n')).toBe(DOC);
+  });
+
+  test('a path below a heading offers its parent for within only', async () => {
+    setup();
+    const error = step('section', 'delete', { path: 'Chapter 1 > code' });
+    await expect(error).rejects.toThrow('for within use "Chapter 1"');
+    await expect(error).rejects.toThrow('Nearest headings:');
+    expect(lines().join('\n')).toBe(DOC);
+  });
+});
+
+describe('an insert at the heading line that within names', () => {
+  test.each([
+    ['insert_after', '## Chapter 1', 'Reviewed.', 'start text with a line break'],
+    ['insert_after', 'Chapter 1', ' (draft)', 'start text with a line break'],
+    ['insert_before', '## Chapter 1', 'Reviewed.', 'end text with a line break']
+  ])('%s %s is refused if the text would join the heading', async (operation, find, text, hint) => {
+    setup();
+    const params = { find, text, within: 'Chapter 1' };
+    await expect(step('edit', operation, params)).rejects.toThrow(hint);
+    expect(lines().join('\n')).toBe(DOC);
+  });
+
+  test('after a setext title it would split the underline off', async () => {
+    const doc = 'Title\n=====\n\nBody.';
+    tiptapClient.createDocument(ID, doc);
+    const params = { find: 'Title', text: '\nNote.', within: 'Title' };
+    await expect(step('edit', 'insert_after', params)).rejects.toThrow('insert_lines {line: 3}');
+    expect(lines().join('\n')).toBe(doc);
   });
 });

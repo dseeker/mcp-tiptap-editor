@@ -10,8 +10,11 @@ export type Anchor = {
   within?: string;
   /** also take everything up to the next match of this text */
   through?: string;
-  /** an insert may name the heading of `within` itself, which the section body leaves out */
-  headingLine?: 'insert_before' | 'insert_after';
+  /**
+   * The text of an insert, which may name the heading of `within` itself: the section body leaves
+   * that line out.
+   */
+  insert?: { side: 'before' | 'after'; text: string };
 };
 
 export function offsetToPosition(text: string, offset: number): Position1 {
@@ -153,6 +156,8 @@ function describeMatches(text: string, hits: number[], length: number): string {
 
 interface HeadingLine {
   line: number;
+  /** the underline of a setext heading is below `line` */
+  endLine: number;
   title: string;
   text: string;
   start: number;
@@ -160,30 +165,45 @@ interface HeadingLine {
 
 function headingLineOf(documentId: string, text: string, within: string): HeadingLine {
   const toc = tiptapClient.getTableOfContents(documentId);
-  const heading = toc[findHeadingIndex(toc, within)];
+  const { line, endLine, text: title } = toc[findHeadingIndex(toc, within)];
   const lines = text.split('\n');
-  const start = lines.slice(0, heading.line - 1).reduce((n, l) => n + l.length + 1, 0);
-  const shown = lines[heading.line - 1].trimEnd();
-  return { line: heading.line, title: heading.text, text: shown, start };
+  const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+  return { line, endLine, title, text: lines[line - 1].trimEnd(), start };
 }
+
+/** An insert goes into the line at the quote: only a line break keeps it off the heading */
+const ownLine = ({ side, text }: NonNullable<Anchor['insert']>): boolean =>
+  side === 'after' ? text.startsWith('\n') : text.endsWith('\n');
 
 /** Offset of `find` if it names the heading line itself and the insert stays off the heading */
 function onHeadingLine(documentId: string, text: string, anchor: Anchor): number[] {
-  const { find, within, headingLine, occurrence = 1 } = anchor;
-  if (!within || !headingLine || occurrence !== 1) return [];
+  const { find, within, insert, occurrence = 1 } = anchor;
+  if (!within || !insert || !ownLine(insert) || occurrence !== 1) return [];
   const heading = headingLineOf(documentId, text, within);
+  const after = insert.side === 'after';
+  // after a setext title would be above its underline
+  if (after && heading.endLine !== heading.line) return [];
   const whole = find === heading.text;
-  const title = headingLine === 'insert_after' && find === heading.title;
-  if (!whole && !(title && heading.text.endsWith(find))) return [];
+  const title = after && find === heading.title && heading.text.endsWith(find);
+  if (!whole && !title) return [];
   return [heading.start + heading.text.lastIndexOf(find)];
 }
 
 /** For a quote that is only in the heading line of `within`, which is not searched */
-function headingNote(documentId: string, text: string, { find, within }: Anchor): string {
+function headingNote(documentId: string, text: string, anchor: Anchor): string {
+  const { find, within, insert } = anchor;
   if (!within) return '';
   const heading = headingLineOf(documentId, text, within);
   if (!heading.text.includes(find)) return '';
-  return `\nwithin searches below its heading; the quote is on the heading line L${heading.line}: drop within`;
+  const where = `\nwithin searches below its heading; the quote is on the heading line L${heading.line}`;
+  if (insert?.side === 'after' && heading.endLine !== heading.line) {
+    return `${where}, a setext heading: use insert_lines {line: ${heading.endLine + 1}}`;
+  }
+  const lineBreak =
+    insert && !ownLine(insert)
+      ? `, and ${insert.side === 'after' ? 'start' : 'end'} text with a line break to keep it off the heading`
+      : '';
+  return `${where}: drop within${lineBreak}`;
 }
 
 function missHint(text: string, find: string, from: number, to: number, scope = text): string {
