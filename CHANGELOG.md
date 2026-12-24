@@ -1,3 +1,25 @@
+# [2.4.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.3.0...v2.4.0) (2026-12-24)
+
+
+### Bug Fixes
+
+* keep list items with line separators and write many changed runs as one step ([a55366f](https://github.com/dseeker/mcp-tiptap-editor/commit/a55366f83e00bdd1889276a73aade8ef42ef9da9))
+* one list item pattern and one line-coordinate validator ([f4ea47b](https://github.com/dseeker/mcp-tiptap-editor/commit/f4ea47ba219a4aed2454b4fdc8ab374b002f8b7c))
+* stop section.move reading as nesting and take navigate.get_block by line ([79fab28](https://github.com/dseeker/mcp-tiptap-editor/commit/79fab2876239f279dd0fc80e00a0f3aecbaed01c))
+* use or report values that were silently ignored ([7c13997](https://github.com/dseeker/mcp-tiptap-editor/commit/7c1399797c483b431976a3a1274fbbb2de2741c1))
+* word server instructions so small models use the tools ([2fe6bc4](https://github.com/dseeker/mcp-tiptap-editor/commit/2fe6bc45aa7526fed3d3764529c143d128952efd))
+
+
+### Features
+
+* declare the execute_sequence tool param as an enum ([4e829f0](https://github.com/dseeker/mcp-tiptap-editor/commit/4e829f08f453249cddc7b17516f1e2f2f237cef9))
+* name list items by text and get small models to use more tools ([f390d04](https://github.com/dseeker/mcp-tiptap-editor/commit/f390d045cd0055c75813a1c2b1f07cfc680a06dd))
+
+
+### Performance Improvements
+
+* keep only the changed lines in undo history ([4097a36](https://github.com/dseeker/mcp-tiptap-editor/commit/4097a3636f5fc12c9f80048152a6335fdfa89905))
+
 # [2.3.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.2.0...v2.3.0) (2026-12-23)
 
 
