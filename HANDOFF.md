@@ -8,12 +8,21 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 ## State
 
-- 2.3.0 is released, published by `release.yml` with trusted publishing.
-- Branch `main-mbi260`. Any push to `main` runs semantic-release.
-- The C3 matrix (large file, arms `base`, `noshell`, `server`, `default`; 13 tasks, 3 runs, 312 runs all exact, $9.57, no save prompt) ran after 2.3.0. Raw rows: `scripts/eval/results/c3-large.json` (gitignored). Tables are in the README.
-  - Server only against `base`/`noshell`, output: move 67%/91% (sonnet) and 32%/80% (haiku) lower; duplicate 87%/91% and 80%/84% lower. Sonnet total $1.08 against $2.26/$2.47, mean output 681 against 1155/1530.
-  - Targets fixed beforehand: all met except copyout against `noshell` with haiku (1531 against 1528 output tokens, a tie).
-  - `default` arm: sonnet used the server in 16 of 39 runs, haiku in 1 of 39. Being chosen in a default install is the open gap.
+- 2.3.0 is released, published by `release.yml` with trusted publishing. 2.4.0 is the release candidate on branch `main-mbi260`, not pushed. Any push to `main` runs semantic-release, which sets the version.
+- In 2.4.0: server instructions reworded for tool search; `data.list_add_item {after}`; undo history keeps changed lines only; one line-coordinate validator; silently ignored values are used or reported; `section.move` no longer reads as nesting; `navigate.get_block` takes `line`; property suite, corpus, node suite and tarball check.
+- C3 matrix on the 2.3.0 server (large file, arms `base`, `noshell`, `server`, `default`; 13 tasks, 3 runs): Sonnet and Haiku 312 runs, $9.57 (`c3-large.json`); Opus 156 runs, $11.70 (`c3-opus.json`); all exact. Raw rows are in `scripts/eval/results/` (gitignored), tables in the README.
+  - Server only against `base`/`noshell`, output: move 67%/91% (sonnet), 76%/90% (opus), 32%/80% (haiku) lower; duplicate 87%/91%, 52%/85%, 80%/84% lower.
+  - Targets fixed beforehand for sonnet and haiku: all met except copyout against `noshell` with haiku (1531 against 1528 output tokens, a tie).
+  - `default` arm, server used: sonnet 16 of 39, opus 6 of 39, haiku 1 of 39.
+- Haiku adoption after the rewording (`default` arm, large file, 66 runs each, all exact; earlier 2.4.0 wording against the final one):
+  - Server used on the 19 structural tasks in 31 of 57 runs before and 48 after; on the 3 over-eager tasks (typo, code, draft) in 0 of 9 both times. Mean cost, structural: $0.0055 to $0.0039, median $0.0030 both; over-eager mean $0.0052 to $0.0062 (3 typo runs rose from $0.0018 to $0.0050 without using the server).
+  - Small file (3 runs): five edits in a row went from unused to used, $0.0034 to $0.0054, output 1618 to 2186.
+  - `edit.bulk` is deliberately not pushed: the shell is as cheap (used in 1 of 3 bulk runs).
+  - Sonnet check, 7 single runs: server used 6 before, 5 after; too few to say anything.
+  - The wording was tuned on these tasks. Not re-measured with sonnet or opus beyond the above.
+- Operation tasks (`ops-*`: history, clipboard, format, several files; 12 tasks, server only, small file, haiku and sonnet, 2 runs): 48 of 48 exact, $0.73, 14 tool errors, all recovered from. After the fixes in 79fab28, crossmove, numbered, quote and concat were rerun: 16 of 16 exact.
+  - No model called a `clipboard` operation, `history` diff/get_history/list_checkpoints or `section.duplicate`/`swap`.
+  - Models still retype short text where a by-reference operation exists (split, concat, copy).
 - Open tasks are below.
 
 ## Layout
@@ -36,7 +45,7 @@ npx tsc --noEmit
 npx eslint .
 bun run format:check
 bun run build && node scripts/eval/smoke.mjs dist/index.js
-bun run test:node && bun run pack:check
+bun run test:node && bun run pack:check   # built server under node; npm tarball
 node scripts/eval/measure-tools-list.mjs   # the e2e cap on tools/list is 21,000 chars
 ```
 
@@ -50,7 +59,7 @@ node scripts/eval/rc/run.mjs '^small-server-haiku-rename$' --list   # free: show
 node scripts/eval/rc/run.mjs '^small-server-haiku-rename$'          # one cell, spends money
 ```
 
-Cell id is `size-arm-model-task` (arms `base`, `noshell`, `server`, `mixed`, `default`); `--runs`, `--jobs`, `--out` (outside the repo). It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the matrices are in `scripts/eval/results/` (gitignored): `c3-large.json` (current, in the README) and `bench-3runs.json` (the earlier one, before 2.2.0). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
+Cell id is `size-arm-model-task` (arms `base`, `noshell`, `server`, `mixed`, `default`); `--runs`, `--jobs`, `--out` (outside the repo). It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the matrices are in `scripts/eval/results/` (gitignored): `c3-large.json` and `c3-opus.json` (in the README) and `bench-3runs.json` (the earlier one, before 2.2.0). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
 
 ## Working rules
 
@@ -116,7 +125,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Phase 2: reshape the surface, keeping every operation
 
-The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,971 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,994 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
 - [ ] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
@@ -137,17 +146,17 @@ The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are d
 
 Lanes L-O run in parallel; 3.5 follows them.
 
-- [ ] **3.1 (lane L) Property suite.** L
+- [x] **3.1 (lane L) Property suite.** L. Done in `src/test/properties/` (fast-check, seeded); runs with `bun test`.
   - Files: new `src/test/properties/*`, `package.json` (fast-check as a dev dependency).
   - Accept: one generator of adversarial documents (LF, CRLF, lone `\r`, BOM, no final newline, front matter, nested lists, tilde and long fences, setext, tables, unicode). For every mutating operation, with a fixed seed: bytes outside the reported range are identical; undo restores the exact bytes; the footer range matches the actual change; line, range and section operations equal a plain-string model of 150 lines or less. Runs under 60 s in CI. Every failure it finds is fixed, with a regression test, before the gate.
 - [x] **3.2 (lane M) Test the artifact that ships.** `src/test/node/golden.mjs` (`bun run test:node`) drives `dist/index.js` under node; `scripts/eval/pack-check.mjs` (`bun run pack:check`) checks the tarball and starts it without `node_modules`. Both run in CI and in `release.yml`.
-- [ ] **3.3 (lane N) Round-trip corpus.** S
+- [x] **3.3 (lane N) Round-trip corpus.** S. Done with our own files, so no licence question; `src/test/corpus.test.ts`.
   - Files: new `src/test/corpus/` (10-15 permissively licensed files, about 300 KB).
   - Accept: open then save is byte-identical for every file; every read-only operation leaves the bytes unchanged.
 - [x] **3.4 (lane O) One line classifier and one coordinate validator.** M
   - Files: `src/tiptap/literal.ts`, `src/tiptap/lists.ts`, `src/tiptap/client.ts`, `src/tools/data.ts`, `src/tools/navigate.ts`, `src/tools/structure.ts`.
   - Accept: the list-item pattern is defined once (today five times); every line or range entry point goes through one validator; a hand-written table of about 100 line-context cases passes. Derived text and headings are cached per immutable document only if this work already touches that code.
-- [ ] **3.5 Re-run the full matrix against the packed tarball.** S, plus model spend
+- [ ] **3.5 Re-run the full matrix against the packed tarball.** S, plus model spend. The matrix above ran on 2.3.0; 2.4.0 changed the instructions.
   - Accept: three runs per cell, all graded correct or explained; cost and calls are no worse than Phase 1 on every large-file task.
 
 **Exit gate:** property suite, node suite, corpus and scale gate are required CI checks and pass; no known data-damage bug is open; the matrix result is recorded.
@@ -181,9 +190,8 @@ MCP roots for confinement; MCP registry listing; Windows and macOS CI; pinned ac
 - Merge and push `main-mbi260` to `main` (this publishes), and branch protection with the required checks.
 - Deprecate 2.0.0 on npm.
 - Approve the model cost of the task 3.5 matrix run.
-- Accept the licences of the vendored corpus files (task 3.3).
 - MCP registry listing (Phase 5).
 
 ## Unverified observations
 
-Seen in earlier transcripts, not re-checked: models missed `data.list_toggle_task`/`list_add_item`; inconsistent error formats.
+Seen in earlier transcripts, not re-checked: inconsistent error formats; Sonnet ops-undo runs cost about $0.064 for 3-4 turns, well above the other operation tasks; cause unknown.
