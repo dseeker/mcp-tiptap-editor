@@ -100,6 +100,9 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 | copy lines into another file (omit `copy` to move) | `edit` | `{ "operation": "move_lines", "startLine": 1, "endLine": 3, "targetLine": 1, "toDocumentId": "excerpt.md", "copy": true }` |
 | copy a passage to several chapters at once (`cut_text` moves it) | `clipboard` | `{ "operation": "copy_text", "find": "First words", "through": "last words.", "into": ["Setup", "Usage"], "at": "start" }` |
 | move part of a line behind other text | `clipboard` | `{ "operation": "cut_text", "find": "One sentence.", "after": "Contact the desk." }` |
+| copy lines into another file from the clipboard tool (new file created) | `clipboard` | `{ "operation": "copy_text", "startLine": 1, "endLine": 3, "toDocumentId": "quotes.md" }` |
+| quote, capitalise or number text without reading it | `format` | `{ "operation": "wrap_quote", "within": "Setup", "block": 1 }` (also `uppercase`, `to_list` with `"listType": "numbered"`) |
+| append other files to this one | `section` | `{ "operation": "concat", "fromDocumentIds": ["part-1.md", "part-2.md"] }` |
 | write one new file per heading | `section` | `{ "operation": "split_by_heading", "level": 2, "toFiles": "part-{n}.md" }` |
 | rename a heading and its `#links` | `section` | `{ "operation": "rename", "path": "Appendix", "newTitle": "Extras" }` |
 | rewrite a section | `section` | `{ "operation": "replace_body", "path": "Extras > Notes", "text": "New text." }` |
@@ -114,9 +117,10 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 - **Prefer headings and quoted text to line numbers.** Lines shift after every edit; anchors do not.
 - **Positions** are 1-indexed `{line, column}`; the `to` of a range is exclusive. `startLine`/`endLine` are inclusive.
 - **Headings** are addressed the same way by `section` paths, `within` and `document` `read` `heading`: `Title`, `Parent > Child`, `## Title` (that level only) or `Title#2` (the second heading of that name). A `>` that is part of a title can be written as it is. An ambiguous heading lists the lines.
-- **Other files:** `section` `move`/`duplicate` and `edit` `move_lines` take `toDocumentId`. A path that does not exist is created (inside the roots, allowed extensions only) and the result says so. If the call fails, neither file changes.
+- **Other files:** `section` `move`/`duplicate`, `edit` `move_lines` and `clipboard` cut, copy and paste take `toDocumentId`. A path that does not exist is created (inside the roots, allowed extensions only) and the result says so. If the call fails, neither file changes.
 - **Blocks:** `format` line and case operations also take `within` (a heading) with `block`, and `toBlock` for several, so the text need not be read first: `{ "operation": "wrap_quote", "within": "Setup", "block": 1, "toBlock": 4 }`. Blocks are separated by blank lines and counted from the heading to the next heading of any level; a fenced code block is one block. `block` can be left out if the heading has one block, or, for list, sort and deduplicate operations, one list. The result shows how the first block begins.
 - **Case operations** take `startLine`/`endLine` as well as `range`; an end column past the line means its end.
+- **Do not retype text a file has.** `clipboard` `cut_text`/`copy_text` place it in one call: name the source by `startLine`/`endLine`, by `find` and `through` (quoted start and end) or by `range`, and the destination by `into` (headings, `at` their `start` or `end`), `after` (quoted text) or `toDocumentId`. Without a destination the text is kept for `paste_text`. For a whole section use `section`.
 - **A section includes its subsections.** `replace_body`, `delete` and `move` act on them too.
 - **Case:** `replace_unique`, `insert_before`/`insert_after`, `bulk` and `replace_all` match case exactly; `bulk` and `replace_all` ignore it with `caseSensitive: false`. `find_text`, `format_matches` and `delete_matches` ignore case unless `caseSensitive: true`.
 - **`insert_after` continues the same line.** Start `text` with `\n` for a new one.
@@ -171,6 +175,7 @@ A failed call on a file-bound document changes nothing on disk.
 - Use it for sections, tables, task lists, bulk replaces and large files. Use built-in Edit for one-line fixes.
 - Use the file path as documentId; it opens on first use. If you do not know the heading, use navigate outline and read one section.
 - Address by heading path (section) or quoted text (edit replace_unique), not by line number.
+- Never retype text a file has: clipboard copy_text/cut_text places it in one call, section split_by_heading with toFiles writes new files, format takes within and block.
 - Edits to files are saved automatically; do not call save_to_file. After changing the same file with another tool, look up line numbers again.
 - Bulk replace: edit bulk shows a preview, edit bulk_commit applies it with the returned token. It matches case exactly unless caseSensitive is false.
 - After a failed `expect`, check document changes before retrying.
@@ -264,6 +269,22 @@ Text and section resources are cut at 20,000 characters. Subscriptions are not o
 ## Benchmark
 
 **Output tokens are saved on moving and duplicating sections. No general saving of tokens or cost is claimed.**
+
+### Using text by reference (2.5.0)
+
+Claude Haiku, large blocks of text (0.7-6.9k characters), both setups (this server only, and the client's default tools plus this server), 2 runs per task and setup. A run counts as done by reference if it typed no more than half of the block. **Higher is better:**
+
+| Runs done by reference | 2.4.0 | 2.5.0 |
+|---|---|---|
+| copy or move text | 9 of 24 | 24 of 24 |
+| change formatting (quote, capitals, numbering, sort) | 10 of 20 | 20 of 20 |
+| split and join | 5 of 8 | 8 of 8 |
+
+- All 2.5.0 verification runs gave exactly the expected files.
+- These are small samples, and the wording was tuned on these tasks.
+- **Known costs:** split and join in the default setup rose from $0.0030 to $0.0047 per run with Haiku, which used the shell before. In 18 runs of a one-word typo fix, where built-in Edit is the better choice, Haiku used the server once.
+
+### Output tokens and cost (2.3.0 matrix)
 
 Real-client matrix, 2026-12-23, run with the 2.3.0 server: headless Claude Code, one large file (about 40k tokens), 13 tasks, 3 runs per cell, 468 runs (Sonnet and Haiku 312, Opus 156), all graded exact, $21.28 in total. The prompts did not ask to save. The arms:
 

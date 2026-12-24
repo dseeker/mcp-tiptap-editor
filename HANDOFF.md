@@ -8,7 +8,7 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 ## State
 
-- 2.3.0 is released, published by `release.yml` with trusted publishing. 2.4.0 is the release candidate on branch `main-mbi260`, not pushed. Any push to `main` runs semantic-release, which sets the version.
+- 2.4.0 is released (tag `v2.4.0`), published by `release.yml` with trusted publishing. 2.5.0 is the release candidate on branch `main-mbi260`. Any push to `main` runs semantic-release, which sets the version.
 - In 2.4.0: server instructions reworded for tool search; `data.list_add_item {after}`; undo history keeps changed lines only; one line-coordinate validator; silently ignored values are used or reported; `section.move` no longer reads as nesting; `navigate.get_block` takes `line`; property suite, corpus, node suite and tarball check.
 - C3 matrix on the 2.3.0 server (large file, arms `base`, `noshell`, `server`, `default`; 13 tasks, 3 runs): Sonnet and Haiku 312 runs, $9.57 (`c3-large.json`); Opus 156 runs, $11.70 (`c3-opus.json`); all exact. Raw rows are in `scripts/eval/results/` (gitignored), tables in the README.
   - Server only against `base`/`noshell`, output: move 67%/91% (sonnet), 76%/90% (opus), 32%/80% (haiku) lower; duplicate 87%/91%, 52%/85%, 80%/84% lower.
@@ -22,9 +22,10 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - The wording was tuned on these tasks. Not re-measured with sonnet or opus beyond the above.
 - Operation tasks (`ops-*`: history, clipboard, format, several files; 12 tasks, server only, small file, haiku and sonnet, 2 runs): 48 of 48 exact, $0.73, 14 tool errors, all recovered from. After the fixes in 79fab28, crossmove, numbered, quote and concat were rerun: 16 of 16 exact.
   - In those runs no model called a `clipboard` operation; models typed or retyped text instead. Addressed below.
-- By-reference work after 2.4.0 (not released): `clipboard` cut/copy/paste take a source and destination in one call, `section.split_by_heading` writes files, `format` line and case operations take a heading and block number, `section.get` and `structure.extract_code` report file lines. 15 large-block `big-*` tasks were added to the harness.
+- In 2.5.0, by-reference work: `clipboard` cut/copy/paste take a source and destination in one call, `section.split_by_heading` writes files, `format` line and case operations take a heading and block number, `section.get` and `structure.extract_code` report file lines, server instructions reworded. 15 large-block `big-*` tasks were added to the harness.
   - Merged build: haiku `big-*` and `ops-*` on `server` and `default` arms, 2 runs, 108 of 108 exact; sonnet 1 run, 54 of 54 exact. On the clipboard and format tasks with a baseline, no run retyped more than half of the block (haiku before: 3 to 9 of 10 to 12 runs per group). Cost per run rose for haiku split/concat in the `default` arm ($0.0030 to $0.0047; it used the shell before).
-  - Adoption (`default` arm, large file, 22 tasks, 3 runs): 66 of 66 exact, structural tasks 51 of 51 in this run (17 target tasks); over-eager tasks used the server once (typo), then 0 of 15 more typo runs.
+  - Success counts, haiku, both arms, 2.4.0 build -> merged build (higher is better; "by reference" = no more than half of the block typed): copy/paste 9 of 24 -> 24 of 24; format 10 of 20 -> 20 of 20; split and join 5 of 8 -> 8 of 8. All merged-build runs exact. Small samples, wording tuned on these tasks.
+  - Adoption (`default` arm, large file, 22 tasks, 3 runs): 66 of 66 exact, structural tasks 51 of 51 in this run (17 target tasks); over-eager tasks used the server once (a typo run), then 0 of 15 more typo runs: 1 of 18 typo runs in all.
   - Instruction wording is sensitive. "quote or capitalise text" in the trigger sentence, or the `quote, capitals, numbered list` line below the clipboard line, made haiku use built-in Edit on `big-notice` in part of the runs. Re-run `big-notice`, `big-numbered` and the 22 tasks after any change.
   - Still little or unused: `clipboard` block operations (`section` does the same in one call), `history` get_history/list_checkpoints (nothing to ask), `section.duplicate`, `section.concat` with haiku (copies file by file).
   - `tools/list` is 20,856 characters; instructions are 996. The description of `expect` was dropped from the schema to make room.
@@ -40,7 +41,7 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 - `scripts/eval/`: `bench.ts`, `measure-tools-list.mjs`, `smoke.mjs`, `pack-check.mjs`, `roundtrip.ts`, `rc/` (harness). `scripts/eval/results/` is gitignored.
 - Position model: 1-indexed line:column, UTF-16 columns, one paragraph per line, plain text.
 - Stack: fastmcp, zod, `@tiptap/pm` (no DOM). bun 1.4.5 for tests and build; Node 22+ runs the shipped bundle.
-- Env vars: see the README "Configuration and limits" table.
+- Env vars: see the README "Configuration" table.
 
 ## Verify
 
@@ -161,7 +162,7 @@ Lanes L-O run in parallel; 3.5 follows them.
 - [x] **3.4 (lane O) One line classifier and one coordinate validator.** M
   - Files: `src/tiptap/literal.ts`, `src/tiptap/lists.ts`, `src/tiptap/client.ts`, `src/tools/data.ts`, `src/tools/navigate.ts`, `src/tools/structure.ts`.
   - Accept: the list-item pattern is defined once (today five times); every line or range entry point goes through one validator; a hand-written table of about 100 line-context cases passes. Derived text and headings are cached per immutable document only if this work already touches that code.
-- [ ] **3.5 Re-run the full matrix against the packed tarball.** S, plus model spend. The matrix above ran on 2.3.0; 2.4.0 changed the instructions.
+- [ ] **3.5 Re-run the full matrix against the packed tarball.** S, plus model spend. The matrix above ran on 2.3.0; 2.4.0 and 2.5.0 changed the instructions.
   - Accept: three runs per cell, all graded correct or explained; cost and calls are no worse than Phase 1 on every large-file task.
 
 **Exit gate:** property suite, node suite, corpus and scale gate are required CI checks and pass; no known data-damage bug is open; the matrix result is recorded.
