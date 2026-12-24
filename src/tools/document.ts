@@ -727,7 +727,7 @@ const inputSchema = z.object({
   documentId: z
     .string()
     .optional()
-    .describe('your id (load_from_file: default file name; not for list)'),
+    .describe('file path or own id (load_from_file: default file name; not for list)'),
   operation: z.enum([
     'create',
     'set_content',

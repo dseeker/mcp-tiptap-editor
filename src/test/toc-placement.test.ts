@@ -27,6 +27,12 @@ describe('a new table of contents needs no line number', () => {
     expect(text().replace(/\r\n/g, '')).not.toContain('\n');
   });
 
+  test('the named heading is resolved as section paths are', async () => {
+    create();
+    await run({ operation: 'update_toc', after: 'guide > setup' });
+    expect(text()).toContain('steps\n\n## Table of Contents\n');
+  });
+
   test('insertLine stays literal: nothing is added before it', async () => {
     create('# A\ntext\n## B\n');
     await run({ operation: 'update_toc', insertLine: 3 });
@@ -47,6 +53,13 @@ describe('validate checks internal links', () => {
     expect(out).toContain('(2 #anchor links checked)');
     expect(out).toContain('no heading for link #gone');
     expect(out).not.toContain('#setup');
+  });
+
+  test('headings in lists and quotes, and unquoted ids, are link targets', async () => {
+    create(
+      '- ## In list\n\n> ## Quoted\n\n<a id=plain></a> [a](#in-list) [b](#quoted) [c](#plain)\n'
+    );
+    expect(await run({ operation: 'validate' })).toContain('3 #anchor link(s) checked, all match');
   });
 
   test('says how many links it checked when all resolve', async () => {

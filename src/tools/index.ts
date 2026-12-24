@@ -136,7 +136,7 @@ function tocEntries(lines: string[], said: string): string {
 
 /** All lines a rename touched, and that no link still names the old anchor */
 function renameEcho(before: string[], after: string[], said: string): string {
-  const clean = /\([1-9]\d* links updated\)/.test(said) && !said.includes('remain');
+  const clean = /\([1-9]\d* links updated\)/.test(said) && !/remain|now names/.test(said);
   const rows = changedLines(before, after);
   return clean ? `${rows}\nno links to the old anchor remain` : rows;
 }

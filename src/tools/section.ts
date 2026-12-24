@@ -568,9 +568,33 @@ function rewriteLinks(
   return [out, count];
 }
 
-/** How many links outside code still name the anchor */
+/**
+ * How many links outside code still name the anchor, also in forms that are not rewritten: HTML
+ * href, another letter case, percent-encoded
+ */
 function linksTo(lines: string[], slug: string): number {
-  return slug ? rewriteLinks(lines, new Map([[slug, slug]]))[1] : 0;
+  const forms = [slug, encodeURIComponent(slug)]
+    .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const link = new RegExp(
+    `(?:\\]\\(<?|\\]:\\s*<?|href=["']?)#(?:${forms})(?![\\p{L}\\p{M}\\p{N}_%-])`,
+    'giu'
+  );
+  const literal = literalFlags(lines);
+  return lines.reduce(
+    (n, line, i) =>
+      n + (literal[i] ? 0 : (line.replace(/(`+)[\s\S]*?\1/g, '').match(link) ?? []).length),
+    0
+  );
+}
+
+/** What a rename says about links that still name the old anchor */
+function oldAnchorNote(lines: string[], slug: string | undefined, slugsNow: string[]): string {
+  if (!slug) return '';
+  // another heading of the same title moved up to this anchor: links to it are right
+  if (slugsNow.includes(slug)) return `; #${slug} now names another heading`;
+  const left = linksTo(lines, slug);
+  return left > 0 ? `; ${left} link(s) to #${slug} remain` : '';
 }
 
 function rename(args: Args) {
@@ -596,8 +620,8 @@ function rename(args: Args) {
     [result, links] = rewriteLinks(renamed, map);
   }
   save(documentId, result, eol);
-  const left = linksTo(result, before[target] === after[target] ? '' : before[target]);
-  const stale = left > 0 ? `; ${left} link(s) to #${before[target]} remain` : '';
+  const moved = before[target] === after[target] ? undefined : before[target];
+  const stale = oldAnchorNote(result, moved, after);
   return reply(`renamed '${s.heading}' -> '${newTitle}' (${links} links updated)${stale}`);
 }
 
@@ -719,7 +743,7 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const sectionTool = {
   name: 'section',
-  description: `Move, swap, copy, delete, rename or replace whole sections of existing file by heading path; split or join files. No text sent.
+  description: `Move, swap, copy, delete, rename or replace whole sections of existing file by heading path; split or join files, without sending their text.
 Paths: 'Parent > Child', case-insensitive.
 move: one of before/after (heading path) or atEnd; with toDocumentId (new file ok) they refer to that doc. duplicate: like move, default after original (else atEnd); newTitle required in same doc, child headings keep titles.
 rename: rewrites #anchors too (fixLinks, default true). concat: appends files fromDocumentIds to documentId, blank line between; don't read them. split_by_heading: one file per heading of level (default highest) with toFiles, else documents <idPrefix>-<n>.`,

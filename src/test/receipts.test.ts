@@ -56,6 +56,28 @@ describe('receipts answer the verify question', () => {
     expect(out.match(/->/g)).toHaveLength(1);
   });
 
+  test('a long bulk preview shows a match inside another word', async () => {
+    create('the cat\nthe category\nthe cat\nthe cat\nthe cat');
+    const args = { operation: 'bulk', pattern: 'cat', replacement: 'dog', maxPreview: 20 };
+    const out = await call('edit', args);
+    expect(out).toContain('L2: the category -> the dogegory');
+    expect(out).toContain('(x4: L1,3,4,5)');
+  });
+
+  test('a rename counts the links it could not rewrite', async () => {
+    create('## Old\n\n[1](#old)\n<a href="#old">2</a>\n[3](#Old)\n`[code](#old)`\n');
+    const out = await call('section', { operation: 'rename', path: 'Old', newTitle: 'New' });
+    expect(out).toContain('2 link(s) to #old remain');
+    expect(out).not.toContain('no links to the old anchor remain');
+  });
+
+  test('links that now mean another heading of that title are not reported as left over', async () => {
+    create('# T\n\n## Old\n\n[a](#old) [b](#old-1)\n\n## Old\n');
+    const out = await call('section', { operation: 'rename', path: 'Old#1', newTitle: 'New' });
+    expect(out).toContain('#old now names another heading');
+    expect(out).not.toContain('remain');
+  });
+
   test('a copy into another file says the source is unchanged', async () => {
     create('# A\n\n## B\n\nbody\n');
     tiptapClient.createDocument('other', '');

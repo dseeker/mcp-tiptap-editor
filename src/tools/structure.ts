@@ -9,6 +9,7 @@ import type { HeadingNode, Range } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
+import { findHeadingIndex } from './headings.js';
 import { lineEnding, literalFlags, LIST_ITEM } from '../tiptap/literal.js';
 import { boundedRows, clip } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
@@ -202,21 +203,35 @@ function neighbours(documentId: string, toc: { startLine: number; endLine: numbe
   return `; after ${quoted(above)}${below === undefined ? '' : `, before ${quoted(below)}`}`;
 }
 
-/** A longer listing than this is grouped by target */
-const LISTED_LINKS = 10;
+/** The 1-based line of the heading that `path` names, resolved as `within` and `path` are */
+function headingLine(documentId: string, path: string): number {
+  const toc = tiptapClient.getTableOfContents(documentId);
+  return toc[findHeadingIndex(toc, path)].line;
+}
 
-/** One row per link, or for a long list one per target with its line numbers */
+/** A longer listing than this is grouped by target, if that at least halves it */
+const LISTED_LINKS = 10;
+const LINES_PER_ROW = 30;
+
+/** One row per link, or one per target with its line numbers for a long list of repeated targets */
 function linkRows(links: ReturnType<typeof tiptapClient.extractLinks>): string[] {
-  if (links.length <= LISTED_LINKS) {
-    return links.map((l) => `  Line ${l.line} (${l.type}): [${clip(l.text)}](${clip(l.url)})`);
-  }
   const targets = new Map<string, number[]>();
   for (const { url, line } of links) {
     const lines = targets.get(url);
     if (lines) lines.push(line);
     else targets.set(url, [line]);
   }
-  return [...targets].map(([url, lines]) => `  ${clip(url)}: ${clip(`L${lines.join(',')}`)}`);
+  // the link texts are worth more than the little that grouping mostly distinct targets saves
+  if (links.length <= LISTED_LINKS || targets.size * 2 > links.length) {
+    return links.map((l) => `  Line ${l.line} (${l.type}): [${clip(l.text)}](${clip(l.url)})`);
+  }
+  return [...targets].flatMap(([url, lines]) =>
+    Array.from(
+      { length: Math.ceil(lines.length / LINES_PER_ROW) },
+      (_, i) =>
+        `  ${clip(url)}: L${lines.slice(i * LINES_PER_ROW, (i + 1) * LINES_PER_ROW).join(',')}`
+    )
+  );
 }
 
 const PARAMS: ParamTable = {
@@ -476,7 +491,9 @@ Read-only except update_toc, validate autofix:true, auto_format_code.`,
 
         case 'update_toc': {
           const { insertLine, after, title, levels } = args;
-          const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels, after);
+          const place =
+            after === undefined || after === 'intro' ? after : () => headingLine(documentId, after);
+          const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels, place);
 
           const unused =
             after !== undefined

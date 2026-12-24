@@ -113,7 +113,7 @@ const at = (p: Position1) => `${p.line}:${p.column}`;
 
 /** Which section a scoped match landed in, and that it was the only one there */
 function scopeOf(documentId: string, line: number, { occurrence }: Args): string {
-  const path = headingPath(tiptapClient.getTableOfContents(documentId), line - 1);
+  const path = headingPath(tiptapClient.getTableOfContents(documentId), line);
   const which = occurrence === undefined ? 'the only match' : `match ${occurrence}`;
   return `, ${which} in ${path ? `[${clip(path, 80)}]` : 'the given section'}`;
 }
@@ -168,7 +168,7 @@ const inputSchema = z.object({
   // Operation-specific parameters (all optional)
   position: PositionSchema.optional(),
   range: RangeSchema.optional(),
-  text: z.string().optional().describe('insert_*/replace_range text'),
+  text: z.string().optional().describe('insert_text/before/after, replace_range'),
   searchText: z.string().optional(),
   replaceText: z.string().optional(),
   caseSensitive: z.boolean().optional().describe('default true'),
@@ -182,7 +182,7 @@ const inputSchema = z.object({
   find: z.string().optional().describe('literal anchor text'),
   with: z.string().optional().describe('replace_unique: new text'),
   occurrence: z.number().optional().describe('1-based, if several matches'),
-  within: z.string().optional().describe("search scope: heading or 'Parent > Child'"),
+  within: z.string().optional().describe("replace_unique/insert_*/bulk: 'Parent > Child'"),
   targetLine: z.number().optional().describe('move_lines: before original line'),
   toDocumentId: z.string().optional(),
   copy: z.boolean().optional(),

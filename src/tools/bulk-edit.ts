@@ -167,16 +167,14 @@ function sampleOf(hit: Hit): string {
 const DEFAULT_SAMPLES = 3;
 
 /**
- * The preview rows. A longer preview than the default gives one row per distinct change, with how
- * often and where, instead of near-identical lines.
+ * The preview rows. In a longer preview than the default, matches whose text and context read the
+ * same share a row that says how often and where; a different context keeps its own row, so that a
+ * match inside another word is seen.
  */
 function samplesOf(hits: Hit[], max: number): string {
   const groups = new Map<string, Hit[]>();
   for (const hit of hits) {
-    const key = JSON.stringify([
-      hit.lineText.slice(hit.index, hit.index + hit.length),
-      hit.replacement
-    ]);
+    const key = sampleOf(hit).slice(`L${hit.line}: `.length);
     const group = groups.get(key);
     if (group) group.push(hit);
     else groups.set(key, [hit]);
@@ -187,7 +185,8 @@ function samplesOf(hits: Hit[], max: number): string {
   const rows = [...groups.values()].slice(0, max).map((group) => {
     if (group.length === 1) return sampleOf(group[0]);
     const lines = [...new Set(group.map((h) => h.line))];
-    const where = lines.slice(0, 20).join(',') + (lines.length > 20 ? ',...' : '');
+    const shown = Math.max(max, 20);
+    const where = lines.slice(0, shown).join(',') + (lines.length > shown ? ',...' : '');
     return `${sampleOf(group[0])} (x${group.length}: L${where})`;
   });
   return rows.join('\n');
