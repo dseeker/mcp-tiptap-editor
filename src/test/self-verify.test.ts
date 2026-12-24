@@ -18,19 +18,19 @@ describe('self-verifying results', () => {
   test('move shows the new neighbours', async () => {
     create(DOC);
     const out = await call('section', { operation: 'move', path: 'Six', before: 'Two' });
-    expect(out).toContain('; now: One > [Six] > Two');
+    expect(out).toContain("; now: after 'One', before 'Two'");
   });
 
   test('move to the end, and a move that changes nothing', async () => {
     create(DOC);
     const end = await call('section', { operation: 'move', path: 'One', atEnd: true });
-    expect(end).toContain('; now: Six > [One]\n');
+    expect(end).toContain("; now: after 'Six'\n");
     const same = await call('section', { operation: 'move', path: 'Two', after: 'Book > Two' })
       .then(() => '')
       .catch((e: Error) => e.message);
     expect(same).toContain('into or after itself');
     const noop = await call('section', { operation: 'move', path: 'Two', before: 'Six' });
-    expect(noop).toContain('; now: Book > [Two] > Six');
+    expect(noop).toContain("; now: in 'Book', before 'Six'");
   });
 
   test('duplicate counts the lines the footer counts', async () => {

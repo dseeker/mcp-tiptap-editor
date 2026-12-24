@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
-import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
+import { checkParams, unusedParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
 const PositionSchema = z
@@ -60,6 +60,17 @@ const PARAMS: ParamTable = {
     sort_lines: ['descending']
   }
 };
+
+/** Models send line operations the `range` of the case operations, or a single `line` */
+function assertWholeLines(args: Args): void {
+  const unused = unusedParams('format', args, PARAMS);
+  const sentOther = args.range != null || args.line != null;
+  if (unused && sentOther && REQUIRED[args.operation]?.includes('startLine')) {
+    throw new UserError(
+      `${unused}; it takes whole lines, so send startLine and endLine; nothing applied`
+    );
+  }
+}
 
 const inputSchema = z.object({
   documentId: z.string(),
@@ -116,6 +127,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
   params: PARAMS,
 
   handler: async (args: Args) => {
+    assertWholeLines(args);
     checkParams('format', args, PARAMS);
     try {
       const { documentId, operation } = args;

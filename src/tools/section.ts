@@ -325,17 +325,21 @@ function placement(args: Args): string {
 }
 
 /**
- * '; now: Previous > [Moved] > Next' for the heading at line index `at`: the previous sibling (or
- * parent) and the first heading after the moved section.
+ * "; now: after 'Previous', before 'Next'" for the heading at line index `at` ("in 'Parent'" when
+ * it is the first child). Deliberately not the ' > ' of heading paths, which reads as nesting.
  */
 function neighbours(lines: string[], at: number): string {
   const headings = parseHeadings(lines);
   const i = headings.findIndex((h) => h.index >= at);
-  const { level, text } = headings[i];
+  const { level } = headings[i];
   const previous = headings.slice(0, i).filter((h) => h.level <= level);
+  const last = previous[previous.length - 1];
   const next = headings.slice(i + 1).find((h) => h.level <= level);
-  const names = [previous[previous.length - 1]?.text, `[${text}]`, next?.text];
-  return `; now: ${names.filter((n) => n !== undefined).join(' > ')}`;
+  const where = [
+    last && `${last.level < level ? 'in' : 'after'} '${last.text}'`,
+    next && `before '${next.text}'`
+  ].filter(Boolean);
+  return where.length > 0 ? `; now: ${where.join(', ')}` : '';
 }
 
 /** Refuses a reordering that would swallow a heading into a fence or merge two */
@@ -664,6 +668,11 @@ rename: also rewrites #anchors (fixLinks, default true). split_by_heading: level
   params: PARAMS,
 
   handler: async (args: Args) => {
+    if (args.operation === 'concat' && args.toDocumentId != null) {
+      throw new UserError(
+        'section.concat does not use: toDocumentId; documentId is the target and fromDocumentIds are appended to it; nothing applied'
+      );
+    }
     checkParams('section', args, PARAMS);
     try {
       return OPERATIONS[args.operation](args);

@@ -34,7 +34,6 @@ const REQUIRED: RequiredParams = {
   get_parent: ['fromLine'],
   get_siblings: ['fromLine'],
   get_boundaries: ['startLine'],
-  get_block: ['headingText'],
   move_block: ['headingText', 'targetLine'],
   select_paragraph: ['line'],
   select_word: ['position'],
@@ -48,7 +47,7 @@ const PARAMS: ParamTable = {
   optional: {
     get_next: ['level'],
     get_previous: ['level'],
-    get_block: ['level'],
+    get_block: ['headingText', 'line', 'level'],
     move_block: ['level'],
     expand_selection: ['rangeLevel'],
     // maxResults: sent by analogy with select; the outline is bounded by size only
@@ -283,6 +282,19 @@ function runSelect(documentId: string, selector: string, maxResults = 10): strin
   ).join('\n');
 }
 
+/** The innermost heading section (of `level`, if given) that contains `line` */
+function blockAt(documentId: string, line: number, level?: number): string {
+  tiptapClient.getLines(documentId, line, line); // rejects a line outside the document
+  const lines = tiptapClient.getContent(documentId, 'text').split('\n');
+  const headings = parseHeadings(lines).filter((h) => level == null || h.level === level);
+  const heading = headings.filter((h) => h.index < line).pop();
+  if (heading) {
+    const { start, end } = tiptapClient.getBlockBoundaries(documentId, heading.index + 1);
+    if (line <= end) return tiptapClient.getLines(documentId, start, end).join('\n');
+  }
+  throw new Error(`no heading section${level ? ` of level ${level}` : ''} contains line ${line}`);
+}
+
 export const navigateTool = {
   name: 'navigate',
   description: `Map an existing document: outline, blocks, neighbours; move a block.
@@ -442,8 +454,12 @@ select: selector e.g. codeblock[lang=ts]:last, paragraph:containing('TODO').`,
         }
 
         case 'get_block': {
-          const { headingText, level } = args;
-          if (!headingText) throw new Error('headingText is required for get_block');
+          const { headingText, line, level } = args;
+          if (line != null && headingText == null) {
+            return { content: [{ type: 'text', text: blockAt(documentId, line, level) }] };
+          }
+          if (!headingText) throw new Error('navigate.get_block requires: headingText or line');
+          if (line != null) throw new Error('give headingText or line, not both');
 
           const block = tiptapClient.getBlock(documentId, headingText, level);
 
