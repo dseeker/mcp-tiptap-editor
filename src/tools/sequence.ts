@@ -153,13 +153,22 @@ function stepProblem(documentId: string, step: Step, { mapped, atomic }: Mode): 
   return paramsProblem(documentId, step) ?? (mapped ? mappingProblem(step) : null);
 }
 
+/** The params a failing step could have had, so that no other tool's schema is loaded to learn them */
+function accepts({ tool, operation }: Step, problem: string): string {
+  const table = toolGroups[tool]?.params;
+  if (!table || problem.includes('(accepts:')) return '';
+  if (!toolGroups[tool].inputSchema.shape.operation.options.includes(operation)) return '';
+  const own = [...(table.required[operation] ?? []), ...(table.optional[operation] ?? [])];
+  return own.length ? ` (accepts: ${own.join(', ')})` : '';
+}
+
 /** Refuses the whole call, before anything runs, when any step is invalid */
 function assertStepsValid(documentId: string, steps: Step[], mode: Mode): void {
   steps.forEach((step, i) => {
     const problem = stepProblem(documentId, step, mode);
     if (!problem) return;
     throw new UserError(
-      `step ${i + 1} (${step.tool}.${step.operation}) rejected, nothing applied: ${problem}`
+      `step ${i + 1} (${step.tool}.${step.operation}) rejected, nothing applied: ${problem}${accepts(step, problem)}`
     );
   });
 }
@@ -449,7 +458,10 @@ Default mode stops at first error: nothing is written to an auto-saved file; uns
       rollback?.();
       const failed = results.length + 1;
       const { tool, operation } = operations[results.length];
-      const reason = toolError(`${tool}.${operation}`, error);
+      const thrown = toolError(`${tool}.${operation}`, error);
+      const reason = thrown.includes(' requires: ')
+        ? `${thrown}${accepts(operations[results.length], thrown)}`
+        : thrown;
       if (atomic) {
         const kept = written.length ? `; still written: ${written.join(', ')}` : '';
         throw new RolledBackError(
