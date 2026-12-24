@@ -3,6 +3,7 @@
  * Operations: load_from_file, list_files, save_to_file, get_content, get_info, list, delete, compute_diff, apply_patch
  */
 
+import { assertReadLines } from '../tiptap/coords.js';
 import path from 'path';
 import { createHash } from 'crypto';
 import { accessSync, constants, existsSync, statSync, readFileSync, rmSync } from 'fs';
@@ -436,7 +437,8 @@ function readWindow(
     end = Math.min(range.end, offset + (opts.endLine ?? range.end));
     if (start > range.end) return textResult(`[end of section]\n${revTag(documentId)}`);
   }
-  if (start < 1 || end < start || start > lines.length) {
+  assertReadLines(start, end);
+  if (end < start || start > lines.length) {
     throw new UserError(`Invalid range: ${start}-${end} (document has ${lines.length} lines)`);
   }
   end = Math.min(end, lines.length);

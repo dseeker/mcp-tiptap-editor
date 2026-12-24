@@ -2,11 +2,18 @@
  * Data Tool - markdown tables and lists as data operations (cell values, not rewritten blocks).
  */
 
+import { assertLine } from '../tiptap/coords.js';
 import { z } from 'zod';
 import { UserError } from 'fastmcp';
 import { errorMessage } from '../utils/error-message.js';
 import { tiptapClient } from '../tiptap/client.js';
-import { lineEnding, literalFlags } from '../tiptap/literal.js';
+import {
+  lineEnding,
+  literalFlags,
+  LIST_ITEM,
+  THEMATIC_BREAK,
+  isListItem
+} from '../tiptap/literal.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 import { resolveSection } from './section.js';
 import { headingPath } from './headings.js';
@@ -68,13 +75,12 @@ type Block = { start: number; end: number }; // 0-based inclusive line indexes
 type Table = Block & { header: Row; sep: string; rows: Row[]; padded: boolean };
 
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])[^\S\r]+(\[[ xX]\][^\S\r]+)?(.*?)\r?$/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
+/** Splits what follows an item's marker into the task box and the text */
+const TASK = /^(\[[ xX]\][^\S\r]+)?(.*)$/;
 const BLOCK_START =
   /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s|>|#{1,6}(?:\s|$)|```|~~~|<(?:!--|\/?(?:address|article|aside|blockquote|details|dialog|div|dl|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|script|section|style|summary|table|ul)\b))/i;
 
 const startsBlock = (line: string) => BLOCK_START.test(line) || THEMATIC_BREAK.test(line);
-const isItem = (line: string) => LIST_ITEM.test(line) && !THEMATIC_BREAK.test(line);
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] });
@@ -151,7 +157,7 @@ const markerKind = (marker: string) => marker.slice(-1);
 const isLazy = (line: string, previous: string) =>
   !startsBlock(line) &&
   !line.startsWith('|') &&
-  (isItem(previous) || !/^\s*(```|~~~|#|\|)/.test(previous));
+  (isListItem(previous) || !/^\s*(```|~~~|#|\|)/.test(previous));
 
 /**
  * Last line of the list starting at `start`: siblings of the same marker kind, indented content
@@ -164,7 +170,7 @@ function listEnd(lines: string[], start: number, to: number, code: boolean[]): n
     const line = lines[i];
     if (!line.trim()) continue;
     const afterBlank = i > end + 1;
-    const item = !code[i] && isItem(line) ? LIST_ITEM.exec(line) : null;
+    const item = !code[i] && isListItem(line) ? LIST_ITEM.exec(line) : null;
     if (item && item[1] === indent) {
       if (markerKind(item[2]) !== markerKind(marker)) break;
     } else if (indentOf(line) >= indent.length + (afterBlank ? 2 : 1)) {
@@ -183,7 +189,7 @@ function findLists(lines: string[], from: number, to: number): Block[] {
   const code = literalFlags(lines);
   const lists: Block[] = [];
   for (let i = from; i < to; i++) {
-    if (code[i] || !isItem(lines[i])) continue;
+    if (code[i] || !isListItem(lines[i])) continue;
     const end = listEnd(lines, i, to, code);
     lists.push({ start: i, end });
     i = end;
@@ -197,11 +203,17 @@ function scope(args: Args, lines: string[]): [number, number] {
   return [s.start - 1, s.end];
 }
 
-function pick<T extends Block>(blocks: T[], args: Args, kind: string): [T, number] {
+function pick<T extends Block>(
+  blocks: T[],
+  args: Args,
+  kind: string,
+  lineCount: number
+): [T, number] {
   if (args.line !== undefined && args.nth !== undefined) {
     throw new UserError(`pass line or nth to pick the ${kind}, not both; nothing applied`);
   }
   if (args.line !== undefined) {
+    assertLine(args.line, lineCount);
     const at = args.line - 1;
     const i = blocks.findIndex((b) => at >= b.start && at <= b.end);
     if (i < 0) throw new UserError(`no ${kind} at line ${args.line}`);
@@ -342,7 +354,7 @@ function commitTable(args: Args, table: Table, nth: number, what: string) {
 function loadTable(args: Args) {
   const lines = linesOf(args.documentId);
   const [from, to] = scope(args, lines);
-  const [table, nth] = pick(findTables(lines, from, to), args, 'table');
+  const [table, nth] = pick(findTables(lines, from, to), args, 'table', lines.length);
   return { table, nth };
 }
 
@@ -437,14 +449,14 @@ function markerLines(lines: string[], block: Block): number[] {
   for (let i = block.start; i <= block.end; i++) {
     const end = fenceEnd(lines, i, block.end + 1);
     if (end > i) i = end;
-    else if (isItem(lines[i])) found.push(i);
+    else if (isListItem(lines[i])) found.push(i);
   }
   return found;
 }
 
 function itemOf(line: string): Item {
-  const m = LIST_ITEM.exec(line)!;
-  return { lines: [line], text: m[4], task: m[3] ? m[3].trim() : null };
+  const [, task, text] = TASK.exec(LIST_ITEM.exec(line)![4])!;
+  return { lines: [line], text, task: task ? task.trim() : null };
 }
 
 const siblingLines = (lines: string[], block: Block): number[] =>
@@ -494,7 +506,7 @@ function renumber(items: Item[], numbers: number[]): void {
 function loadList(args: Args) {
   const lines = linesOf(args.documentId);
   const [from, to] = scope(args, lines);
-  const [block, nth] = pick(findLists(lines, from, to), args, 'list');
+  const [block, nth] = pick(findLists(lines, from, to), args, 'list', lines.length);
   return { lines, block, nth };
 }
 

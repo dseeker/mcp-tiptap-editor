@@ -11,10 +11,30 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Mapping, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import { TRANSFORMS, wordBounds, type Transformation } from './text-transforms.js';
 import { DocHandle, docToHtml, htmlToDoc, schema } from './headless.js';
+import {
+  assertInsertLine,
+  assertLine,
+  assertLines,
+  assertReadLines,
+  isLine,
+  PositionError,
+  TipTapError
+} from './coords.js';
 import log from '../utils/logger.js';
 import { slugs, withoutLinks } from '../utils/slug.js';
-import { fenceContent, lineEnding, literalFlags, maskInlineCode, scanLiteral } from './literal.js';
+import {
+  fenceContent,
+  lineEnding,
+  literalFlags,
+  maskInlineCode,
+  scanLiteral,
+  LIST_ITEM,
+  THEMATIC_BREAK,
+  isListItem
+} from './literal.js';
 import { convertItems, type ListType } from './lists.js';
+
+export { PositionError, TipTapError };
 
 /** Wrap text as a literal ProseMirror text node so TipTap never parses it as HTML. Empty text yields no content. */
 function textNode(text: string): { type: 'text'; text: string } | [] {
@@ -62,13 +82,15 @@ const stripCR = (line: string): string => line.replace(/\r$/, '');
 const HEADING_PATTERN = /^ {0,3}(#{1,6})\s+(.+)$/;
 
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)\s*$/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:/;
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const LIST_START = /^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)/;
-/** The only list items allowed to interrupt a paragraph (CommonMark: non-empty, numbered from 1) */
-const LIST_INTERRUPT = /^ {0,3}([-*+]|1[.)])\s+\S/;
+/** A list opening here; inside a paragraph only a non-empty item, numbered from 1, may */
+function opensList(line: string, interrupting: boolean): boolean {
+  const [, indent, marker, , rest] = LIST_ITEM.exec(line) ?? [];
+  if (marker === undefined || !/^ {0,3}$/.test(indent)) return false;
+  return !interrupting || (/^([-*+]|1[.)])$/.test(marker) && !!rest?.trim());
+}
 const HTML_BLOCK =
   /^ {0,3}<\/?(address|article|aside|blockquote|body|center|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|nav|ol|p|pre|script|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(\s|\/?>|$)/i;
 /** Any other complete tag alone on its line; opens an html block but cannot interrupt a paragraph */
@@ -94,8 +116,7 @@ function createParagraphTracker() {
     inContainer = false;
   };
   const opensContainer = (line: string, previous: string | undefined): boolean => {
-    const list = start === null ? LIST_START : LIST_INTERRUPT;
-    if (list.test(line)) return (inList = true);
+    if (opensList(line, start !== null)) return (inList = true);
     if (start === null && HTML_TAG_LINE.test(line)) return true;
     return /^ {0,3}>/.test(line) || HTML_BLOCK.test(line) || isTableLine(line, previous);
   };
@@ -441,28 +462,6 @@ function assertLineSpan(doc: PMNode, ranges: Array<{ from: number; to: number }>
       const lines = `${lineAt(doc, from)}-${lineAt(doc, to)}`;
       throw new PositionError(`Lines ${lines} ${NON_LINE_SPAN}`);
     }
-  }
-}
-
-/** The one bounds check for line ranges */
-function assertLines(startLine: number, endLine: number, lineCount: number): void {
-  const ok =
-    Number.isInteger(startLine) &&
-    Number.isInteger(endLine) &&
-    startLine >= 1 &&
-    startLine <= endLine &&
-    endLine <= lineCount;
-  if (!ok) {
-    throw new PositionError(
-      `Invalid line range: ${startLine}-${endLine} (need integers, 1 <= startLine <= endLine <= ${lineCount})`
-    );
-  }
-}
-
-/** A line to insert before; lineCount+1 appends */
-function assertInsertLine(line: number, lineCount: number): void {
-  if (!Number.isInteger(line) || line < 1 || line > lineCount + 1) {
-    throw new PositionError(`Line ${line} out of range (insert before 1-${lineCount + 1})`);
   }
 }
 
@@ -979,23 +978,6 @@ export interface LastChange {
   linesDelta: number;
 }
 
-/**
- * Custom errors for TipTap operations
- */
-export class TipTapError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'TipTapError';
-  }
-}
-
-export class PositionError extends TipTapError {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PositionError';
-  }
-}
-
 /** Range columns kept in front of the '\r' of a CRLF ending */
 function beforeCR(line: string, { from, to }: Range): [number, number] {
   const max = line.endsWith('\r') && to.column === line.length + 1 ? line.length : Infinity;
@@ -1174,8 +1156,8 @@ class TipTapClient {
     if (!state?.mapping) throw new TipTapError('Position mapping is not active');
     const { original, maps } = state.mapping;
     const start = lineStartPos(original, position.line);
-    if (start === null)
-      throw new PositionError(`Line ${position.line} out of range (original doc)`);
+    assertLine(position.line, countLines(original), ' (original doc)');
+    if (start === null) throw new PositionError(`Line ${position.line} is not a text line`);
     const node = original.resolve(start).parent;
     if (position.column < 1 || position.column > node.content.size + 1) {
       throw new PositionError(
@@ -1301,9 +1283,7 @@ class TipTapClient {
       if (isLineNode(node)) starts.push(offset + 1);
     });
     return (position) => {
-      if (position.line < 1 || position.line > lines.length) {
-        throw new PositionError(`Line ${position.line} out of range (1-${lines.length})`);
-      }
+      assertLine(position.line, lines.length);
       const line = lines[position.line - 1];
       if (position.column < 1 || position.column > line.length + 1) {
         throw new PositionError(
@@ -1656,9 +1636,7 @@ class TipTapClient {
   selectParagraphAtLine(documentId: string, line: number): Range {
     const lines = this.getContent(documentId, 'text').split('\n');
 
-    if (line < 1 || line > lines.length) {
-      throw new Error(`Line ${line} out of range (1-${lines.length})`);
-    }
+    assertLine(line, lines.length);
 
     // Find start of paragraph (go up until empty line or start)
     let startLine = line;
@@ -1829,9 +1807,7 @@ class TipTapClient {
    */
   promoteHeading(documentId: string, line: number): void {
     const lines = this.getContent(documentId, 'text').split('\n');
-    if (line < 1 || line > lines.length) {
-      throw new PositionError(`Line ${line} out of bounds`);
-    }
+    assertLine(line, lines.length);
 
     const lineText = lines[line - 1];
     const match = lineText.match(/^(#{2,6})\s+(.+)$/);
@@ -1853,9 +1829,7 @@ class TipTapClient {
    */
   demoteHeading(documentId: string, line: number): void {
     const lines = this.getContent(documentId, 'text').split('\n');
-    if (line < 1 || line > lines.length) {
-      throw new PositionError(`Line ${line} out of bounds`);
-    }
+    assertLine(line, lines.length);
 
     const lineText = lines[line - 1];
     const match = lineText.match(/^(#{1,5})\s+(.+)$/);
@@ -1961,6 +1935,7 @@ class TipTapClient {
     level?: number
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
+    assertInsertLine(fromLine, lines.length);
     const found = parseHeadings(lines).find(
       (h) => h.index >= fromLine && (!level || h.level === level)
     );
@@ -1976,6 +1951,7 @@ class TipTapClient {
     level?: number
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
+    assertInsertLine(fromLine, lines.length);
 
     const found = parseHeadings(lines)
       .filter((h) => h.endIndex <= fromLine - 2 && (!level || h.level === level))
@@ -1991,6 +1967,7 @@ class TipTapClient {
     fromLine: number
   ): { line: number; text: string; level: number } | null {
     const lines = this.getContent(documentId, 'text').split('\n');
+    assertInsertLine(fromLine, lines.length);
     const headingAt = new Map(parseHeadings(lines).map((h) => [h.index, h]));
 
     // Find current heading's level
@@ -2033,6 +2010,7 @@ class TipTapClient {
     fromLine: number
   ): Array<{ line: number; text: string; level: number }> {
     const lines = this.getContent(documentId, 'text').split('\n');
+    assertInsertLine(fromLine, lines.length);
     const headings = parseHeadings(lines);
     let current = headings.length - 1;
     while (current >= 0 && headings[current].index > fromLine - 1) current--;
@@ -2161,10 +2139,8 @@ class TipTapClient {
       throw new TipTapError(`Cannot apply ${format} across lines; style one line at a time`);
     }
     const lines = (this.getContent(documentId, 'text') as string).split('\n');
+    assertLine(range.from.line, lines.length);
     const lineText = lines[range.from.line - 1];
-    if (lineText === undefined) {
-      throw new PositionError(`Line ${range.from.line} out of range (1-${lines.length})`);
-    }
     const level = headingLevel(format);
     const edits = level
       ? headingEdits(lines, [range.from.line], level)
@@ -2197,6 +2173,7 @@ class TipTapClient {
    * Get lines as array
    */
   getLines(documentId: string, startLine: number, endLine: number): string[] {
+    assertReadLines(startLine, endLine);
     const content = this.getContent(documentId, 'text') as string;
     const allLines = content.split('\n');
     return allLines.slice(startLine - 1, endLine); // Convert to 0-indexed
@@ -2355,9 +2332,7 @@ class TipTapClient {
     const lines = content.split('\n');
 
     // Find the heading level at startLine
-    if (startLine < 1 || startLine > lines.length) {
-      throw new PositionError(`Line ${startLine} out of range (1-${lines.length})`);
-    }
+    assertLine(startLine, lines.length);
     const headings = parseHeadings(lines);
     const current = headings.find((h) => h.index < startLine && startLine <= h.endIndex + 1);
     if (!current) {
@@ -2392,9 +2367,7 @@ class TipTapClient {
 
     const { start, end } = this.getBlockBoundaries(documentId, heading.line);
     const lines = this.getContent(documentId, 'text').split('\n');
-    if (!Number.isInteger(targetLine) || targetLine < 1 || targetLine > lines.length + 1) {
-      throw new PositionError(`targetLine must be an integer in 1-${lines.length + 1}`);
-    }
+    assertInsertLine(targetLine, lines.length);
     // Nothing goes after the final newline
     const count = contentLineCount(lines);
     const target = Math.min(targetLine, count + 1);
@@ -2824,7 +2797,7 @@ class TipTapClient {
     // Count list items
     let listItemCount = 0;
     for (const line of lines) {
-      if (/^["\s"]*[-*+]\s/.test(line) || /^["\s"]*\d+\.\s/.test(line)) {
+      if (isListItem(line)) {
         listItemCount++;
       }
     }
@@ -3030,7 +3003,7 @@ class TipTapClient {
         throw new PositionError(`operation ${i + 1} (${op.type} line ${op.line}): ${why}`);
       };
       const max = op.type === 'insert' ? lineCount + 1 : lineCount;
-      if (!Number.isInteger(op.line) || op.line < 1 || op.line > max) {
+      if (!isLine(op.line, max)) {
         fail(`line out of range (1-${max})`);
       }
       const group = byLine.get(op.line) ?? { inserts: [] };

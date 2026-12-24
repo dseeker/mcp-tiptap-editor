@@ -1,5 +1,7 @@
 /** Converts the list markers of a run of lines, keeping nested items nested. */
 
+import { LIST_ITEM, THEMATIC_BREAK } from './literal.js';
+
 export type ListType = 'bullet' | 'numbered';
 
 interface Frame {
@@ -11,9 +13,6 @@ interface Frame {
   /** Number of the last numbered item on this level */
   count: number;
 }
-
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
 
 const reindent = (line: string, from: number, to: number): string =>
   from === to ? line : ' '.repeat(Math.max(0, to)) + line.slice(from);
@@ -35,12 +34,12 @@ export function convertItems(
   target: (marker: string | undefined) => ListType | null
 ): string[] {
   const stack: Frame[] = [];
-  // '.' and '$' in ITEM stop at the '\r' of a CRLF ending: match without it, then put it back
+  // The '\r' of a CRLF ending is matched without, then put back
   const lines = source.map((line) => line.replace(/\r$/, ''));
   const converted = lines.map((line, i) => {
     if (line.trim() === '') return line;
     const indent = line.length - line.trimStart().length;
-    const item = literal[i] || THEMATIC_BREAK.test(line) ? null : ITEM.exec(line);
+    const item = literal[i] || THEMATIC_BREAK.test(line) ? null : LIST_ITEM.exec(line);
     const nested = item ? null : followParent(stack, line, indent);
     if (nested !== null) return nested;
     const type = literal[i] || THEMATIC_BREAK.test(line) ? null : target(item?.[2]);

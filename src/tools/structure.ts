@@ -9,13 +9,12 @@ import type { HeadingNode, Range } from '../tiptap/client.js';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
-import { lineEnding, literalFlags } from '../tiptap/literal.js';
+import { lineEnding, literalFlags, LIST_ITEM } from '../tiptap/literal.js';
 import { boundedRows, clip } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {};
 
-const LIST_ITEM = /^(\s*)([-*+])(\s+\S)/;
 const RULE = /^\s*([-*_]\s*){3,}$/;
 const HARD_BREAK = /\S {2,}$/;
 
@@ -67,16 +66,17 @@ function normalizeListMarkers(lines: string[], counts: FixCounts): string[] {
       return line;
     }
     const item = LIST_ITEM.exec(line);
-    if (!item || RULE.test(line)) {
+    // only bullets with content: numbers keep their marker
+    if (!item || !item[4] || !'-*+'.includes(item[2]) || RULE.test(line)) {
       if (!/^\s/.test(line)) markers.clear();
       return line;
     }
-    const [, indent, marker, rest] = item;
+    const [, indent, marker] = item;
     const first = markers.get(indent.length) ?? marker;
     markers.set(indent.length, first);
     if (first === marker) return line;
     counts['list-markers']++;
-    return indent + first + rest + line.slice(item[0].length);
+    return indent + first + line.slice(indent.length + marker.length);
   });
 }
 

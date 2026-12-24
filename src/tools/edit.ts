@@ -4,6 +4,7 @@
  *             get_lines, insert_lines, delete_lines, move_lines
  */
 
+import { assertLines } from '../tiptap/coords.js';
 import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
@@ -175,9 +176,7 @@ function transferLines(args: Args): string {
   const { documentId, startLine, endLine, targetLine, copy = false } = args;
   const target = args.toDocumentId ?? documentId;
   const count = tiptapClient.getLineCount(documentId);
-  if (startLine < 1 || endLine < startLine || endLine > count) {
-    throw new Error(`Invalid line range ${startLine}-${endLine} (document has ${count} lines)`);
-  }
+  assertLines(startLine, endLine, count);
   const targetCount = tiptapClient.getLineCount(target);
   if (targetLine < 1 || targetLine > targetCount + 1) {
     throw new Error(`Invalid targetLine ${targetLine} (1-${targetCount + 1})`);

@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient, parseHeadings } from '../tiptap/client.js';
-import { scanLiteral } from '../tiptap/literal.js';
+import { scanLiteral, isListItem } from '../tiptap/literal.js';
 import { boundedRows, clip } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
@@ -131,8 +131,6 @@ export function buildOutline(
 const GRAMMAR =
   "Selector: kind[k=v][k~='v']:pseudo. kinds: heading|codeblock|list|paragraph|blockquote|line; filters: level,text,lang; pseudo: :nth(N) :first :last :containing('x')";
 const FENCE_LANG = /^\s*(?:`{3,}|~{3,})\s*([^\s`]*)/;
-const THEMATIC_BREAK = /^\s*([-*_])(\s*\1){2,}\s*$/;
-const LIST_ITEM = /^\s*([-*+]|\d+\.)\s+/;
 
 interface Block {
   kind: string;
@@ -144,7 +142,6 @@ interface Block {
   title?: string;
 }
 
-const isListItem = (line: string): boolean => LIST_ITEM.test(line) && !THEMATIC_BREAK.test(line);
 // A fence on a list marker line belongs to the list block
 const opensFence = (line: string): boolean =>
   !isListItem(line) && scanLiteral([line]).fences.length > 0;

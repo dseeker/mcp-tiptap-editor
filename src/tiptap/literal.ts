@@ -38,12 +38,17 @@ interface State {
 }
 
 const QUOTE_PREFIX = /^(?: {0,3}>[ \t]?)*/;
-const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+/** The one list item pattern: indent, marker, gap (absent on a bare marker), rest of the line */
+export const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*?))?\r?$/;
 const FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
 const RAW_HTML = /^<(pre|script|style|textarea)(\s|>|$)/i;
 const RAW_HTML_END = /<\/(pre|script|style|textarea)>/i;
 const ATX_HEADING = /^ {0,3}#{1,6}(\s|$)/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
+export const THEMATIC_BREAK = /^ {0,3}([-*_])([ \t]*\1){2,}\s*$/;
+
+/** A list item with something after its marker's space; a thematic break is none */
+export const isListItem = (line: string): boolean =>
+  LIST_ITEM.exec(line)?.[3] !== undefined && !THEMATIC_BREAK.test(line);
 
 /** '\r' when most line breaks are CRLF: what to append to a generated line. */
 export function lineEnding(lines: string[]): '\r' | '' {
@@ -119,8 +124,8 @@ function openBlock(
 }
 
 function trackList(state: State, body: string): void {
-  const item = LIST_MARKER.exec(body);
-  if (item) state.list = item[0].length;
+  const item = LIST_ITEM.exec(body);
+  if (item) state.list = item[1].length + item[2].length + (item[3]?.length ?? 0);
   else if (state.codeMayStart && indentOf(body) < 2) state.list = null;
 }
 
