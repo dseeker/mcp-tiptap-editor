@@ -125,8 +125,9 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   | opus server | 26 | 26 -> 26 | .0490 -> .0446 [-.0125, +.0023] | 2.96 -> 2.69 | 0 -> 0 |
 
   - By reference (Haiku `big-*`, 45 runs per cell): `default` 45 -> 44, `server` 45 -> 45.
-  - **Not as good in one cell:** Haiku `default` on the 15 `big-*` tasks, $.0042 -> $.0052 per run [+.0001, +.0021 for the difference]. Medians are $.0039 and $.0040: the gap is 3 runs in 45 that read the whole file with built-in Read (`big-undo` twice, `big-movepara` once; old 0 of 45). `server` arm there: .0029 -> .0031, noise. Haiku on the 13 matrix tasks: `default` .0051 -> .0047 (noise), `server` .0023 -> .0018 (clear).
+  - **Not as good in one cell:** Haiku `default` on the 15 `big-*` tasks, $.0042 -> $.0052 per run [+.0001, +.0021 for the difference]. Medians are $.0039 and $.0040: about three quarters of the gap is 3 runs in 45 that read the whole file with built-in Read (`big-undo` twice, `big-movepara` once; old 0 of 45). Without them new is $.0045, interval of the difference over zero. `server` arm there: .0029 -> .0031, noise. Haiku on the 13 matrix tasks: `default` .0051 -> .0047 (noise), `server` .0023 -> .0018 (clear).
   - Extra check, 10 more runs per build of those two tasks: whole-file reads on `big-movepara` 0 -> 5 of 10, on `big-undo` 2 -> 1 of 10. One of the 20 old runs failed the grade (`big-undo`); the 20 new ones were exact. Earlier round 5 runs had `big-movepara` at 4 of 10 (old) and 2 of 4 (opt-in off), so a real difference is not established. If it is real, the candidate is the shortened tool descriptions (the instructions are identical), for example `clipboard`. Not tested.
+  - The same server code had been compared on these 15 tasks earlier in round 5 (above), 60 runs each: $.0049 both, whole-file reads 4 (old) and 2 (new). Both comparisons pooled, 105 runs each: $.0046 -> $.0050 [-.0002, +.0012 for the difference], whole-file reads 4 and 5.
   - Sonnet and Opus never read the whole file in these runs. So the default build is at least as good as 2.6.0 for both; the Sonnet `default` gain is at the edge of noise.
 
 ## Layout
