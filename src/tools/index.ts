@@ -61,7 +61,7 @@ const expectSchema = z
   })
   .strict()
   .optional()
-  .describe('Fail unless doc is at rev / has text');
+  .describe('Fail unless at rev / has text');
 
 type Expect = { rev?: number; text?: string };
 type ToolResult = { content?: Array<{ type: string; text?: string }> };

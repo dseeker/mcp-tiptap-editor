@@ -98,6 +98,9 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 | move a section | `section` | `{ "operation": "move", "path": "Appendix", "before": "Usage" }` |
 | copy a section into another file (created if missing) | `section` | `{ "operation": "duplicate", "path": "Usage", "toDocumentId": "notes.md" }` |
 | copy lines into another file (omit `copy` to move) | `edit` | `{ "operation": "move_lines", "startLine": 1, "endLine": 3, "targetLine": 1, "toDocumentId": "excerpt.md", "copy": true }` |
+| copy a passage to several chapters at once (`cut_text` moves it) | `clipboard` | `{ "operation": "copy_text", "find": "First words", "through": "last words.", "into": ["Setup", "Usage"], "at": "start" }` |
+| move part of a line behind other text | `clipboard` | `{ "operation": "cut_text", "find": "One sentence.", "after": "Contact the desk." }` |
+| write one new file per heading | `section` | `{ "operation": "split_by_heading", "level": 2, "toFiles": "part-{n}.md" }` |
 | rename a heading and its `#links` | `section` | `{ "operation": "rename", "path": "Appendix", "newTitle": "Extras" }` |
 | rewrite a section | `section` | `{ "operation": "replace_body", "path": "Extras > Notes", "text": "New text." }` |
 | tick a task | `data` | `{ "operation": "list_toggle_task", "text": "write tests" }` |

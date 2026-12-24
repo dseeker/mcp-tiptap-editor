@@ -1562,6 +1562,11 @@ class TipTapClient {
     return text;
   }
 
+  /** What was last cut or copied in this document; '' if nothing */
+  getClipboard(documentId: string): string {
+    return this.documents.get(documentId)?.clipboard ?? '';
+  }
+
   /**
    * Paste clipboard content at position
    */
@@ -2601,13 +2606,16 @@ class TipTapClient {
   /**
    * Extract all code blocks with language and line numbers
    */
-  extractCodeBlocks(documentId: string): Array<{ line: number; language: string; code: string }> {
+  extractCodeBlocks(
+    documentId: string
+  ): Array<{ line: number; endLine: number; language: string; code: string }> {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
     return scanLiteral(lines)
       .fences.filter((fence) => !fence.unterminated)
       .map((fence) => ({
         line: fence.open + 1,
+        endLine: fence.contentEnd + 1,
         language: fence.info.trim() || 'plain',
         code: fenceContent(lines, fence).join('\n')
       }));

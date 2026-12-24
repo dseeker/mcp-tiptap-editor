@@ -68,8 +68,8 @@ const inputSchema = z.object({
     z
       .object({
         tool: toolName,
-        operation: z.string().describe('Operation of that tool'),
-        params: z.record(z.any()).optional().describe('Parameters for the operation'),
+        operation: z.string(),
+        params: z.record(z.any()).optional(),
         expect: z
           .object({
             rev: z.number().int().optional(),
@@ -84,10 +84,7 @@ const inputSchema = z.object({
     .enum(['sequential', 'mapped'])
     .optional()
     .describe('mapped: every line/column in ALL steps refers to the document as of this call'),
-  atomic: z
-    .boolean()
-    .optional()
-    .describe('Roll back everything if a step fails (default true when mode=mapped)')
+  atomic: z.boolean().optional().describe('Roll back everything if a step fails')
 });
 type Args = Omit<z.infer<typeof inputSchema>, 'operations' | 'mode' | 'atomic'> & {
   operations: Step[];
@@ -123,8 +120,8 @@ const COORDS: Record<string, Record<string, Kind>> = {
   'edit.insert_lines': { line: 'insert' },
   'edit.delete_lines': LINES,
   'edit.move_lines': { ...LINES, targetLine: 'insert' },
-  'clipboard.cut_text': { range: 'range' },
-  'clipboard.copy_text': { range: 'range' },
+  'clipboard.cut_text': { range: 'range', ...LINES },
+  'clipboard.copy_text': { range: 'range', ...LINES },
   'clipboard.paste_text': { position: 'pos' },
   'clipboard.paste_block': { line: 'insert' },
   'format.apply_style': { range: 'range' },
@@ -393,6 +390,10 @@ function isMutating(documentId: string, { tool, operation, params = {} }: Step):
       return params.autofix === true;
     case 'edit.move_lines':
       return !params.copy || (params.toDocumentId ?? documentId) === documentId;
+    case 'clipboard.copy_text': {
+      const placed = params.into ?? params.after;
+      return placed != null && (params.toDocumentId ?? documentId) === documentId;
+    }
     case 'section.duplicate':
       return !params.toDocumentId || params.toDocumentId === documentId;
     default:
@@ -543,6 +544,9 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
           } as never);
       if (!deferred && op.tool === 'document' && op.operation === 'save_to_file') {
         written.push(String(stepParams.filePath));
+      }
+      if (op.operation === 'split_by_heading' && stepParams.toFiles != null) {
+        written.push(String(stepParams.toFiles));
       }
       results.push({
         step: i + 1,

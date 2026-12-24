@@ -36,10 +36,7 @@ const PARAMS: ParamTable = {
 };
 
 const inputSchema = z.object({
-  documentId: z
-    .string()
-    .optional()
-    .describe('Document identifier (optional only for find_text with allDocuments: true)'),
+  documentId: z.string().optional().describe('optional for find_text with allDocuments'),
   operation: z.enum([
     'find_text',
     'find_heading',
@@ -49,10 +46,7 @@ const inputSchema = z.object({
   ]),
 
   // Operation-specific parameters (all optional)
-  searchText: z
-    .string()
-    .optional()
-    .describe('Text to search for (find_text/format_matches/delete_matches)'),
+  searchText: z.string().optional().describe('Text to search for'),
   caseSensitive: z.boolean().optional().describe('default false'),
   regex: z
     .boolean()
@@ -70,7 +64,6 @@ const inputSchema = z.object({
   format: z
     .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
     .optional()
-    .describe('Format to apply for format_matches')
 });
 type Args = Required<z.infer<typeof inputSchema>>;
 
@@ -272,7 +265,7 @@ function requireDocumentId(args: Args): string {
 export const searchTool = {
   name: 'search',
   description: `Locate text or headings to edit, and format or delete the matches.
-find_text: output "<docId> L<line>:C<col> [Section] ctx «match» ctx"; documentId optional with allDocuments:true; regex max 200 chars, 300ms; maxResults default 20, scan capped at 1000.
+find_text: output "<docId> L<line>:C<col> [Section] ctx «match» ctx"; documentId optional with allDocuments:true.
 get_changes: line numbers modified since create/load (prefer document.changes with sinceRev).`,
 
   inputSchema,

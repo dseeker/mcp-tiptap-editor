@@ -18,7 +18,7 @@ import {
   type BulkSpec
 } from './bulk-edit.js';
 import { bodyOf, save } from './section.js';
-import { findHeadingIndex } from './headings.js';
+import { resolveAnchor, sectionBounds, type Position1 } from './anchor.js';
 import { LISTING_CHARS, windowLine } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
@@ -54,55 +54,6 @@ const REQUIRED: RequiredParams = {
   bulk_commit: ['token']
 };
 
-type Position1 = { line: number; column: number };
-type Anchor = { find: string; occurrence?: number; within?: string };
-
-function offsetToPosition(text: string, offset: number): Position1 {
-  const before = text.slice(0, offset).split('\n');
-  return { line: before.length, column: before[before.length - 1].length + 1 };
-}
-
-/** Body range of a section: lines after the heading up to the next heading of same or higher level. */
-function sectionBounds(documentId: string, text: string, within: string): [number, number] {
-  const toc = tiptapClient.getTableOfContents(documentId);
-  const index = findHeadingIndex(toc, within);
-  const next = toc.slice(index + 1).find((h) => h.level <= toc[index].level);
-  const lineStarts = [0];
-  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
-  const start = lineStarts[toc[index].endLine] ?? text.length;
-  const end = next ? lineStarts[next.line - 1] : text.length;
-  return [start, end];
-}
-
-function findAll(text: string, find: string, from: number, to: number): number[] {
-  const hits: number[] = [];
-  let at = text.indexOf(find, from);
-  while (at !== -1 && at + find.length <= to) {
-    hits.push(at);
-    at = text.indexOf(find, at + 1);
-  }
-  return hits;
-}
-
-const snippet = (s: string) => (s.length > 80 ? s.slice(0, 77) + '...' : s);
-
-function nearestLines(text: string, find: string): string[] {
-  const words = new Set(find.toLowerCase().split(/\s+/).filter(Boolean));
-  return text
-    .split('\n')
-    .map((line) => ({
-      line,
-      score: line
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((w) => words.has(w)).length
-    }))
-    .filter((c) => c.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((c) => `  ${snippet(c.line.trim())}`);
-}
-
 const ECHO_WIDTH = 80;
 
 /** The line(s) an edit left behind (max 3), long ones windowed around where the new text ends */
@@ -123,52 +74,6 @@ function echo(documentId: string, from: Position1, text: string): string {
       return `\nL${n}: ${head}${line.slice(start, start + ECHO_WIDTH)}${tail}`;
     })
     .join('');
-}
-
-/** Names the matches (1-based occurrence) that are an entire line */
-function wholeLineNote(text: string, hits: number[], length: number): string {
-  const whole = hits.flatMap((h, i) => {
-    const starts = h === 0 || text[h - 1] === '\n';
-    const ends = /^\r?(\n|$)/.test(text.slice(h + length, h + length + 2));
-    return starts && ends ? [i + 1] : [];
-  });
-  if (whole.length === 0) return '';
-  const verb = whole.length === 1 ? 'is a whole line' : 'are whole lines';
-  return `\noccurrence ${whole.slice(0, 5).join(', ')} ${verb}`;
-}
-
-function describeMatches(text: string, hits: number[], length: number): string {
-  return hits
-    .slice(0, 5)
-    .map((h) => {
-      const p = offsetToPosition(text, h);
-      const around = text.slice(Math.max(0, h - 30), h + length + 30).replace(/\n/g, ' ');
-      return `  ${p.line}:${p.column}  ...${around}...`;
-    })
-    .join('\n');
-}
-
-/** Resolve a unique anchor match to its start/end line:column positions. */
-function resolveAnchor(documentId: string, anchor: Anchor): { from: Position1; to: Position1 } {
-  const { find, occurrence, within } = anchor;
-  if (!find) throw new Error('find must not be empty');
-  const text = tiptapClient.getContent(documentId, 'text');
-  const [lo, hi] = within ? sectionBounds(documentId, text, within) : [0, text.length];
-  const hits = findAll(text, find, lo, hi);
-  if (hits.length === 0) {
-    const near = nearestLines(text, find);
-    const hint = near.length ? `\nNearest candidates:\n${near.join('\n')}` : '';
-    throw new Error(`no match for "${snippet(find)}"${within ? ` within "${within}"` : ''}${hint}`);
-  }
-  if (occurrence === undefined && hits.length > 1) {
-    throw new Error(
-      `${hits.length} matches; pass occurrence (1-based) or add more context:\n${describeMatches(text, hits, find.length)}${wholeLineNote(text, hits, find.length)}`
-    );
-  }
-  const n = occurrence ?? 1;
-  if (n < 1 || n > hits.length) throw new Error(`occurrence ${n} out of range (1-${hits.length})`);
-  const at = hits[n - 1];
-  return { from: offsetToPosition(text, at), to: offsetToPosition(text, at + find.length) };
 }
 
 /** move_lines into another document, or as a copy */
@@ -306,8 +211,7 @@ export const editTool = {
 Positions are line:column (1-indexed, UTF-16 columns).
 replace_unique/insert_before/insert_after: match literal text; error with candidates on 0 or several matches unless occurrence given.
 bulk: find/replace, matches case; dryRun (default) returns a token that bulk_commit applies, refused if doc changed.
-Range = { "from": {line,column}, "to": {line,column} }.
-Params: replace_all searchText/replaceText; replace_unique find/with; bulk pattern/replacement.
+replace_all: searchText/replaceText.
 move_lines: toDocumentId (new file ok), copy.
 e.g. {operation:"replace_unique",find:"teh",with:"the",within:"Intro",expect:{rev:7}}
 Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on the next edit; don't re-read to verify.`,

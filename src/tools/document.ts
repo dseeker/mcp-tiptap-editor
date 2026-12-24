@@ -592,6 +592,41 @@ export function settleCreated(ids: string[]): string[] {
   });
 }
 
+/**
+ * Writes new files and opens them as documents, all or none. They take over the byte order mark and
+ * line endings of the file `like` was loaded from.
+ */
+export function createFiles(like: string, files: { id: string; text: string }[]): void {
+  const open = new Set(tiptapClient.listDocuments());
+  const targets = files.map(({ id, text }) => {
+    const safePath = open.has(id) ? null : creatablePath(id);
+    if (!safePath || holderOf(safePath)) {
+      throw new UserError(`cannot create "${id}": it exists, or is not a text file name`);
+    }
+    return { id, text, safePath };
+  });
+  const encoding = encodingByDoc.get(like);
+  const written: typeof targets = [];
+  try {
+    for (const target of targets) {
+      const { id, text, safePath } = target;
+      saveFileContent(safePath, encoding ? encodeFileText(text, encoding) : text, false);
+      written.push(target);
+      tiptapClient.createDocument(id, text);
+      if (encoding) encodingByDoc.set(id, { ...encoding });
+      sourceByDoc.set(id, { path: safePath, name: id });
+      recordFile(id, safePath);
+      if (autosaveEnabled()) boundByDoc.set(id, safePath);
+    }
+  } catch (error) {
+    for (const { id, safePath } of written) {
+      rmSync(safePath, { force: true });
+      if (tiptapClient.listDocuments().includes(id)) tiptapClient.deleteDocument(id);
+    }
+    throw error;
+  }
+}
+
 /** Whether saving would change nothing: the bound file already holds exactly this */
 const alreadySaved = (documentId: string, safePath: string, content: string): boolean =>
   boundPath(documentId) === safePath && readFileCapped(safePath) === content;
@@ -693,34 +728,29 @@ const inputSchema = z.object({
     .string()
     .optional()
     .describe('Document id you choose (load_from_file: defaults to the file name; not for list)'),
-  operation: z
-    .enum([
-      'create',
-      'set_content',
-      'load_from_file',
-      'list_files',
-      'save_to_file',
-      'get_content',
-      'get_info',
-      'read',
-      'list',
-      'delete',
-      'changes',
-      'compute_diff',
-      'apply_patch'
-    ])
-    .describe('Document operation to perform'),
+  operation: z.enum([
+    'create',
+    'set_content',
+    'load_from_file',
+    'list_files',
+    'save_to_file',
+    'get_content',
+    'get_info',
+    'read',
+    'list',
+    'delete',
+    'changes',
+    'compute_diff',
+    'apply_patch'
+  ]),
 
   // Operation-specific parameters (all optional)
-  content: z.string().optional().describe('Content for create/set_content'),
+  content: z.string().optional().describe('create/set_content'),
   filePath: z
     .string()
     .optional()
     .describe('load/save path; must be inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
-  overwrite: z
-    .boolean()
-    .optional()
-    .describe('save_to_file: replace an existing file (default false)'),
+  overwrite: z.boolean().optional().describe('save_to_file: replace an existing file '),
   force: z
     .boolean()
     .optional()
@@ -735,8 +765,8 @@ const inputSchema = z.object({
   maxTokens: z.number().int().positive().optional().describe('read: token budget (default 2000)'),
   cursor: z.number().int().optional().describe('read: next start line from a truncated read'),
   sinceRev: z.number().int().optional().describe('changes: revision to diff against'),
-  sourceDocId: z.string().optional().describe('Source document for compute_diff'),
-  targetDocId: z.string().optional().describe('Target document for compute_diff'),
+  sourceDocId: z.string().optional(),
+  targetDocId: z.string().optional(),
   patch: z
     .union([
       z.string(),
@@ -930,7 +960,7 @@ export const documentTool = {
   description: `Open, read and save files to edit. create is for scratch or target documents, not for drafting.
 Loaded/saved files auto-save on edit and reload if changed (TIPTAP_AUTOSAVE=off).
 load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json files under the allowed roots (list = open docs).
-save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/; refuses existing files unless overwrite:true; checks for external changes (force:true skips).
+save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/.
 read: windowed "L<n>: text" output, prefer for large docs; page with cursor from "[truncated; next cursor=N]".
 changes: sinceRev from a [rev N] footer; docs up to 1 MiB.
 apply_patch: unified diff (matched by context, atomic) or {operations}.`,

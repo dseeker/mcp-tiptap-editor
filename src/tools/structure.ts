@@ -223,7 +223,6 @@ export const structureTool = {
   name: 'structure',
   description: `Create or refresh a table of contents, validate, extract links and code. Do not type a TOC by hand.
 update_toc{levels}; insertLine only for a new TOC.
-Also get_toc, get_hierarchy, get_statistics.
 Read-only except update_toc, validate autofix:true and auto_format_code.`,
 
   inputSchema,
@@ -328,7 +327,7 @@ Read-only except update_toc, validate autofix:true and auto_format_code.`,
           const rows = codeBlocks.map((block) => {
             const preview =
               block.code.length > 50 ? block.code.substring(0, 50) + '...' : block.code;
-            return `  Line ${block.line} (${clip(block.language, 40)}): ${preview}`;
+            return `  Line ${block.line}-${block.endLine} (${clip(block.language, 40)}): ${preview}`;
           });
           const codeList = boundedRows(rows, 'use navigate select codeblock[lang=..]').join('\n');
 

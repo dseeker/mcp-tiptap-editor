@@ -10,6 +10,7 @@ import { tiptapClient, parseHeadings, headingSignature } from '../tiptap/client.
 import { slugs } from '../utils/slug.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { findHeadingIndex } from './headings.js';
+import { createFiles } from './document.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -39,7 +40,7 @@ const PARAMS: ParamTable = {
     duplicate: ['before', 'after', 'atEnd', 'toDocumentId', 'newTitle', 'fixLinks'],
     swap: ['fixLinks'],
     rename: ['fixLinks'],
-    split_by_heading: ['level', 'idPrefix']
+    split_by_heading: ['level', 'idPrefix', 'toFiles']
   }
 };
 
@@ -68,6 +69,7 @@ const inputSchema = z.object({
   fromDocumentIds: z.array(z.string()).optional(),
   level: z.number().optional(),
   idPrefix: z.string().optional(),
+  toFiles: z.string().optional().describe("'part-{n}.md' or '{slug}.md'"),
   fixLinks: z.boolean().optional()
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
@@ -124,14 +126,14 @@ function insertionIndex(
   throw new UserError('specify before, after or atEnd');
 }
 
-const isBlank = (line: string) => line.trim() === '';
-const trimBlankEnd = (lines: string[]) => {
+export const isBlank = (line: string) => line.trim() === '';
+export const trimBlankEnd = (lines: string[]) => {
   let end = lines.length;
   while (end > 0 && isBlank(lines[end - 1])) end--;
   return lines.slice(0, end);
 };
 const blankTail = (lines: string[]) => lines.slice(trimBlankEnd(lines).length);
-const leadingBlanks = (lines: string[]) => {
+export const leadingBlanks = (lines: string[]) => {
   const first = lines.findIndex((l) => !isBlank(l));
   return lines.slice(0, first < 0 ? lines.length : first);
 };
@@ -142,7 +144,8 @@ const startsWithSetext = (lines: string[]) => {
 };
 
 /** A generated blank line, ending like the line above it. */
-const blankAfter = (lines: string[]) => (lines[lines.length - 1]?.endsWith('\r') ? '\r' : '');
+export const blankAfter = (lines: string[]) =>
+  lines[lines.length - 1]?.endsWith('\r') ? '\r' : '';
 
 /** Concatenates line groups; text directly above a setext heading would become part of it. */
 function stitch(...parts: string[][]): string[] {
@@ -199,7 +202,11 @@ export function sectionText(documentId: string, path: string, bodyOnly = false):
 function get(args: Args) {
   const text = sectionText(args.documentId, args.path, args.bodyOnly);
   const body = text.length > MAX_GET_CHARS ? `${text.slice(0, MAX_GET_CHARS)}\n[truncated]` : text;
-  return reply(body);
+  const s = resolve(args.documentId, args.path);
+  const first = args.bodyOnly ? s.headingEnd + 1 : s.start;
+  // apart from the text: callers count lines in it, and edits take the numbers of the file
+  const where = `[lines ${first}-${s.end} of the file; count from ${first}, not from 1]`;
+  return { content: [...reply(body).content, { type: 'text' as const, text: where }] };
 }
 
 /** The new body between the old body's leading and trailing blank runs. */
@@ -614,26 +621,54 @@ function uncovered(lines: string[], from: number, covered: Set<number>): string 
   return ranges.map(([a, b]) => (a === b ? `L${a}` : `L${a}-${b}`)).join(', ');
 }
 
+/** Document ids of the parts: numbered, or the file names that the `toFiles` pattern gives */
+function partIds(args: Args, starts: Heading[]): string[] {
+  const { toFiles } = args;
+  if (toFiles == null) {
+    return starts.map((_, n) => `${args.idPrefix ?? args.documentId}-${n + 1}`);
+  }
+  if (args.idPrefix != null) throw new UserError('pass idPrefix or toFiles, not both');
+  if (!/\{(n|slug)\}/.test(toFiles)) {
+    throw new UserError("toFiles needs {n} or {slug}, e.g. 'part-{n}.md'");
+  }
+  const names = slugs(starts.map((h) => h.text));
+  return starts.map((_, n) =>
+    toFiles.replace(/\{(n|slug)\}/g, (_m, key) => (key === 'slug' && names[n]) || String(n + 1))
+  );
+}
+
 function splitByHeading(args: Args) {
   const { documentId } = args;
-  const level = args.level ?? 1;
   const lines = linesOf(documentId);
   const toc = tiptapClient.getTableOfContents(documentId);
+  const level = args.level ?? (toc.length > 0 ? Math.min(...toc.map((h) => h.level)) : 1);
   const starts = toc.filter((h) => h.level === level);
   if (starts.length === 0) throw new UserError(`no level-${level} headings in '${documentId}'`);
-  const prefix = args.idPrefix ?? documentId;
-  const ids = starts.map((_, n) => `${prefix}-${n + 1}`);
+  const ids = partIds(args, starts);
   assertCanCreate(ids);
+  const parts: string[] = [];
   const created: string[] = [];
   const covered = new Set<number>();
   try {
     starts.forEach((h, n) => {
       const next = toc.slice(toc.indexOf(h) + 1).find((x) => x.level <= level);
       const end = next ? next.line - 1 : lines.length;
-      tiptapClient.createDocument(ids[n], lines.slice(h.line - 1, end).join('\n'));
       for (let i = h.line - 1; i < end; i++) covered.add(i);
+      const part = lines.slice(h.line - 1, end);
+      if (args.toFiles) {
+        parts.push(`${trimBlankEnd(part).join('\n')}\n`);
+        return;
+      }
+      tiptapClient.createDocument(ids[n], part.join('\n'));
       created.push(ids[n]);
     });
+    if (args.toFiles) {
+      createFiles(
+        documentId,
+        parts.map((text, n) => ({ id: ids[n], text }))
+      );
+      created.push(...ids);
+    }
   } catch (error) {
     created.forEach((id) => tiptapClient.deleteDocument(id));
     throw error;
@@ -642,7 +677,12 @@ function splitByHeading(args: Args) {
   const note = skipped > 0 ? `; skipped ${skipped} preamble line(s) before the first heading` : '';
   const missed = uncovered(lines, starts[0].line - 1, covered);
   const rest = missed ? `; not copied: ${missed}` : '';
-  return reply(`created ${created.length} documents: ${created.join(', ')}${note}${rest}`);
+  const kind = args.toFiles ? 'files' : 'documents';
+  const kept = args.toFiles ? `; '${documentId}' is unchanged` : '';
+  const names = args.toFiles ? created.map((id, n) => `${id} '${starts[n].text}'`) : created;
+  return reply(
+    `${args.toFiles ? 'saved' : 'created'} ${created.length} ${kind}: ${names.join(', ')}${kept}${note}${rest}`
+  );
 }
 
 const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
@@ -659,10 +699,10 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const sectionTool = {
   name: 'section',
-  description: `Move, copy, delete, rename or replace whole sections of an existing file by heading path, without sending their text.
+  description: `Move, copy, delete, rename or replace whole sections of an existing file by heading path, split or join files, without sending their text.
 Paths: 'Parent > Child', case-insensitive.
 move: one of before/after (heading path) or atEnd; with toDocumentId (new file ok) they refer to that doc. duplicate: like move, default after the original (else atEnd); newTitle required in the same doc, child headings keep their titles.
-rename: also rewrites #anchors (fixLinks, default true). split_by_heading: level (default 1), ids <idPrefix>-<n>.`,
+rename: also rewrites #anchors (fixLinks, default true). concat: appends the files fromDocumentIds to documentId, blank line between; do not read them. split_by_heading: one file per heading of level (default the highest) with toFiles, else documents <idPrefix>-<n>.`,
 
   inputSchema,
   params: PARAMS,

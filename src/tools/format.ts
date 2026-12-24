@@ -104,17 +104,16 @@ const inputSchema = z.object({
   range: RangeSchema.optional(),
   format: z
     .enum(['bold', 'italic', 'strike', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
-    .optional()
-    .describe('Format for apply_style/apply_heading'),
+    .optional(),
   startLine: z.number().optional(),
   endLine: z.number().optional(),
-  listType: z.enum(['bullet', 'numbered']).optional().describe('List type for to_list'),
-  indentString: z.string().optional().describe('Indent string (default: "  ")'),
-  commentSyntax: z.string().optional().describe('Comment syntax (default: "// ")'),
+  listType: z.enum(['bullet', 'numbered']).optional(),
+  indentString: z.string().optional().describe('default two spaces'),
+  commentSyntax: z.string().optional().describe('default "// "'),
   fromLevel: z.number().min(1).max(6).optional(),
   toLevel: z.number().min(1).max(6).optional(),
   line: z.number().optional(),
-  descending: z.boolean().optional().describe('Sort descending (default: false)')
+  descending: z.boolean().optional()
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
