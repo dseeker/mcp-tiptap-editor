@@ -39,7 +39,7 @@ interface State {
 
 const QUOTE_PREFIX = /^(?: {0,3}>[ \t]?)*/;
 /** The one list item pattern: indent, marker, gap (absent on a bare marker), rest of the line */
-export const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*?))?\r?$/;
+export const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)([^]*?))?\r?$/;
 const FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)$/;
 const RAW_HTML = /^<(pre|script|style|textarea)(\s|>|$)/i;
 const RAW_HTML_END = /<\/(pre|script|style|textarea)>/i;

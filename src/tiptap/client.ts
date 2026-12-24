@@ -668,6 +668,8 @@ function changedLines(before: string[], after: string[]): number[] {
 
 /** Above this many single-line edits, rewrite the affected blocks in one step */
 const BATCH_EDIT_THRESHOLD = 200;
+/** Above this many runs of changed lines, one step: each step rebuilds the document */
+const LINE_RUN_THRESHOLD = 50;
 
 /** StepMap triples (start, oldSize, newSize) in old-document positions; adjacent changes merge */
 function addRange(ranges: number[], start: number, oldSize: number, newSize: number): void {
@@ -827,7 +829,7 @@ function queueLines(tr: Transaction, after: string[]): void {
     return removed.get(text)?.[n];
   };
   const changes = gaps.map((gap) => gapChanges(doc, nodes, gap, moved));
-  if (gaps.length > BATCH_EDIT_THRESHOLD) return applyBlocks(tr, changes.flat());
+  if (gaps.length > LINE_RUN_THRESHOLD) return applyBlocks(tr, changes.flat());
   // bottom-up, so earlier offsets stay valid
   for (const run of changes.reverse()) applyBlocks(tr, run);
 }

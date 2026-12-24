@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { Transform } from '@tiptap/pm/transform';
 import { tiptapClient } from '../tiptap/client.js';
 import { documentTool } from '../tools/document.js';
+import { formatTool } from '../tools/format.js';
 import { sectionTool } from '../tools/section.js';
 
 const run = (operation: string, args: object) =>
@@ -40,6 +42,21 @@ describe('undo memory', () => {
     expect(tiptapClient.getContent('mem', 'text')).toBe(big);
     expect(tiptapClient.redo('mem')).toBe(true);
     expect(tiptapClient.getContent('mem', 'text')).toBe(moved);
+  });
+
+  test('many changed runs are written as one step, not one rebuild per run', async () => {
+    tiptapClient.createDocument('mem', DOC);
+    const step = spyOn(Transform.prototype, 'step');
+    await formatTool.handler({
+      documentId: 'mem',
+      operation: 'convert_levels',
+      fromLevel: 2,
+      toLevel: 3
+    } as never);
+    expect(step.mock.calls.length).toBe(1);
+    step.mockRestore();
+    expect(tiptapClient.undo('mem')).toBe(true);
+    expect(tiptapClient.getContent('mem', 'text')).toBe(DOC);
   });
 
   test('a missing snapshot of a large document names the size limit', async () => {

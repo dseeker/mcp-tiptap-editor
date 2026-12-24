@@ -5,6 +5,7 @@
 import { describe, test, expect, afterEach } from 'bun:test';
 import { parseHeadings, tiptapClient } from '../tiptap/client';
 import { sectionTool } from '../tools/section';
+import { literalFlags } from '../tiptap/literal';
 import { structureTool, autofixMarkdown } from '../tools/structure';
 import { navigateTool } from '../tools/navigate';
 import { formatTool } from '../tools/format';
@@ -106,6 +107,11 @@ describe('setext detection', () => {
     ['spaced rule', 'Title\n- - -']
   ])('ignores: %s', (_name, content) => {
     expect(found(content)).toEqual([]);
+  });
+
+  test.each(['\u2028', '\u2029', '\r'])('a list item containing %j stays a list item', (char) => {
+    expect(found(`- a${char}b\n---`)).toEqual([]);
+    expect(literalFlags([`- x${char}`, '', '    code'])).toEqual([false, false, false]);
   });
 });
 
