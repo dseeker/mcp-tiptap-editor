@@ -111,6 +111,23 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - The price is Sonnet (13 matrix tasks, the 10 with all four builds, 1 run): `14be78e` $0.044, HEAD $0.030, default $0.042, opted in $0.032. So the Sonnet saving of round 3 came from `alwaysLoad`, not the instructions, and users now get it only by opting in. Opus was not re-measured.
   - Rejected: keeping the flag with a description that names the large-block operations (30 runs: 30 exact, server used 26, $0.0059).
   - For the owner: this replaces the decision to always load. To go back, make `TIPTAP_ALWAYS_LOAD` default on in `src/tools/sequence.ts`; Haiku then measured 76/90 server use and about $0.001 more per large-block run.
+- Cost round 5 confirmation: `14be78e` (published as 2.6.0) against `4142bdf` (opt-in off), interleaved, large file, `default` and `server` arms, client 2.1.358. Haiku: 13 matrix and 15 `big-*` tasks, 3 runs; Sonnet and Opus: 13 matrix tasks, 2 runs. 544 runs; with warm-ups and the 40 extra runs below, $12.81. Rows: `round5-confirm-*.json`. All 544 exact on both builds.
+
+  Old -> new. `$` is the mean of per-task means; the interval is the 95% bootstrap interval over tasks of new minus old. Used server and failed calls are totals.
+
+  | Model, arm | Runs per build | Used server | $/task | requests | failed calls |
+  |---|---|---|---|---|---|
+  | haiku default | 84 | 74 -> 74 | .0046 -> .0049 [-.0002, +.0011] | 4.96 -> 4.90 | 14 -> 12 |
+  | haiku server | 84 | 84 -> 84 | .0026 -> .0025 [-.0004, +.0002] | 4.83 -> 4.51 | 20 -> 22 |
+  | sonnet default | 26 | 22 -> 23 | .0490 -> .0459 [-.0068, -.0001] | 3.92 -> 3.73 | 2 -> 1 |
+  | sonnet server | 26 | 26 -> 26 | .0260 -> .0195 [-.0111, -.0027] | 3.69 -> 2.81 | 1 -> 3 |
+  | opus default | 26 | 20 -> 20 | .0805 -> .0788 [-.0064, +.0020] | 3.46 -> 3.27 | 0 -> 1 |
+  | opus server | 26 | 26 -> 26 | .0490 -> .0446 [-.0125, +.0023] | 2.96 -> 2.69 | 0 -> 0 |
+
+  - By reference (Haiku `big-*`, 45 runs per cell): `default` 45 -> 44, `server` 45 -> 45.
+  - **Not as good in one cell:** Haiku `default` on the 15 `big-*` tasks, $.0042 -> $.0052 per run [+.0001, +.0021 for the difference]. Medians are $.0039 and $.0040: the gap is 3 runs in 45 that read the whole file with built-in Read (`big-undo` twice, `big-movepara` once; old 0 of 45). `server` arm there: .0029 -> .0031, noise. Haiku on the 13 matrix tasks: `default` .0051 -> .0047 (noise), `server` .0023 -> .0018 (clear).
+  - Extra check, 10 more runs per build of those two tasks: whole-file reads on `big-movepara` 0 -> 5 of 10, on `big-undo` 2 -> 1 of 10. One of the 20 old runs failed the grade (`big-undo`); the 20 new ones were exact. Earlier round 5 runs had `big-movepara` at 4 of 10 (old) and 2 of 4 (opt-in off), so a real difference is not established. If it is real, the candidate is the shortened tool descriptions (the instructions are identical), for example `clipboard`. Not tested.
+  - Sonnet and Opus never read the whole file in these runs. So the default build is at least as good as 2.6.0 for both; the Sonnet `default` gain is at the edge of noise.
 
 ## Layout
 
