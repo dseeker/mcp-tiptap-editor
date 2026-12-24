@@ -234,6 +234,8 @@ const HEAD = prose(21, 4);
 const TAIL = `Escalation works as follows. ${prose(22, 9)}`;
 const GUIDE = ['Setup', 'Usage', 'Storage', 'Security', 'Limits', 'Support'].map((t, i) => `## ${t}\n\n${prose(30 + i, 8)}\n\n### ${t} notes\n\n${prose(40 + i, 6)}\n`);
 const NOTES = Object.fromEntries(['jan', 'feb', 'mar', 'apr'].map((m, i) => [`notes-${m}.md`, `## Notes ${m}\n\n${prose(50 + i, 12)}\n\n- ${prose(60 + i, 1)}\n- ${prose(70 + i, 1)}\n`]));
+const TERMS = [...Array(30).keys()].map((i) => `${A[(i * 7 + 3) % 10]} ${V[(i * 13 + 5) % 20]}: ${prose(80 + i, 1)}`);
+const withTerms = (o) => o.replace('## Metrics\n', `## Glossary\n\nTerms used in this handbook.\n\n${bullets(TERMS)}\n## Metrics\n`);
 const lastly = (o, i, text) => inChapter(o, i, (c) => c.replace(INTRO_LINK, `${INTRO_LINK}\n${text}`));
 const under = (o, i, text) => inChapter(o, i, (c) => c.replace(`## Chapter ${i}\n\n`, `## Chapter ${i}\n\n${text}\n\n`));
 const big = (setup, prompt, edit, block) => ({ prompt, setup, block, ...book(edit) });
@@ -268,7 +270,22 @@ Object.assign(TASKS, {
     (o) => o.replace(QUOTED, QUOTED.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')), QUOTED),
   'big-tail': big((o) => under(under(o, 5, 'Contact the desk.'), 2, `${HEAD} ${TAIL}`),
     "In Chapter 2, the first paragraph goes off topic from 'Escalation works as follows.' to its end. Move that part to the end of the paragraph 'Contact the desk.' in Chapter 5, after a space. Leave no trailing space behind.",
-    (o) => o.replace(` ${TAIL}`, '').replace('Contact the desk.', `Contact the desk. ${TAIL}`), TAIL)
+    (o) => o.replace(` ${TAIL}`, '').replace('Contact the desk.', `Contact the desk. ${TAIL}`), TAIL),
+  'big-sort': big(withTerms, 'Put the entries of the Glossary list in alphabetical order.',
+    (o) => o.replace(bullets(TERMS), bullets([...TERMS].sort())), bullets(TERMS)),
+  'big-numbered': big(withTerms, 'Turn the Glossary bullet list into a numbered list (1., 2., 3. and so on), keeping the order.',
+    (o) => o.replace(bullets(TERMS), TERMS.map((t, i) => `${i + 1}. ${t}\n`).join('')), bullets(TERMS)),
+  'big-swap': big((o) => under(under(o, 2, RUNBOOK), 5, POLICY),
+    'Chapters 2 and 5 are in the wrong order: put each where the other one is now, with their content.',
+    (o) => { const { parts, find } = split(o); const [a, b] = [find(2), find(5)]; [parts[a], parts[b]] = [parts[b], parts[a]]; return parts.join(''); },
+    `${RUNBOOK}\n${POLICY}`),
+  'big-undo': big((o) => under(under(o, 4, POLICY), 6, RUNBOOK),
+    "Put the long paragraph directly under '## Chapter 4' in capital letters. Then take that back, so that it reads exactly as before, and put the long paragraph directly under '## Chapter 6' in capital letters instead.",
+    (o) => o.replace(RUNBOOK, RUNBOOK.toUpperCase()), `${RUNBOOK}\n${POLICY}`),
+  // the paragraph is named by its start, not its place
+  'big-named': big((o) => under(o, 4, `${HEAD}\n\n${RUNBOOK}\n\n${TAIL}`),
+    "In Chapter 4, the paragraph that starts 'Escalation works as follows.' must be entirely in capital letters. Change nothing else.",
+    (o) => o.replace(TAIL, TAIL.toUpperCase()), TAIL)
 });
 
 export const startText = (size, task) => (TASKS[task].setup ?? ((s) => s))(fixture(size));

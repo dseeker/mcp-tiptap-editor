@@ -205,6 +205,25 @@ const append =
 /** one word of the block typed wrongly, as a retype would */
 const typo = (file = 'handbook.md'): Edit => sub(' before the ', ' before a ', file);
 
+/** rewrites the entries of the Glossary list */
+const glossary = (edit: (items: string[]) => string[]): Edit =>
+  on((t) => {
+    const list = span(t.split('## Glossary\n')[1], '- ', '\n\n').trimEnd();
+    return sub(list, edit(list.split('\n')).join('\n'));
+  });
+const numberedTerms = glossary((items) => items.map((l, i) => l.replace('- ', `${i + 1}. `)));
+const swapped: Edit = (f) => {
+  const parts = f['handbook.md'].split(/^(?=## )/m);
+  [parts[2], parts[5]] = [parts[5], parts[2]];
+  f['handbook.md'] = parts.join('');
+};
+/** block `n` (from 0) of "## Chapter i" in capital letters */
+const capitals = (i: number, n = 0): Edit =>
+  on((t) => {
+    const block = t.split(`## Chapter ${i}\n\n`)[1].split('\n\n')[n];
+    return sub(block, block.toUpperCase());
+  });
+
 const bigCases: Record<string, { right: Edit; wrong: Edit[] }> = (() => {
   const copycode = on((t) => atEnd(5, code(t)));
   const codeout = on((t, f) => {
@@ -252,7 +271,24 @@ const bigCases: Record<string, { right: Edit; wrong: Edit[] }> = (() => {
       // separate quotes, not one
       wrong: [quoteWith(''), all(quoteWith('>'), typo())]
     },
-    'big-tail': { right: tail, wrong: [() => {}, all(tail, typo())] }
+    'big-tail': { right: tail, wrong: [() => {}, all(tail, typo())] },
+    'big-sort': {
+      right: glossary((items) => [...items].sort()),
+      wrong: [
+        () => {},
+        all(
+          glossary((items) => [...items].sort()),
+          typo()
+        )
+      ]
+    },
+    'big-numbered': {
+      right: numberedTerms,
+      wrong: [() => {}, glossary((items) => [...items].sort()), all(numberedTerms, typo())]
+    },
+    'big-swap': { right: swapped, wrong: [() => {}, all(swapped, typo())] },
+    'big-undo': { right: capitals(6), wrong: [capitals(4), all(capitals(4), capitals(6))] },
+    'big-named': { right: capitals(4, 2), wrong: [() => {}, capitals(4), capitals(4, 1)] }
   };
 })();
 
