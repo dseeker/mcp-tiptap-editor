@@ -8,7 +8,7 @@
 //   arm   base (Read,Edit,Write,Grep,Bash) | noshell (Read,Edit,Write,Grep) | server (tiptap only, no shell)
 //         | mixed (both, prompt names neither) | default (every built-in plus the server, prompt names neither,
 //         Claude Code's own tool search decides what is loaded)
-//   model haiku | sonnet
+//   model haiku | sonnet | opus
 //   task  see tasks.mjs; the ops-* group (history, clipboard, formatting, several files) is selected by 'ops-',
 //         the big-* group (blocks of 0.7-6.9k characters) by 'big-'
 // --save-prompt appends "Save results to disk when done." to the prompt, as in the runs up to 2.3.0.
@@ -56,7 +56,7 @@ const filter = new RegExp(positionals[0]);
 const queue = [];
 for (const size of SIZES)
   for (const arm of Object.keys(ARMS))
-    for (const model of ['haiku', 'sonnet'])
+    for (const model of ['haiku', 'sonnet', 'opus'])
       for (const task of Object.keys(TASKS)) {
         const cell = `${size}-${arm}-${model}-${task}`;
         if (!filter.test(cell)) continue;
