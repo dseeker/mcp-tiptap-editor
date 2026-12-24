@@ -121,14 +121,14 @@ The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are d
 
 - [ ] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
-  - Accept: `execute_sequence` builds its tool map from the registry and declares `tool` as an enum.
+  - Accept: `execute_sequence` builds its tool map from the registry. (`tool` is declared as an enum.)
 - [ ] **2.4 (lane H) Path addressing, remainder.** S. Opening by path, write-through and reload are done.
   - Accept: killing the process with SIGKILL after any call loses nothing, proven by a test.
 - [ ] **2.5 (lane I) Result echo, remainder.** S. Listings are bounded (`src/tools/listing.ts`; B5).
   - Files: `src/tools/edit.ts`, `src/tools/bulk-edit.ts`, result footer code.
   - Accept: ambiguity errors of every replace operation list candidates. Every mutation returns the changed text (3 lines or 200 chars at most) and a footer `[rev N | L a-b | +d]` with no hash.
   - Not bounded, because they return content that was asked for: `get_content`, `get_text_range`, `get_block`, `data.table_get` (rows limited, cells not), the outline resource.
-- [ ] **2.7 (lane K) Section operations as line splices; bounded undo memory.** M
+- [x] **2.7 (lane K) Section operations as line splices; bounded undo memory.** M
   - Files: `src/tools/section.ts`, `src/tiptap/headless.ts`.
   - Accept: no whole-document rebuild remains in `section.ts`. After 100 `section.move` calls on a 1.3 MB document, retained heap after GC is 50 MB or less (today about 840 MB). `document.changes` above 1 MiB either works or states the limit in its error and description.
 
@@ -147,7 +147,7 @@ Lanes L-O run in parallel; 3.5 follows them.
 - [ ] **3.3 (lane N) Round-trip corpus.** S
   - Files: new `src/test/corpus/` (10-15 permissively licensed files, about 300 KB).
   - Accept: open then save is byte-identical for every file; every read-only operation leaves the bytes unchanged.
-- [ ] **3.4 (lane O) One line classifier and one coordinate validator.** M
+- [x] **3.4 (lane O) One line classifier and one coordinate validator.** M
   - Files: `src/tiptap/literal.ts`, `src/tiptap/lists.ts`, `src/tiptap/client.ts`, `src/tools/data.ts`, `src/tools/navigate.ts`, `src/tools/structure.ts`.
   - Accept: the list-item pattern is defined once (today five times); every line or range entry point goes through one validator; a hand-written table of about 100 line-context cases passes. Derived text and headings are cached per immutable document only if this work already touches that code.
 - [ ] **3.5 Re-run the full matrix against the packed tarball.** S, plus model spend

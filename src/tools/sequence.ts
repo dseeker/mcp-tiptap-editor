@@ -56,8 +56,8 @@ const inputSchema = z.object({
       // passthrough: a param written next to `params` must be refused, not dropped
       z
         .object({
-          tool: z.string().describe('Tool group name (document, edit, clipboard, etc.)'),
-          operation: z.string().describe('Operation name within the tool group'),
+          tool: z.enum(Object.keys(toolGroups) as [string, ...string[]]),
+          operation: z.string().describe('Operation of that tool'),
           params: z.record(z.any()).optional().describe('Parameters for the operation'),
           expect: z
             .object({
@@ -72,7 +72,7 @@ const inputSchema = z.object({
         })
         .passthrough()
     )
-    .describe('Array of operations to execute in sequence'),
+    .describe('Steps, run in order'),
   mode: z
     .enum(['sequential', 'mapped'])
     .optional()

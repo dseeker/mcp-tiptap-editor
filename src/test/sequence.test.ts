@@ -269,3 +269,11 @@ describe('Execute Sequence Tool', () => {
     expect(result.content[0].text).toContain('Error: just text');
   });
 });
+
+describe('execute_sequence schema', () => {
+  test('tool is an enum of the grouped tools', () => {
+    const tool = sequenceTool.inputSchema.shape.operations.element.shape.tool;
+    expect(tool.options).toContain('edit');
+    expect(tool.options).toHaveLength(10);
+  });
+});
