@@ -288,6 +288,7 @@ The previous build is 2.5.0 plus edit receipts. This build also loads `execute_s
 - All runs of this build in the `default` setup were exact. It made more failed tool calls than the previous build, each costing about one extra request.
 - **Haiku can cost more:** on the table and table of contents tasks it often read the whole file with its own Read before editing, which the previous build's runs did not.
 - The table was measured before a fix to one parameter name in that list. Re-run after it, the list and five-edits tasks in the `default` setup were 30% (Sonnet) and 26% (Opus) cheaper than the previous build.
+- A later round of error fixes was compared with this build (with that parameter fix), only on the tasks that had shown failed calls or whole-file reads, in the `default` setup, 200 runs. The new build was exact in all of its 100. Failed tool calls fell from 51 to 32 per 100 runs, clearly so for Haiku only, and dollars per task did not clearly change for Haiku, Sonnet or Opus. Haiku still sometimes reads the whole file first. The fixes were written from failures on these same tasks.
 - One task set, one large file, three models: your numbers will differ.
 
 ### Using text by reference (2.5.0)

@@ -73,10 +73,38 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - The three unrelated tasks show no extra cost for the new build. Their large `$` gaps come from whole-file reads on `draft`, which happen by chance in every arm; claim nothing from them. The always-loaded tool adds about 850 tokens to the first request.
   - Defect found and fixed (`fbe0c29`): the cheat sheet said `list_toggle_task{item}`, but `item` is a number, so `list` and `session` runs spent a request on the error. `list` and `session`, `default` arm, re-run old against fixed, 3 runs: sonnet 0.0494 -> 0.0344, opus 0.0925 -> 0.0689, haiku 0.0055 -> 0.0050 (noise); all exact. The main table is from before the fix. No commit was reverted.
   - The error gate failed: failed calls per run rose (sonnet default 0.04 -> 0.45, haiku 0 -> 0.42). Haiku also read the whole file with built-in Read before its first edit on `table` and `toc` (4 of 6 new runs, 0 of 6 old), and one server-arm `copyout` lost its content in a `document create` document that was never written.
-  - Fixed since, **not re-measured**: unambiguous guessed names are taken (`src/tools/aliases.ts`), ambiguity and strict-param errors say how to redo the call, a result for a document with no file says it is not on disk, and the instructions say that a heading, table or list item needs no read first. Replaying the failed calls of the new-build transcripts on the fixed build, 26 of 60 succeed; the rest are refused on purpose (ambiguous text, a param the operation does not use, the task's own stale revision) or cannot replay (bulk tokens).
-  - Re-measure `table`, `toc`, `session`, `list`, `stale`, `big-notice` and `big-numbered` before a release: the wording changed.
+  - Fixed since (measured in cost round 4): unambiguous guessed names are taken (`src/tools/aliases.ts`), ambiguity and strict-param errors say how to redo the call, a result for a document with no file says it is not on disk, and the instructions say that a heading, table or list item needs no read first. Replaying the failed calls of the new-build transcripts on the fixed build, 26 of 60 succeed; the rest are refused on purpose (ambiguous text, a param the operation does not use, the task's own stale revision) or cannot replay (bulk tokens).
   - Not tried this round: a Haiku subagent recipe, flattened sequence steps, stripping schema keys, user-side settings.
   - Owner decision: `execute_sequence` is always loaded by default.
+- Cost round 4 (same branch): old is `45b53af` (the round 3 build with the cheat sheet fix), new is `9625407`. Client 2.1.358, same three models, large file, `default` arm only, builds interleaved with one warm-up per prefix. Only tasks that had shown failed calls or whole-file reads: haiku `anchors`, `table`, `list`, `session`, `bulk`, `stale`, `toc`, `big-notice`, `big-numbered`; sonnet the same with `scoped` and `copyout` for `anchors` and `bulk`; 5 runs per cell; opus `table`, `list`, `session`, `stale`, `toc`, 2 runs. 200 runs plus 6 warm-ups, $6.54. Rows: `round4-main.json`. No row had zero cost. New was exact in 100 of 100 runs, old in 99 (one differed in blank lines).
+
+  Means per run, old -> new, with the 95% bootstrap interval over tasks of new minus old. "Failed" is tool calls that returned an error.
+
+  | Model | Runs per build | $/task | requests | failed calls |
+  |---|---|---|---|---|
+  | haiku | 45 | 0.0060 -> 0.0060 [-0.0015, +0.0015] | 4.07 -> 3.56 [-0.87, -0.16] | 0.42 -> 0.22 [-0.42, -0.02] |
+  | sonnet | 45 | 0.0417 -> 0.0402 [-0.0067, +0.0028] | 3.62 -> 3.49 [-0.49, +0.20] | 0.71 -> 0.49 [-0.62, +0.11] |
+  | opus | 10 | 0.0735 -> 0.0718 [-0.0043, +0.0006] | 2.90 -> 2.70 [-0.60, 0.00] | 0 -> 0 |
+
+  | Task | haiku $ | haiku requests | haiku failed | sonnet $ | sonnet requests | sonnet failed |
+  |---|---|---|---|---|---|---|
+  | table | .0105 -> .0061 | 4.0 -> 3.0 | 0.2 -> 0 | .022 -> .022 | 2.0 -> 2.0 | 0 -> 0 |
+  | toc | .0102 -> .0139 | 4.0 -> 4.0 | 0 -> 0.2 | .066 -> .049 | 4.4 -> 4.0 | 0 -> 0 |
+  | session | .0040 -> .0050 | 4.8 -> 3.4 | 1.6 -> 0.6 | .045 -> .042 | 3.6 -> 3.4 | 1.0 -> 0.8 |
+  | list | .0022 -> .0039 | 3.0 -> 2.8 | 0.2 -> 0 | .023 -> .023 | 2.0 -> 2.0 | 0 -> 0 |
+  | stale | .0047 -> .0062 | 3.4 -> 3.4 | 1.2 -> 1.0 | .030 -> .030 | 3.0 -> 3.2 | 1.0 -> 1.0 |
+  | big-notice | .0096 -> .0107 | 6.0 -> 5.0 | 0.2 -> 0.2 | .064 -> .071 | 5.8 -> 6.6 | 1.8 -> 2.2 |
+  | big-numbered | .0045 -> .0025 | 3.2 -> 3.0 | 0.2 -> 0 | .040 -> .033 | 4.2 -> 3.0 | 1.0 -> 0 |
+  | anchors | .0023 -> .0016 | 3.0 -> 2.0 | 0 -> 0 | | | |
+  | bulk | .0057 -> .0040 | 5.2 -> 5.4 | 0.2 -> 0 | | | |
+  | copyout | | | | .046 -> .043 | 3.8 -> 3.2 | 1.6 -> 0.2 |
+  | scoped | | | | .041 -> .049 | 3.8 -> 4.0 | 0 -> 0.2 |
+
+  - Outside noise: Haiku requests and failed calls fell. No cost difference is, for any model. Sonnet's failed calls fell in the first two repetitions and the interval crosses zero with the third. Single cells have 5 runs; claim nothing from their `$`.
+  - The fixes were written from failures on these tasks, so this is not a held-out measurement, and it does not compare against `14be78e`, where the round 3 error gate was set.
+  - Failed calls, old 51 -> new 32. Of the 32: 16 are a `## Chapter N` find that also matches Chapters N0-N9 (`stale`, `big-notice`), 7 are `replace_unique` of "7" (`session`), 2 are the stale task's own revision, 4 are guessed operations (`search.search`, `navigate.get_outline`), 3 are unused params.
+  - Haiku still reads the whole file with its own Read: 14 of 45 new runs against 12 of 45 old, before the first edit in 9 of 45 for both. Before the first edit per 5 runs, old -> new: `table` 4 -> 2, `toc` 3 -> 4, `big-notice` 2 -> 3 (those `big-notice` runs then used built-in Edit and never the server). The "no read needed" wording shows no clear effect. Sonnet and Opus did not read the whole file; Sonnet's `toc` runs read the tail after a Grep, in both builds.
+  - Next, not done: take a find that is a whole heading line as that line (16 of 32 failures), alias `search.search` and `navigate.get_outline`, and find another lever for Haiku on `toc`.
 - Open tasks are below.
 
 ## Layout
