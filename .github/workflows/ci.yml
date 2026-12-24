@@ -28,3 +28,7 @@ jobs:
       - run: bun run build
       - name: Smoke test built server
         run: node scripts/eval/smoke.mjs dist/index.js
+      - name: Node suite against the built server
+        run: bun run test:node
+      - name: Check the packed tarball
+        run: bun run pack:check

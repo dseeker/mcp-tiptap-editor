@@ -11,32 +11,27 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22.x]
+        node-version: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-
-      - name: Install dependencies with retry
-        run: |
-          # Remove conflicting lockfiles
-          rm -f package-lock.json
-
-          # Try bun install, ignore lockfile warnings
-          bun install || true
-
-          # Verify critical dependencies are installed
-          if ! bun pm ls | grep -q "fastmcp"; then
-            echo "Dependencies not fully installed, retrying..."
-            bun install --force
-          fi
-
+      - run: bun install --frozen-lockfile
       - run: bun run format:check
       - run: npx tsc --noEmit
       - run: bun run lint
       - run: bun test
       - run: bun run build
+      - name: Smoke test built server
+        run: node scripts/eval/smoke.mjs dist/index.js
+      - name: Node suite against the built server
+        run: bun run test:node
+      - name: Check the packed tarball
+        run: bun run pack:check
 
   release:
     name: Release
@@ -64,16 +59,18 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - name: Install dependencies with retry
-        run: |
-          # Remove conflicting lockfiles
-          rm -f package-lock.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
 
-          # Install with npm (semantic-release needs npm)
-          npm install --legacy-peer-deps || npm install --force
-
-      - name: Build before release
-        run: npm run build
+      # The same checks on the checkout that gets published, before anything is released
+      - name: Build
+        run: bun run build
+      - name: Smoke test built server
+        run: node scripts/eval/smoke.mjs dist/index.js
+      - name: Node suite against the built server
+        run: bun run test:node
+      - name: Check the packed tarball
+        run: bun run pack:check
 
       - name: Release
         env:
