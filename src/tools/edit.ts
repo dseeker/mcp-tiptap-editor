@@ -20,7 +20,8 @@ import {
 import { bodyOf, save } from './section.js';
 import { receipt } from './changes.js';
 import { nearQuote, resolveAnchor, sectionBounds, type Position1 } from './anchor.js';
-import { LISTING_CHARS, windowLine } from './listing.js';
+import { clip, LISTING_CHARS, windowLine } from './listing.js';
+import { headingPath } from './headings.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -109,6 +110,13 @@ function transferLines(args: Args): string {
 }
 
 const at = (p: Position1) => `${p.line}:${p.column}`;
+
+/** Which section a scoped match landed in, and that it was the only one there */
+function scopeOf(documentId: string, line: number, { occurrence }: Args): string {
+  const path = headingPath(tiptapClient.getTableOfContents(documentId), line - 1);
+  const which = occurrence === undefined ? 'the only match' : `match ${occurrence}`;
+  return `, ${which} in ${path ? `[${clip(path, 80)}]` : 'the given section'}`;
+}
 
 /** get_lines text within the listing budget; over-long lines are windowed by column */
 function boundedLines(lines: string[], startLine: number): string {
@@ -392,7 +400,8 @@ Edits end [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} next; don'
         case 'replace_unique': {
           const { from, to } = resolveAnchor(documentId, args);
           tiptapClient.replaceRange(documentId, { from, to }, args.with);
-          return { content: [{ type: 'text', text: `replaced at ${at(from)}` }] };
+          const where = args.within === undefined ? '' : scopeOf(documentId, from.line, args);
+          return { content: [{ type: 'text', text: `replaced at ${at(from)}${where}` }] };
         }
 
         case 'insert_before':

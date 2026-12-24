@@ -13,6 +13,7 @@ import { autosaveEnabled, captureFileState, boundPath, isBoundTarget } from './d
 import { editTool } from './edit.js';
 import { expectFailed } from './rev-history.js';
 import { checkParams, unusedParams, RolledBackError, type ParamTable } from './validate.js';
+import { changedLines } from './changes.js';
 import { operationTools, coordsOf, isMutating, type Kind } from './registry.js';
 
 interface ToolGroup {
@@ -260,6 +261,29 @@ function checkStepExpect(documentId: string, expect: Expect | undefined, step: n
 
 const READ_OPS = /^(get_|extract_)/;
 
+interface StepResult {
+  step: number;
+  tool: string;
+  operation: string;
+  result: string;
+  /** The line(s) the step left behind */
+  changed: string;
+}
+
+const textOf = (documentId: string): string | null =>
+  tiptapClient.listDocuments().includes(documentId)
+    ? tiptapClient.getContent(documentId, 'text')
+    : null;
+
+/** A rename shows every line it touched, any other step its first */
+function stepEcho({ operation }: Step, before: string | null, after: string | null): string {
+  if (before === null || after === null || before === after) return '';
+  if (operation === 'load_from_file' || operation === 'set_content') return '';
+  const rows = changedLines(before.split('\n'), after.split('\n'));
+  if (!rows) return '';
+  return `\n${operation === 'rename' ? rows : rows.split('\n')[0]}`;
+}
+
 /** 1-based bulk_commit step that follows an edit, which always makes its token stale; 0 if none */
 function staleCommitStep(documentId: string, steps: Step[]): number {
   const firstEdit = steps.findIndex((step) => isMutating(documentId, step));
@@ -335,7 +359,7 @@ export const sequenceTool = {
   name: 'execute_sequence',
   description: `Several edits in one call.
 Runs in order: operations: [{tool, operation, params, expect?}].
-Default mode stops at first error (earlier steps stay unless file auto-saved; history.undo). mode "mapped": all line/column refer to doc as of call, no offset math (delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls back all).`,
+Default mode stops at first error: nothing is written to an auto-saved file; unsaved docs keep earlier steps (history.undo). mode "mapped": all line/column refer to doc as of call, no offset math (delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls back all).`,
 
   inputSchema,
 
@@ -378,7 +402,7 @@ Default mode stops at first error (earlier steps stay unless file auto-saved; hi
     assertStepsValid(documentId, operations, { mapped, atomic });
     assertSavable(documentId, operations);
     const rollback = atomic ? captureRollback(documentId, operations) : null;
-    const results: Array<{ step: number; tool: string; operation: string; result: string }> = [];
+    const results: StepResult[] = [];
     const unmapped = new Set<string>();
     const written: string[] = []; // files a rollback does not restore
 
@@ -394,6 +418,7 @@ Default mode stops at first error (earlier steps stay unless file auto-saved; hi
         else unmapped.add(`${op.tool}.${op.operation}`);
       }
       const deferred = isDeferredSave(documentId, { ...op, params: stepParams });
+      const before = textOf(documentId);
       const result = deferred
         ? { content: [{ text: `"${documentId}" is saved when the sequence ends` }] }
         : await toolGroup.handler({
@@ -407,11 +432,13 @@ Default mode stops at first error (earlier steps stay unless file auto-saved; hi
       if (op.operation === 'split_by_heading' && stepParams.toFiles != null) {
         written.push(String(stepParams.toFiles));
       }
+      const said = result.content[0].text;
       results.push({
         step: i + 1,
         tool: op.tool,
         operation: op.operation,
-        result: result.content[0].text
+        result: said,
+        changed: /\nL\d+: /.test(said) ? '' : stepEcho(op, before, textOf(documentId))
       });
     };
 
@@ -445,7 +472,7 @@ Default mode stops at first error (earlier steps stay unless file auto-saved; hi
             ? `${r.step} ok: ${r.result}`
             : `${r.step} ok`
         )
-      : results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`);
+      : results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}${r.changed}`);
     const note = unmapped.size ? `\nunmapped: ${[...unmapped].join(', ')}` : '';
     const sep = mapped ? '\n' : '\n\n';
     return {

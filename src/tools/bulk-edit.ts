@@ -164,6 +164,35 @@ function sampleOf(hit: Hit): string {
   return `L${hit.line}: ${clip(before)}${old}${clip(after)} -> ${clip(before)}${clip(hit.replacement)}${clip(after)}`;
 }
 
+const DEFAULT_SAMPLES = 3;
+
+/**
+ * The preview rows. A longer preview than the default gives one row per distinct change, with how
+ * often and where, instead of near-identical lines.
+ */
+function samplesOf(hits: Hit[], max: number): string {
+  const groups = new Map<string, Hit[]>();
+  for (const hit of hits) {
+    const key = JSON.stringify([
+      hit.lineText.slice(hit.index, hit.index + hit.length),
+      hit.replacement
+    ]);
+    const group = groups.get(key);
+    if (group) group.push(hit);
+    else groups.set(key, [hit]);
+  }
+  if (max <= DEFAULT_SAMPLES || groups.size === hits.length) {
+    return hits.slice(0, max).map(sampleOf).join('\n');
+  }
+  const rows = [...groups.values()].slice(0, max).map((group) => {
+    if (group.length === 1) return sampleOf(group[0]);
+    const lines = [...new Set(group.map((h) => h.line))];
+    const where = lines.slice(0, 20).join(',') + (lines.length > 20 ? ',...' : '');
+    return `${sampleOf(group[0])} (x${group.length}: L${where})`;
+  });
+  return rows.join('\n');
+}
+
 function remember(entry: Stored): string {
   const now = Date.now();
   for (const [token, e] of previews) if (now - e.createdAt > TOKEN_TTL_MS) previews.delete(token);
@@ -197,7 +226,7 @@ export function bulkPreview(
     hash: hashOf(tiptapClient.getContent(documentId, 'text') as string),
     createdAt: Date.now()
   });
-  const samples = hits.slice(0, maxPreview).map(sampleOf).join('\n');
+  const samples = samplesOf(hits, maxPreview);
   return `${hits.length} matches in ${lineCount(hits)} lines (dry run)\n${samples}\ntoken: ${token}`;
 }
 

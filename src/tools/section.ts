@@ -568,6 +568,11 @@ function rewriteLinks(
   return [out, count];
 }
 
+/** How many links outside code still name the anchor */
+function linksTo(lines: string[], slug: string): number {
+  return slug ? rewriteLinks(lines, new Map([[slug, slug]]))[1] : 0;
+}
+
 function rename(args: Args) {
   const { documentId } = args;
   if (/[\r\n]/.test(args.newTitle)) throw new UserError('newTitle must be a single line');
@@ -591,7 +596,9 @@ function rename(args: Args) {
     [result, links] = rewriteLinks(renamed, map);
   }
   save(documentId, result, eol);
-  return reply(`renamed '${s.heading}' -> '${newTitle}' (${links} links updated)`);
+  const left = linksTo(result, before[target] === after[target] ? '' : before[target]);
+  const stale = left > 0 ? `; ${left} link(s) to #${before[target]} remain` : '';
+  return reply(`renamed '${s.heading}' -> '${newTitle}' (${links} links updated)${stale}`);
 }
 
 /** Appends `next` with at least one blank line between, leaving both texts as they are. */

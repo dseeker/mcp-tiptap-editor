@@ -28,7 +28,7 @@ import {
   expectFailed
 } from './rev-history.js';
 import { RolledBackError, type ParamTable } from './validate.js';
-import { echoChange, hunks, ranges } from './changes.js';
+import { changedLines, echoChange, hunks, ranges } from './changes.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
 
@@ -132,6 +132,13 @@ function tocEntries(lines: string[], said: string): string {
   return titles.length > 200 ? `entries: ${titles.slice(0, 200)}...` : `entries: ${titles}`;
 }
 
+/** All lines a rename touched, and that no link still names the old anchor */
+function renameEcho(before: string[], after: string[], said: string): string {
+  const clean = /\([1-9]\d* links updated\)/.test(said) && !said.includes('remain');
+  const rows = changedLines(before, after);
+  return clean ? `${rows}\nno links to the old anchor remain` : rows;
+}
+
 /** Appends the changed text, so that nobody has to read it back */
 function appendEcho(result: unknown, operation: unknown, before: string, documentId: string): void {
   const first = (result as ToolResult)?.content?.find((c) => c.type === 'text');
@@ -141,7 +148,9 @@ function appendEcho(result: unknown, operation: unknown, before: string, documen
   const echo =
     operation === 'update_toc'
       ? tocEntries(lines, first.text)
-      : echoChange(old, lines, hunks(old, lines));
+      : operation === 'rename'
+        ? renameEcho(old, lines, first.text)
+        : echoChange(old, lines, hunks(old, lines));
   if (echo) first.text += `\n${echo}`;
 }
 

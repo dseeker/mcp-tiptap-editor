@@ -128,6 +128,21 @@ export function echoChange(before: string[], after: string[], changed: Hunk[]): 
   return shown.map((row) => `L${row.n}: ${window(row.line, row.old, width)}`).join('\n');
 }
 
+const LISTED = 8;
+
+/** Every changed line (the first 8), for edits that touch several places such as a rename */
+export function changedLines(before: string[], after: string[]): string {
+  const rows = hunks(before, after).flatMap((h) =>
+    after
+      .slice(h.from, h.to)
+      .map((line, i) => ({ n: h.from + i + 1, line, old: before[h.oldFrom + i] ?? '' }))
+      .filter((row) => row.line !== row.old && row.line.trim() !== '')
+  );
+  const shown = rows.slice(0, LISTED).map((r) => `L${r.n}: ${window(r.line, r.old, 60)}`);
+  if (rows.length > LISTED) shown.push(`+${rows.length - LISTED} more changed lines`);
+  return shown.join('\n');
+}
+
 export type Transfer = 'move' | 'copy' | 'cut' | 'paste';
 
 /** One document of a transfer: its lines before and after */
@@ -258,7 +273,8 @@ export function receipt(kind: Transfer, block: string[], source: Sides, target?:
     holds(kind, b, source, target)
   );
   const aside = exact ? '' : ' (blank lines aside)';
-  return `\n${block.length} lines ${VERB[kind]}, nothing else changed${aside}`;
+  const kept = target && kind !== 'move' ? '; source unchanged' : '';
+  return `\n${block.length} lines ${VERB[kind]}, nothing else changed${aside}${kept}`;
 }
 
 /** The receipt of a split: every part is a run of lines of the unchanged source, in order */
