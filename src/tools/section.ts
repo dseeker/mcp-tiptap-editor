@@ -699,7 +699,7 @@ const OPERATIONS: Record<string, (args: Args) => ReturnType<typeof reply>> = {
 
 export const sectionTool = {
   name: 'section',
-  description: `Move, copy, delete, rename or replace whole sections of an existing file by heading path, split or join files, without sending their text.
+  description: `Move, swap, copy, delete, rename or replace whole sections of an existing file by heading path, split or join files, without sending their text.
 Paths: 'Parent > Child', case-insensitive.
 move: one of before/after (heading path) or atEnd; with toDocumentId (new file ok) they refer to that doc. duplicate: like move, default after the original (else atEnd); newTitle required in the same doc, child headings keep their titles.
 rename: also rewrites #anchors (fixLinks, default true). concat: appends the files fromDocumentIds to documentId, blank line between; do not read them. split_by_heading: one file per heading of level (default the highest) with toFiles, else documents <idPrefix>-<n>.`,

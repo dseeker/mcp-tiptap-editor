@@ -1866,11 +1866,17 @@ class TipTapClient {
   }
 
   /**
-   * Convert list type (bullet ↔ numbered)
+   * Convert list type (bullet ↔ numbered, or all to `listType`)
    */
-  convertListType(documentId: string, startLine: number, endLine: number): void {
+  convertListType(
+    documentId: string,
+    startLine: number,
+    endLine: number,
+    listType?: ListType
+  ): void {
     this.convertListLines(documentId, startLine, endLine, (marker) => {
       if (marker === undefined) return null;
+      if (listType) return listType;
       return /\d/.test(marker) ? 'bullet' : 'numbered';
     });
   }
@@ -2042,10 +2048,10 @@ class TipTapClient {
   wrapInBlockquote(documentId: string, startLine: number, endLine: number): void {
     this.rewriteLines(documentId, startLine, endLine, (line) => {
       // Don't double-wrap
-      if (line.startsWith('> ')) {
+      if (/^>( |\r?$)/.test(line)) {
         return line;
       }
-      return '> ' + line;
+      return (/^\r?$/.test(line) ? '>' : '> ') + line;
     });
   }
 
@@ -2057,7 +2063,7 @@ class TipTapClient {
       if (line.startsWith('> ')) {
         return line.substring(2);
       }
-      return line;
+      return line.replace(/^>(\r?)$/, '$1');
     });
   }
 

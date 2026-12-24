@@ -11,6 +11,8 @@ import { z } from 'zod';
 import { errorMessage } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
+import { assertLines } from '../tiptap/coords.js';
+import { blockLines, type Lines } from './blocks.js';
 import { checkParams, unusedParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -51,14 +53,43 @@ const REQUIRED: RequiredParams = {
   reverse: ['range']
 };
 
+const LINES = ['startLine', 'endLine'];
+const BLOCKS = ['within', 'block', 'toBlock'];
+const isLineOp = (operation: string) => REQUIRED[operation]?.includes('startLine') ?? false;
+const isCaseOp = (operation: string) => REQUIRED[operation]?.join() === 'range';
+
+const OPTIONS: Record<string, string[]> = {
+  indent: ['indentString'],
+  dedent: ['indentString'],
+  toggle_list_type: ['listType'],
+  toggle_comment: ['commentSyntax'],
+  sort_lines: ['descending']
+};
+
+/** Operations for which a heading alone names its only list */
+const LIST_OPS = ['to_list', 'toggle_list_type', 'sort_lines', 'deduplicate_lines'];
+
+/** Line operations also take blocks under a heading; case operations take those and whole lines */
 const PARAMS: ParamTable = {
   required: REQUIRED,
-  optional: {
-    indent: ['indentString'],
-    dedent: ['indentString'],
-    toggle_comment: ['commentSyntax'],
-    sort_lines: ['descending']
-  }
+  optional: Object.fromEntries(
+    Object.keys(REQUIRED).map((operation) => [
+      operation,
+      [
+        ...(isCaseOp(operation) ? LINES : []),
+        ...(isCaseOp(operation) || isLineOp(operation) ? BLOCKS : []),
+        ...(OPTIONS[operation] ?? [])
+      ]
+    ])
+  )
+};
+
+/** The same params with none required, to refuse unused ones before the target is worked out */
+const ACCEPTED: ParamTable = {
+  required: {},
+  optional: Object.fromEntries(
+    Object.keys(PARAMS.optional).map((op) => [op, [...REQUIRED[op], ...PARAMS.optional[op]]])
+  )
 };
 
 /** Models send line operations the `range` of the case operations, or a single `line` */
@@ -70,6 +101,58 @@ function assertWholeLines(args: Args): void {
       `${unused}; it takes whole lines, so send startLine and endLine; nothing applied`
     );
   }
+}
+
+/** Range of whole lines */
+function wholeLines(documentId: string, { startLine, endLine }: Lines) {
+  return {
+    from: { line: startLine, column: 1 },
+    to: { line: endLine, column: endColumn(documentId, endLine) }
+  };
+}
+
+function endColumn(documentId: string, line: number): number {
+  const [text = ''] = tiptapClient.getLines(documentId, line, line);
+  return text.replace(/\r$/, '').length + 1;
+}
+
+/** Models guess the end of a long line, so a column past it means its end */
+function clampEnd(documentId: string, range: Args['range']): Args['range'] {
+  const { line, column } = range.to;
+  if (!Number.isInteger(line) || line < 1) return range;
+  return { ...range, to: { line, column: Math.min(column, endColumn(documentId, line)) } };
+}
+
+/**
+ * Rewrites `within`/`block`, and lines sent to a case operation, to the params the operation reads.
+ * `start` is how the named block begins, for the reply: the caller may not have read it.
+ */
+function resolveTarget(args: Args): { args: Args; start?: string } {
+  const { documentId, operation } = args;
+  const caseOp = isCaseOp(operation);
+  const sent = (names: string[]) => names.some((name) => args[name as keyof Args] != null);
+  if (!caseOp && !isLineOp(operation)) return { args };
+  if ([['range'], LINES, BLOCKS].filter(sent).length > 1) {
+    const forms = `${caseOp ? 'range, ' : ''}startLine/endLine or within/block`;
+    throw new UserError(`format.${operation}: send only one of ${forms}; nothing applied`);
+  }
+  if (sent(BLOCKS)) {
+    if (args.within == null) {
+      throw new UserError(`format.${operation} requires: within, the heading above the block`);
+    }
+    const { start, ...lines } = blockLines(documentId, args, LIST_OPS.includes(operation));
+    const target = caseOp ? { range: wholeLines(documentId, lines) } : lines;
+    return { args: { ...args, ...target }, start };
+  }
+  if (caseOp && sent(LINES)) {
+    checkParams('format', args, { ...PARAMS, required: { [operation]: LINES } });
+    const { length } = tiptapClient.getContent(documentId, 'text').split('\n');
+    assertLines(args.startLine, args.endLine, length);
+    return { args: { ...args, range: wholeLines(documentId, args) } };
+  }
+  return {
+    args: caseOp && args.range ? { ...args, range: clampEnd(documentId, args.range) } : args
+  };
 }
 
 const inputSchema = z.object({
@@ -113,22 +196,29 @@ const inputSchema = z.object({
   fromLevel: z.number().min(1).max(6).optional(),
   toLevel: z.number().min(1).max(6).optional(),
   line: z.number().optional(),
+  within: z.string().optional().describe('heading path; without block: its only block or list'),
+  block: z.number().optional().describe('1 = first below the heading'),
+  toBlock: z.number().optional(),
   descending: z.boolean().optional()
 });
 type Args = Required<z.infer<typeof inputSchema>>; // required params are checked by checkParams at runtime
 
 export const formatTool = {
   name: 'format',
-  description: `Transform existing text in place: case, sort, lists, quotes, whitespace. You send the range, not the text.
-Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newline act on the whole document.`,
+  description: `Transform existing text in place: case, lists, quotes, sort, whitespace. Never read or retype the text for it: name the heading (within) and the block below it (block, toBlock; blocks are separated by blank lines).
+e.g. {operation:"wrap_quote",within:"Setup",block:2,toBlock:4}
+Or startLine/endLine; case ops also range. normalize_whitespace, trim_trailing, ensure_newline act on the whole document.`,
 
   inputSchema,
   params: PARAMS,
 
-  handler: async (args: Args) => {
-    assertWholeLines(args);
-    checkParams('format', args, PARAMS);
+  handler: async (sent: Args) => {
+    assertWholeLines(sent);
+    checkParams('format', sent, ACCEPTED);
     try {
+      const { args, start } = resolveTarget(sent);
+      checkParams('format', args, PARAMS);
+      const block = start === undefined ? '' : `, block "${start}"`;
       const { documentId, operation } = args;
 
       switch (operation) {
@@ -189,7 +279,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Indented lines ${startLine}-${endLine}`
+                text: `Indented lines ${startLine}-${endLine}${block}`
               }
             ]
           };
@@ -204,7 +294,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Dedented lines ${startLine}-${endLine}`
+                text: `Dedented lines ${startLine}-${endLine}${block}`
               }
             ]
           };
@@ -219,22 +309,26 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Converted lines ${startLine}-${endLine} to ${listType} list`
+                text: `Converted lines ${startLine}-${endLine} to ${listType} list${block}`
               }
             ]
           };
         }
 
         case 'toggle_list_type': {
-          const { startLine, endLine } = args;
+          const { startLine, endLine, listType } = args;
 
-          tiptapClient.convertListType(documentId, startLine, endLine);
+          const before = tiptapClient.getRevision(documentId);
+          tiptapClient.convertListType(documentId, startLine, endLine, listType);
+          const changed = tiptapClient.getRevision(documentId) !== before;
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Toggled list type for lines ${startLine}-${endLine}`
+                text: changed
+                  ? `Toggled list type for lines ${startLine}-${endLine}${block}`
+                  : `Unchanged: no list items to convert in lines ${startLine}-${endLine}${block}`
               }
             ]
           };
@@ -249,7 +343,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Wrapped lines ${startLine}-${endLine} in blockquote`
+                text: `Wrapped lines ${startLine}-${endLine} in blockquote${block}`
               }
             ]
           };
@@ -264,7 +358,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Removed blockquote formatting from lines ${startLine}-${endLine}`
+                text: `Removed blockquote formatting from lines ${startLine}-${endLine}${block}`
               }
             ]
           };
@@ -286,7 +380,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Transformed text to ${operation} from ${range.from.line}:${range.from.column} to ${range.to.line}:${range.to.column}`
+                text: `Transformed text to ${operation} from ${range.from.line}:${range.from.column} to ${range.to.line}:${range.to.column}${block}`
               }
             ]
           };
@@ -301,7 +395,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Sorted lines ${startLine}-${endLine} ${descending ? 'descending' : 'ascending'}`
+                text: `Sorted lines ${startLine}-${endLine} ${descending ? 'descending' : 'ascending'}${block}`
               }
             ]
           };
@@ -316,7 +410,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
             content: [
               {
                 type: 'text',
-                text: `Deduplicated lines ${startLine}-${endLine}`
+                text: `Deduplicated lines ${startLine}-${endLine}${block}`
               }
             ]
           };
@@ -374,7 +468,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
               content: [
                 {
                   type: 'text',
-                  text: `Uncommented lines ${startLine}-${endLine}`
+                  text: `Uncommented lines ${startLine}-${endLine}${block}`
                 }
               ]
             };
@@ -384,7 +478,7 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
               content: [
                 {
                   type: 'text',
-                  text: `Commented lines ${startLine}-${endLine}`
+                  text: `Commented lines ${startLine}-${endLine}${block}`
                 }
               ]
             };
@@ -395,7 +489,8 @@ Case/transform ops take range; normalize_whitespace, trim_trailing, ensure_newli
           throw new Error(`Unknown operation: ${operation}`);
       }
     } catch (error) {
-      throw new UserError(`Error in format.${args.operation}: ${errorMessage(error)}`);
+      if (error instanceof UserError) throw error;
+      throw new UserError(`Error in format.${sent.operation}: ${errorMessage(error)}`);
     }
   }
 };
