@@ -21,13 +21,13 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - Sonnet check, 7 single runs: server used 6 before, 5 after; too few to say anything.
   - The wording was tuned on these tasks. Not re-measured with sonnet or opus beyond the above.
 - Operation tasks (`ops-*`: history, clipboard, format, several files; 12 tasks, server only, small file, haiku and sonnet, 2 runs): 48 of 48 exact, $0.73, 14 tool errors, all recovered from. After the fixes in 79fab28, crossmove, numbered, quote and concat were rerun: 16 of 16 exact.
-  - No model called a `clipboard` operation, `history` diff/get_history/list_checkpoints or `section.duplicate`/`swap`.
-  - Models still retype short text where a by-reference operation exists (split, concat, copy).
-- Large-block tasks (`big-*`, 0.7-6.9k characters, small file; 10 tasks, 2 runs per cell) before and after the clipboard took a destination in the same call, `split_by_heading` got `toFiles` and the instructions named passages. All graded right.
-  - Haiku runs that retyped over half of the block: server only 11 of 20 to 0, `default` arm 12 to 0. Output 76.5k to 46.2k and 54.5k to 39.4k tokens; cost $0.091 to $0.072 and $0.092 to $0.093.
-  - Sonnet retyped nothing before or after. Output 21.6k to 14.7k (server) and 22.7k to 15.1k (`default`); cost $0.63 to $0.47 and $1.31 to $0.95. Measured one wording step before the final instructions; on the final ones 8 single runs were exact, nothing retyped.
-  - Haiku adoption set (66 runs): 48 of 51 runs of the structural tasks used the server, as before; 0 of 15 on typo, code, draft, vague and stale; total cost $0.28 to $0.29. Wording the clipboard line as "any other text" made haiku copy whole sections with it (more calls), and dropping "or rewording" made it use the server for a rewrite.
-  - `cut_block`, `copy_block` and `paste_block` stay unpromoted: `section` move and duplicate do the same in one call, also across files.
+  - In those runs no model called a `clipboard` operation; models typed or retyped text instead. Addressed below.
+- By-reference work after 2.4.0 (not released): `clipboard` cut/copy/paste take a source and destination in one call, `section.split_by_heading` writes files, `format` line and case operations take a heading and block number, `section.get` and `structure.extract_code` report file lines. 15 large-block `big-*` tasks were added to the harness.
+  - Merged build: haiku `big-*` and `ops-*` on `server` and `default` arms, 2 runs, 108 of 108 exact; sonnet 1 run, 54 of 54 exact. On the clipboard and format tasks with a baseline, no run retyped more than half of the block (haiku before: 3 to 9 of 10 to 12 runs per group). Cost per run rose for haiku split/concat in the `default` arm ($0.0030 to $0.0047; it used the shell before).
+  - Adoption (`default` arm, large file, 22 tasks, 3 runs): 66 of 66 exact, structural tasks 51 of 51 in this run (17 target tasks); over-eager tasks used the server once (typo), then 0 of 15 more typo runs.
+  - Instruction wording is sensitive. "quote or capitalise text" in the trigger sentence, or the `quote, capitals, numbered list` line below the clipboard line, made haiku use built-in Edit on `big-notice` in part of the runs. Re-run `big-notice`, `big-numbered` and the 22 tasks after any change.
+  - Still little or unused: `clipboard` block operations (`section` does the same in one call), `history` get_history/list_checkpoints (nothing to ask), `section.duplicate`, `section.concat` with haiku (copies file by file).
+  - `tools/list` is 20,856 characters; instructions are 996. The description of `expect` was dropped from the schema to make room.
 - Open tasks are below.
 
 ## Layout
@@ -130,7 +130,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Phase 2: reshape the surface, keeping every operation
 
-The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,994 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,856 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
 - [ ] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
