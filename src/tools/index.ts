@@ -3,6 +3,7 @@ import { tiptapGroupedTools } from './tiptap-grouped.js';
 import { FastMCP, UserError } from 'fastmcp';
 import { confirmWithUser, type Confirmation } from '../elicitation.js';
 import log from '../utils/logger.js';
+import { callName, toolError } from '../utils/error-message.js';
 import { tiptapClient, onDocumentLifecycle } from '../tiptap/client.js';
 import {
   acquireLock,
@@ -26,7 +27,7 @@ import {
   cacheText,
   expectFailed
 } from './rev-history.js';
-import { RolledBackError } from './validate.js';
+import { RolledBackError, type ParamTable } from './validate.js';
 import { echoChange, hunks, ranges } from './changes.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
@@ -400,13 +401,66 @@ export const toolRegistry: Record<string, ToolDefinition> = Object.fromEntries(
   tiptapGroupedTools.map((tool) => [tool.name, tool])
 );
 
+type CallArgs = Record<string, unknown>;
+
+/** The params the call could have had: those of its operation, or all of them if it names none */
+function acceptedParams(tool: ToolDefinition, args: CallArgs): string[] {
+  const shape = tool.inputSchema instanceof z.ZodObject ? tool.inputSchema.shape : {};
+  const table = (tool as { params?: ParamTable }).params;
+  const operation = args.operation;
+  const known = shape.operation?.options?.includes(operation);
+  if (!table || !known) return [...Object.keys(shape), 'expect'];
+  const own = [table.required, table.optional].flatMap((t) => t[operation as string] ?? []);
+  return [...new Set([...own, 'documentId', 'operation', 'expect'])];
+}
+
+/**
+ * The MCP server would answer a schema violation in a format of its own, before any code of ours
+ * runs. So the schema accepts the arguments here and the failure is thrown by the call.
+ */
+function deferSchemaErrors(tool: ToolDefinition) {
+  const schema = withExpectSchema(tool.inputSchema);
+  const problems = new WeakMap<object, string>();
+  const standard = schema['~standard'];
+  const validate = (value: unknown) => {
+    const parsed = schema.safeParse(value ?? {});
+    if (parsed.success) return { value: parsed.data };
+    const args = { ...(value as CallArgs) };
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`)
+      .join('; ');
+    const accepted = acceptedParams(tool, args).join(', ');
+    problems.set(args, `${issues} (accepts: ${accepted}); nothing applied`);
+    return { value: args };
+  };
+  Object.defineProperty(schema, '~standard', { value: { ...standard, validate } });
+  return { schema, problems };
+}
+
+/** A registered tool: its schema and a handler whose every failure reads the same */
+export function serverTool(name: string, tool: ToolDefinition) {
+  const { schema, problems } = deferSchemaErrors(tool);
+  const handle = wrapHandler(tool.handler, tool.confirmation);
+  const execute = async (args: CallArgs, ...rest: unknown[]): Promise<unknown> => {
+    try {
+      const problem = args && problems.get(args);
+      if (problem) throw new UserError(problem);
+      return await handle(args, ...rest);
+    } catch (error) {
+      throw new UserError(toolError(callName(name, args?.operation), error));
+    }
+  };
+  return { schema, execute };
+}
+
 // Helper to register tools with MCP server
 export function registerTools(server: FastMCP): void {
   Object.entries(toolRegistry).forEach(([name, tool]) => {
+    const { schema, execute } = serverTool(name, tool);
     server.addTool({
       name,
       description: tool.description,
-      parameters: withExpectSchema(tool.inputSchema),
+      parameters: schema,
       // Conservative hints: every group contains at least one mutating operation.
       annotations: {
         title: name,
@@ -416,7 +470,7 @@ export function registerTools(server: FastMCP): void {
         openWorldHint: false,
         ...tool.annotations
       },
-      execute: wrapHandler(tool.handler, tool.confirmation) as unknown as ExecuteHandler
+      execute: execute as unknown as ExecuteHandler
     });
   });
 

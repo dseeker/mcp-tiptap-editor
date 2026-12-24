@@ -4,7 +4,7 @@
  */
 
 import { z } from 'zod';
-import { errorMessage } from '../utils/error-message.js';
+import { toolError } from '../utils/error-message.js';
 import { UserError } from 'fastmcp';
 import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
@@ -421,10 +421,12 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
     } catch (error) {
       rollback?.();
       const failed = results.length + 1;
+      const { tool, operation } = operations[results.length];
+      const reason = toolError(`${tool}.${operation}`, error);
       if (atomic) {
         const kept = written.length ? `; still written: ${written.join(', ')}` : '';
         throw new RolledBackError(
-          `Sequence rolled back at step ${failed}: ${errorMessage(error)} (clipboard not restored; rev advanced${kept})`
+          `Sequence rolled back at step ${failed}: ${reason} (clipboard not restored; rev advanced${kept})`
         );
       }
       const completedSteps =
@@ -432,9 +434,7 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
           ? '\n\nCompleted steps:\n' +
             results.map((r) => `${r.step}. ${r.tool}.${r.operation}: ${r.result}`).join('\n')
           : '';
-      throw new UserError(
-        `Sequence aborted at step ${failed}: ${errorMessage(error)}${completedSteps}`
-      );
+      throw new UserError(`Sequence aborted at step ${failed}: ${reason}${completedSteps}`);
     } finally {
       if (mapped) tiptapClient.endMapping(documentId);
     }

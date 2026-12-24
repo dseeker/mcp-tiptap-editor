@@ -71,7 +71,10 @@ function content(total: number, matching: number, perLine = 1): string {
 const LARGE = content(40, 12);
 const LARGE_REPLACED = LARGE.replaceAll('foo', 'bar');
 const QUESTION = `Replace 12 matches in ${DOC}?`;
-const NOT_CONFIRMED = { isError: true, text: 'commit not confirmed' };
+const notConfirmed = (call: string) => ({
+  isError: true,
+  text: `Error in ${call}: commit not confirmed`
+});
 const BULK = { operation: 'bulk', pattern: 'foo', replacement: 'bar' };
 const INSERT = { operation: 'insert_lines', line: 1, lines: ['new'] };
 
@@ -149,7 +152,7 @@ describe('bulk_commit elicitation', () => {
     async (_name, answer) => {
       await connect(answer);
       const token = await preview(LARGE);
-      expect(await expectUntouched(() => commit(token))).toEqual(NOT_CONFIRMED);
+      expect(await expectUntouched(() => commit(token))).toEqual(notConfirmed('edit.bulk_commit'));
       expect((await expectUntouched(() => commit(token))).text).toContain(
         'unknown or expired token'
       );
@@ -164,7 +167,7 @@ describe('bulk_commit elicitation', () => {
     });
     const token = await preview(LARGE);
     const start = Date.now();
-    expect(await expectUntouched(() => commit(token))).toEqual(NOT_CONFIRMED);
+    expect(await expectUntouched(() => commit(token))).toEqual(notConfirmed('edit.bulk_commit'));
     expect(Date.now() - start).toBeGreaterThanOrEqual(290);
     expect((await commit(token)).text).toContain('unknown or expired token');
     expect(prompts).toHaveLength(1);
@@ -173,7 +176,7 @@ describe('bulk_commit elicitation', () => {
   serverTest('waits for a session delayed by a slow roots/list answer', async () => {
     await connect(decline, { rootsDelayMs: 2000 });
     const token = await preview(LARGE);
-    expect(await expectUntouched(() => commit(token))).toEqual(NOT_CONFIRMED);
+    expect(await expectUntouched(() => commit(token))).toEqual(notConfirmed('edit.bulk_commit'));
     expect(prompts).toHaveLength(1);
   });
 
@@ -227,7 +230,7 @@ describe('bulk_commit elicitation', () => {
     const result = await commit(token);
     expect(result).toEqual({
       isError: true,
-      text: 'document changed while waiting for confirmation'
+      text: 'Error in edit.bulk_commit: document changed while waiting for confirmation'
     });
     expect(await docText()).toBe(before.replace(LARGE, `new\n${LARGE}`));
     expect((await commit(token)).text).toContain('unknown or expired token');
@@ -250,7 +253,7 @@ describe('bulk dryRun:false elicitation', () => {
     await connect(() => answer());
     await create(LARGE);
     const direct = () => call('edit', { ...BULK, dryRun: false });
-    expect(await expectUntouched(direct)).toEqual(NOT_CONFIRMED);
+    expect(await expectUntouched(direct)).toEqual(notConfirmed('edit.bulk'));
     answer = accept;
     const before = await docText();
     expect((await direct()).text).toContain('replaced 12 in 12 lines');
@@ -263,7 +266,7 @@ describe('bulk dryRun:false elicitation', () => {
     await create(LARGE);
     expect((await call('edit', BULK)).text).toContain('dry run');
     const invalid = await call('edit', { operation: 'bulk', pattern: 'foo', dryRun: false });
-    expect(invalid.text).toBe('edit.bulk requires: replacement');
+    expect(invalid.text).toBe('Error in edit.bulk: requires: replacement');
     const missing = await call('edit', { ...BULK, dryRun: false, within: 'Nowhere' });
     expect(missing.text).toStartWith('Error in edit.bulk: ');
     expect(prompts).toHaveLength(0);
@@ -278,7 +281,7 @@ describe('execute_sequence elicitation', () => {
     await connect(decline);
     await create(LARGE);
     const run = () => sequence(steps(INSERT, { ...BULK, dryRun: false }));
-    expect(await expectUntouched(run)).toEqual(NOT_CONFIRMED);
+    expect(await expectUntouched(run)).toEqual(notConfirmed('execute_sequence'));
     expect(prompts).toEqual([QUESTION]);
   });
 
@@ -299,7 +302,7 @@ describe('execute_sequence elicitation', () => {
     await create(LARGE);
     const plain = { operation: 'bulk', pattern: 'plain', replacement: 'x', dryRun: false };
     const run = () => sequence(steps({ ...BULK, dryRun: false }, plain));
-    expect(await expectUntouched(run)).toEqual(NOT_CONFIRMED);
+    expect(await expectUntouched(run)).toEqual(notConfirmed('execute_sequence'));
     expect(prompts).toEqual([`${QUESTION}\nReplace 28 matches in ${DOC}?`]);
   });
 
@@ -311,7 +314,9 @@ describe('execute_sequence elicitation', () => {
     const token = await preview(LARGE);
     const before = await docText();
     const result = await sequence(steps({ operation: 'bulk_commit', token }, INSERT));
-    expect(result.text).toBe('document changed while waiting for confirmation');
+    expect(result.text).toBe(
+      'Error in execute_sequence: document changed while waiting for confirmation'
+    );
     expect(await docText()).toBe(before.replace(LARGE, `new\n${LARGE}`));
   });
 
@@ -322,7 +327,7 @@ describe('execute_sequence elicitation', () => {
     const run = () => sequence(steps(INSERT, commitStep));
     const result = await expectUntouched(run);
     expect(result.isError).toBe(true);
-    expect(result.text).toStartWith('step 2: bulk_commit cannot follow');
+    expect(result.text).toStartWith('Error in execute_sequence: step 2: bulk_commit cannot follow');
     expect(prompts).toHaveLength(0);
 
     const readFirst = steps({ operation: 'get_lines', startLine: 1, endLine: 1 }, commitStep);

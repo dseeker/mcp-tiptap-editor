@@ -131,7 +131,7 @@ Each row is a tool and its arguments. Add `"documentId": "guide.md"` to each.
 
 ### When a call fails
 
-A failed call on a file-bound document changes nothing on disk.
+A failed call on a file-bound document changes nothing on disk. Its result reads `Error in <tool>.<operation>: <message>`; a parameter of the wrong type or an unknown operation also lists what the call accepts.
 
 | Message contains | Do this |
 |---|---|
