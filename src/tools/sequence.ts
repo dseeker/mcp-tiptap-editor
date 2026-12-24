@@ -366,9 +366,18 @@ const PARAMS: ParamTable = {
 
 export const sequenceTool = {
   name: 'execute_sequence',
-  description: `Several edits in one call.
-Runs in order: operations: [{tool, operation, params, expect?}].
-Default mode stops at first error: nothing is written to an auto-saved file; unsaved docs keep earlier steps (history.undo). mode "mapped": all line/column refer to doc as of call, no offset math (delete_lines 3-4 then insert_lines line:10 = original L10); atomic by default (any failure rolls back all).`,
+  // the one schema clients with tool search load up front; test/e2e checks the cheat sheet
+  meta: { 'anthropic/alwaysLoad': true },
+  description: `Edit .md/.txt by reference: one or many steps, no ToolSearch needed for these.
+operations: [{tool, operation, params, expect?}], run in order.
+section rename{path,newTitle} move{path,before|after|atEnd,toDocumentId} delete{path} duplicate{path,newTitle}
+edit replace_unique{find,with,within} insert_after{find,text,within} delete_lines{startLine,endLine} bulk{pattern,replacement,within,dryRun:false}
+data set_cell{row,col,value} add_row{values} sort_by{col,desc} list_add_item{text,after} list_toggle_task{item}
+structure update_toc{after:"intro"} (refresh: {levels}) validate{}
+format wrap_quote{within,block,toBlock}
+clipboard copy_text{find,through,into|after}
+path/within: 'Parent > Child'; no match changes nothing. Other operations: load that tool.
+On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps (history.undo). mode "mapped": line/column refer to doc as of call; atomic.`,
 
   inputSchema,
 

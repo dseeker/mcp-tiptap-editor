@@ -51,6 +51,8 @@ export interface ToolDefinition {
   description: string;
   inputSchema: z.ZodTypeAny;
   annotations?: Record<string, unknown>;
+  /** Passed to clients as the tool's _meta */
+  meta?: Record<string, unknown>;
   handler: (args: never) => Promise<unknown>;
   /** What the user must accept before the handler runs, or null */
   confirmation?: ConfirmationFor;
@@ -470,6 +472,7 @@ export function registerTools(server: FastMCP): void {
       name,
       description: tool.description,
       parameters: schema,
+      ...(tool.meta && { _meta: tool.meta }),
       // Conservative hints: every group contains at least one mutating operation.
       annotations: {
         title: name,

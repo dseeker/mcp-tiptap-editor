@@ -64,6 +64,28 @@ describe('stdio e2e', () => {
     expect(instructions.length).toBeLessThanOrEqual(1000);
   });
 
+  test('only the entry point is always loaded, and what it lists exists', async () => {
+    const { tools } = await client.listTools();
+    const loaded = tools.filter((t) => t._meta?.['anthropic/alwaysLoad']);
+    expect(loaded.map((t) => t.name)).toEqual(['execute_sequence']);
+    const sheet = (loaded[0].description ?? '').split('\n');
+    const rows = sheet.filter((line) => /^[a-z]+ [a-z_]+\{/.test(line));
+    expect(rows.length).toBeGreaterThanOrEqual(5);
+    for (const row of rows) {
+      const [name] = row.split(' ');
+      const props = tools.find((t) => t.name === name)?.inputSchema.properties as Record<
+        string,
+        { enum?: string[] }
+      >;
+      for (const [, operation, params] of row.matchAll(/([a-z_]+)\{([^}]*)\}/g)) {
+        expect(props.operation.enum).toContain(operation);
+        for (const param of params.split(/[,|]/).filter(Boolean)) {
+          expect(Object.keys(props)).toContain(param.split(':')[0]);
+        }
+      }
+    }
+  }, 30000);
+
   test('lists exactly the 11 tools with annotations', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...EXPECTED_TOOLS].sort());
