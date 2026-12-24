@@ -319,6 +319,7 @@ cd mcp-tiptap-editor
 bun install
 bun run build   # dist/index.js
 bun test
+bun run test:node && bun run pack:check   # the built server and the npm tarball
 bun run lint && npx tsc --noEmit && bun run format:check
 ```
 

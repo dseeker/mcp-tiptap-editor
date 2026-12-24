@@ -23,7 +23,7 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 - `src/tiptap/client.ts` (over 1000 lines: grep, never read whole), `headless.ts`, `literal.ts`, `lists.ts`, `text-transforms.ts`.
 - `src/tools/`: 11 MCP tools. `index.ts` wraps handlers (footer, `expect`, lock, auto-save, rollback); `document.ts` holds file binding and reload.
 - `src/utils/safe-path.ts`: allowed roots, extension allowlist, `.git/` refusal, atomic write.
-- `scripts/eval/`: `bench.ts`, `measure-tools-list.mjs`, `smoke.mjs`, `roundtrip.ts`, `rc/` (harness). `scripts/eval/results/` is gitignored.
+- `scripts/eval/`: `bench.ts`, `measure-tools-list.mjs`, `smoke.mjs`, `pack-check.mjs`, `roundtrip.ts`, `rc/` (harness). `scripts/eval/results/` is gitignored.
 - Position model: 1-indexed line:column, UTF-16 columns, one paragraph per line, plain text.
 - Stack: fastmcp, zod, `@tiptap/pm` (no DOM). bun 1.4.5 for tests and build; Node 22+ runs the shipped bundle.
 - Env vars: see the README "Configuration and limits" table.
@@ -36,6 +36,7 @@ npx tsc --noEmit
 npx eslint .
 bun run format:check
 bun run build && node scripts/eval/smoke.mjs dist/index.js
+bun run test:node && bun run pack:check
 node scripts/eval/measure-tools-list.mjs   # the e2e cap on tools/list is 21,000 chars
 ```
 
@@ -111,9 +112,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Left over from Phase 0
 
-- [ ] **0.5 (lane C) Finish pinning the toolchain.** Bun 1.4.5 in both workflows, `engines.node` `>=22` and CI on 22 and 24 with `--frozen-lockfile` are done.
-  - Files: `package.json`, `.github/workflows/release.yml`.
-  - Accept: `packageManager` names the exact bun version and `bun` is removed from devDependencies. The `release.yml` test job installs with `--frozen-lockfile`. Publishing on push to `main` stays.
+- [x] **0.5 (lane C) Finish pinning the toolchain.** `packageManager` names bun 1.4.5, `bun` is no longer a dependency, and both jobs of `release.yml` install with `--frozen-lockfile`.
 
 ### Phase 2: reshape the surface, keeping every operation
 
@@ -141,9 +140,7 @@ Lanes L-O run in parallel; 3.5 follows them.
 - [ ] **3.1 (lane L) Property suite.** L
   - Files: new `src/test/properties/*`, `package.json` (fast-check as a dev dependency).
   - Accept: one generator of adversarial documents (LF, CRLF, lone `\r`, BOM, no final newline, front matter, nested lists, tilde and long fences, setext, tables, unicode). For every mutating operation, with a fixed seed: bytes outside the reported range are identical; undo restores the exact bytes; the footer range matches the actual change; line, range and section operations equal a plain-string model of 150 lines or less. Runs under 60 s in CI. Every failure it finds is fixed, with a regression test, before the gate.
-- [ ] **3.2 (lane M) Test the artifact that ships.** M
-  - Files: `src/test/e2e-stdio.test.ts`, new node-run suite, `.github/workflows/ci.yml`.
-  - Accept: CI builds, then drives `node dist/index.js` over STDIO through a golden session of about 30 calls (each tool, error paths, write-through bytes on disk, path refusals, a catastrophic regex returning "timed out" under 1 s with the server still answering). The packed tarball starts in a directory with no `node_modules`.
+- [x] **3.2 (lane M) Test the artifact that ships.** `src/test/node/golden.mjs` (`bun run test:node`) drives `dist/index.js` under node; `scripts/eval/pack-check.mjs` (`bun run pack:check`) checks the tarball and starts it without `node_modules`. Both run in CI and in `release.yml`.
 - [ ] **3.3 (lane N) Round-trip corpus.** S
   - Files: new `src/test/corpus/` (10-15 permissively licensed files, about 300 KB).
   - Accept: open then save is byte-identical for every file; every read-only operation leaves the bytes unchanged.
@@ -157,14 +154,11 @@ Lanes L-O run in parallel; 3.5 follows them.
 
 ### Phase 4: docs and release hardening
 
-- [ ] **4.2 Rewrite `CLAUDE.md`** to about 80 lines; delete `HANDOFF.md` once no task is open. S
-  - Accept: architecture map, invariants (stdout, line model, one undo per call, write-through, description budget), verify commands and working rules; no dead paths and no tool list.
+- [x] **4.2 Rewrite `CLAUDE.md`.** Done. Still open from it: delete `HANDOFF.md` once no task is open.
 - [ ] **4.3 Package metadata, remainder.** S
   - Files: `package.json`, `src/utils/logger.ts`, header comments in `src/tools/*.ts`. Do not hand-edit `CHANGELOG.md`; semantic-release owns it.
   - Accept: the `module` field is removed; runtime dependencies are zero because the bundle is self-contained; `--version` and `--help` work.
-- [ ] **4.4 Harden the release workflow.** M
-  - Files: `.github/workflows/release.yml`.
-  - Accept: it still publishes with semantic-release on push to `main`, and only after frozen install, all checks, build, the node suite and a smoke test of the `npm pack` tarball in a clean directory.
+- [x] **4.4 Harden the release workflow.** It still publishes with semantic-release on push to `main`, after a frozen install, all checks, build, smoke, the node suite and the tarball check.
 
 **Exit gate:** the production-ready definition below.
 
