@@ -3,6 +3,8 @@ import { describe, test, expect } from 'bun:test';
 import { TASKS, startText, SIZES } from '../../scripts/eval/rc/tasks.mjs';
 // @ts-expect-error plain JS harness module without types
 import { operations, retyped } from '../../scripts/eval/rc/grade.mjs';
+// @ts-expect-error plain JS harness module without types
+import { operationCounts } from '../../scripts/eval/rc/sum.mjs';
 
 type Files = Record<string, string>;
 type Edit = (files: Files) => void;
@@ -340,5 +342,19 @@ describe('real-client harness: run metrics', () => {
       'execute_sequence',
       'clipboard.paste_text'
     ]);
+  });
+});
+
+describe('harness summary', () => {
+  test('counts calls per run by operation, one column per group', () => {
+    const rows = [
+      { arm: 'a', ops: ['edit.bulk', 'edit.bulk', 'section.move'] },
+      { arm: 'a', ops: ['section.move'] },
+      { arm: 'b' }
+    ];
+    expect(operationCounts(rows, (r: { arm: string }) => r.arm)).toEqual({
+      'edit.bulk': { a: 1, b: 0 },
+      'section.move': { a: 1, b: 0 }
+    });
   });
 });

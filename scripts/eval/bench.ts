@@ -5,7 +5,8 @@
  * and READ (tool results) against a baseline that only has built-in Read/Edit/Write.
  * Token proxy: ceil(chars / 4) for text, chars / 2.5 for tool schemas. Each tool call also adds
  * ~90 output tokens, and the server arm pays one load_from_file call per task (fitted on the real-client
- * matrix, see results/plan2/PLAN.md). Locate and verify calls are not modelled. Run: `bun scripts/eval/bench.ts [small|medium|large ...]`
+ * matrix, see results/plan2/PLAN.md). Locate and verify calls are not modelled, so the call counts and
+ * tokens are lower bounds for both arms, and the savings are not what a real client measures. Run: `bun scripts/eval/bench.ts [small|medium|large ...]`
  */
 import vm from 'node:vm';
 import { zodToJsonSchema } from 'zod-to-json-schema';
@@ -607,6 +608,9 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+export const BOUND_NOTE =
+  'Lower bound: locate and verify calls are not modelled, in either arm (scripts/eval/rc measures them).';
+
 export function markdownTable(rows: Row[]): string {
   const header =
     '| task | naive out/in | cached out/in | server out/in | saved vs naive (total) | saved vs cached (total) | saved vs cached (out) | trips naive/server |\n' +
@@ -620,7 +624,7 @@ export function markdownTable(rows: Row[]): string {
     sum(rows, (r) => r.srvOut)
   )} | ${sum(rows, (r) => r.baseTrips)} / ${sum(rows, (r) => r.srvTrips)} |`;
   const med = `| **median** | | | | ${Math.round(median(rows.map((r) => 1 - srvTotal(r) / total(r))) * 100)}% | ${Math.round(median(rows.map((r) => 1 - srvTotal(r) / cachedTotal(r))) * 100)}% | ${Math.round(median(rows.map((r) => 1 - r.srvOut / r.baseOut)) * 100)}% | |`;
-  return [header, ...body, totals, med].join('\n');
+  return [header, ...body, totals, med, '', BOUND_NOTE].join('\n');
 }
 
 export interface SessionFacts {

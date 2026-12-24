@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { runBench, sessionTotals } from '../../scripts/eval/bench';
+import { BOUND_NOTE, markdownTable, runBench, sessionTotals } from '../../scripts/eval/bench';
 
 describe('token bench (small fixture)', () => {
   test('every task reaches its golden and calls carry their overhead', async () => {
@@ -13,6 +13,10 @@ describe('token bench (small fixture)', () => {
       expect(row.srvTrips, row.task).toBeGreaterThanOrEqual(2);
       expect(row.baseReadIn, row.task).toBeGreaterThan(0);
     }
+  });
+
+  test('the table says that it leaves out locate and verify calls', async () => {
+    expect(markdownTable(await runBench(['small']))).toEndWith(BOUND_NOTE);
   });
 
   test('session totals order naive above cached', async () => {

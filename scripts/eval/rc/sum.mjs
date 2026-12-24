@@ -37,6 +37,23 @@ function categories(rows, key) {
   }]));
 }
 
+// mean calls per run of each server operation (rows from grade.mjs list them in `ops`), one column per group
+export function operationCounts(rows, key) {
+  const runs = {};
+  const g = {};
+  for (const r of rows) {
+    const k = key(r);
+    runs[k] = (runs[k] ?? 0) + 1;
+    for (const op of r.ops ?? []) {
+      g[op] ??= {};
+      g[op][k] = (g[op][k] ?? 0) + 1;
+    }
+  }
+  return Object.fromEntries(Object.keys(g).sort().map((op) => [op,
+    Object.fromEntries(Object.entries(runs).map(([k, n]) => [k, Number(((g[op][k] ?? 0) / n).toFixed(2))]))
+  ]));
+}
+
 export function summarize(rows) {
   const cell = (r) => `${r.size} ${r.arm} ${r.model} ${r.task}`;
   const arm = (r) => `${r.size} ${r.arm} ${r.model}`;
@@ -44,6 +61,7 @@ export function summarize(rows) {
     console.table(group(rows, key));
     console.table(categories(rows, key));
   }
+  console.table(operationCounts(rows, arm));
 }
 
 if (process.argv[1] === import.meta.filename) summarize(JSON.parse(fs.readFileSync(process.argv[2], 'utf8')));
