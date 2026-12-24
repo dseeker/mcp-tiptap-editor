@@ -1,3 +1,12 @@
+# [2.5.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.4.0...v2.5.0) (2026-12-24)
+
+
+### Features
+
+* format text by heading and block number, without reading it first ([d87e53b](https://github.com/dseeker/mcp-tiptap-editor/commit/d87e53ba85336b3a5ceaa1c59fa4de475d97f735))
+* merge the clipboard and format instructions and record the verification runs ([e6b677f](https://github.com/dseeker/mcp-tiptap-editor/commit/e6b677f04f3ac4920a471db518e0243bb2b96068))
+* place cut or copied text in one call, and split into files ([12183d9](https://github.com/dseeker/mcp-tiptap-editor/commit/12183d9d0f25c5b5262fdfd8eac4a05e39fdbf49))
+
 # [2.4.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.3.0...v2.4.0) (2026-12-24)
 
 
