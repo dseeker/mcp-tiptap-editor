@@ -189,10 +189,23 @@ function changedLinesEdit(before: string, after: string): { range: Range; text: 
   return { range: { from, to: { line: lastLine + 1, column: 1 } }, text: '' };
 }
 
+/** The text lines around a newly placed table, so that its place needs no read-back */
+function neighbours(documentId: string, toc: { startLine: number; endLine: number }): string {
+  const lines = tiptapClient.getContent(documentId, 'text').split('\n');
+  const above = lines
+    .slice(0, toc.startLine - 1)
+    .reverse()
+    .find((l) => l.trim() !== '');
+  const below = lines.slice(toc.endLine).find((l) => l.trim() !== '');
+  if (above === undefined) return '';
+  const quoted = (line: string) => `"${clip(line.trim(), 40)}"`;
+  return `; after ${quoted(above)}${below === undefined ? '' : `, before ${quoted(below)}`}`;
+}
+
 const PARAMS: ParamTable = {
   required: REQUIRED,
   optional: {
-    update_toc: ['insertLine', 'title', 'levels'],
+    update_toc: ['insertLine', 'after', 'title', 'levels'],
     validate: ['autofix']
   }
 };
@@ -213,6 +226,7 @@ const inputSchema = z.object({
 
   // Operation-specific parameters (all optional)
   insertLine: z.number().optional(),
+  after: z.string().optional().describe("new TOC: 'intro' or a heading"),
   levels: z.array(z.number()).optional(),
   autofix: z.boolean().optional().describe('validate: apply safe fixes'),
   title: z.string().optional().describe('default "## Table of Contents"')
@@ -222,7 +236,8 @@ type Args = Required<z.infer<typeof inputSchema>>; // required params are checke
 export const structureTool = {
   name: 'structure',
   description: `Make or refresh table of contents, validate, extract links/code. Don't type a TOC by hand.
-update_toc{levels}; insertLine only for new TOC.
+update_toc{levels}; new TOC: after:"intro" (or insertLine), no line lookup needed.
+validate also checks #anchor links.
 Read-only except update_toc, validate autofix:true, auto_format_code.`,
 
   inputSchema,
@@ -402,13 +417,16 @@ Read-only except update_toc, validate autofix:true, auto_format_code.`,
         case 'validate': {
           if (args.autofix) return textResult(autofixDocument(documentId));
           const validation = tiptapClient.validateMarkdown(documentId);
+          const { anchors } = validation;
 
           if (validation.valid) {
             return {
               content: [
                 {
                   type: 'text',
-                  text: 'Document is valid markdown'
+                  text: anchors
+                    ? `Document is valid markdown; ${anchors} #anchor link(s) checked, all match`
+                    : 'Document is valid markdown'
                 }
               ]
             };
@@ -423,7 +441,7 @@ Read-only except update_toc, validate autofix:true, auto_format_code.`,
             content: [
               {
                 type: 'text',
-                text: `Found ${validation.errors.length} validation error${validation.errors.length !== 1 ? 's' : ''}:\n${errorList}`
+                text: `Found ${validation.errors.length} validation error${validation.errors.length !== 1 ? 's' : ''}${anchors ? ` (${anchors} #anchor links checked)` : ''}:\n${errorList}`
               }
             ]
           };
@@ -443,16 +461,22 @@ Read-only except update_toc, validate autofix:true, auto_format_code.`,
         }
 
         case 'update_toc': {
-          const { insertLine, title, levels } = args;
+          const { insertLine, after, title, levels } = args;
+          const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels, after);
 
-          const toc = tiptapClient.updateTOC(documentId, insertLine, title, levels);
-
-          const kept =
-            insertLine !== undefined && insertLine !== toc.startLine
-              ? '; the existing one was refreshed in place, insertLine not used'
+          const unused =
+            after !== undefined
+              ? 'after'
+              : insertLine !== undefined && insertLine !== toc.startLine
+                ? 'insertLine'
+                : null;
+          const note = !toc.refreshed
+            ? neighbours(documentId, toc)
+            : unused
+              ? `; the existing one was refreshed in place, ${unused} not used`
               : '';
           return textResult(
-            `Updated table of contents: L${toc.startLine}-${toc.endLine}, ${toc.entries} entries${kept}`
+            `Updated table of contents: L${toc.startLine}-${toc.endLine}, ${toc.entries} entries${note}`
           );
         }
 

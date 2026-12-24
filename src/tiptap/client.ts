@@ -200,6 +200,8 @@ export const headingSignature = (...parts: string[][]): string =>
 const contentLineCount = (lines: string[]): number =>
   lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
 
+const isBlankText = (line: string | undefined) => line !== undefined && line.trim() === '';
+
 const TOC_ENTRY = /^\s*[-*+] \[.*\]\(#[^)]*\)\s*$/;
 
 /** One link per heading (except `skip`), with the anchors section.rename maintains. */
@@ -2733,8 +2735,9 @@ class TipTapClient {
     documentId: string,
     insertLine?: number,
     title = '## Table of Contents',
-    levels?: number[]
-  ): { startLine: number; endLine: number; entries: number } {
+    levels?: number[],
+    after?: string
+  ): { startLine: number; endLine: number; entries: number; refreshed: boolean } {
     const lines = this.getContent(documentId, 'text').split('\n');
     if (insertLine !== undefined) assertInsertLine(insertLine, lines.length);
     const headings = parseHeadings(lines);
@@ -2742,6 +2745,7 @@ class TipTapClient {
     const old = headings.find((h) => h.text === titleText);
     const entries = tocEntries(headings, old, levels);
     const at = (startLine: number) => ({
+      refreshed: !!old,
       startLine,
       endLine: startLine + entries.length + 1,
       entries: entries.length
@@ -2752,10 +2756,20 @@ class TipTapClient {
 
     const eol = lineEnding(lines);
     if (!old) {
-      if (insertLine === undefined) {
-        throw new TipTapError(`No "${title}" to refresh; pass insertLine to create one`);
+      if (insertLine !== undefined && after !== undefined) {
+        throw new TipTapError('pass insertLine or after, not both');
       }
-      const block = [title, '', ...entries, ''].map((line) => line + eol);
+      if (after !== undefined) insertLine = this.tocPlace(documentId, lines, headings, after);
+      if (insertLine === undefined) {
+        throw new TipTapError(
+          `No "${title}" to refresh; pass insertLine or after:"intro" to create one`
+        );
+      }
+      // placed by `after`: set off by blank lines, reusing those there; insertLine is taken literally
+      const placed = after !== undefined;
+      const lead = placed && insertLine > 1 && !isBlankText(lines[insertLine - 2]) ? [''] : [];
+      const trail = placed && isBlankText(lines[insertLine - 1]) ? [] : [''];
+      const block = [...lead, title, '', ...entries, ...trail].map((line) => line + eol);
       const last = lines.length;
       if (eol && insertLine > last && !lines[last - 1].endsWith(eol)) {
         // Appending after an unterminated line: it gets the break, the new last line does not
@@ -2766,11 +2780,34 @@ class TipTapClient {
         this.insertLines(documentId, insertLine, block);
       }
       log.info(`Inserted TOC at line ${insertLine} with ${entries.length} headings`);
-      return at(insertLine);
+      return at(insertLine + lead.length);
     }
     this.replaceTOC(documentId, lines, old, [title, '', ...entries]);
     log.info(`Replaced TOC at line ${old.index + 1} with ${entries.length} headings`);
     return at(old.index + 1);
+  }
+
+  /**
+   * The line a new TOC goes in front of: the heading after `after` ('intro': after the text under a
+   * leading h1, else before the first heading), or the end of the document.
+   */
+  private tocPlace(
+    documentId: string,
+    lines: string[],
+    headings: ParsedHeading[],
+    after: string
+  ): number {
+    let next: ParsedHeading | undefined;
+    if (after === 'intro') {
+      next = headings[0].level === 1 ? headings[1] : headings[0];
+    } else {
+      const found = this.findHeading(documentId, after);
+      if (!found) throw new TipTapError(`Heading "${after}" not found`);
+      next = headings.find((h) => h.index >= found.line);
+    }
+    // the '' that a final newline leaves after split is not a line to append behind
+    const end = lines[lines.length - 1] === '' ? lines.length : lines.length + 1;
+    return next ? next.index + 1 : end;
   }
 
   /** Swaps the old TOC heading and its link list for `toc`; other lines stay untouched. */
@@ -2839,6 +2876,7 @@ class TipTapClient {
   validateMarkdown(documentId: string): {
     valid: boolean;
     errors: Array<{ line: number; message: string }>;
+    anchors: number;
   } {
     const content = this.getContent(documentId, 'text') as string;
     const lines = content.split('\n');
@@ -2880,10 +2918,44 @@ class TipTapClient {
       errors.push({ line: unclosed.line + 1, message: `Unclosed ${unclosed.name}` });
     }
 
+    const { anchors, broken } = this.checkAnchors(documentId, lines);
+    errors.push(...broken);
+    errors.sort((a, b) => a.line - b.line);
+
     return {
       valid: errors.length === 0,
-      errors
+      errors,
+      anchors
     };
+  }
+
+  /** Links to '#anchor' against heading slugs and explicit ids; case is not compared */
+  private checkAnchors(
+    documentId: string,
+    lines: string[]
+  ): { anchors: number; broken: Array<{ line: number; message: string }> } {
+    const links = this.extractLinks(documentId)
+      .map((l) => ({ line: l.line, url: /^<?#([^\s>]*)/.exec(l.url)?.[1] }))
+      .filter((l): l is { line: number; url: string } => !!l.url && !/^(top$|L\d)/.test(l.url));
+    if (links.length === 0) return { anchors: 0, broken: [] };
+    const explicit = lines.join('\n').matchAll(/\{#([^}\s]+)\}|\b(?:id|name)=["']([^"']+)["']/g);
+    const targets = new Set(
+      [
+        ...slugs(parseHeadings(lines).map((h) => h.text)),
+        ...[...explicit].map((m) => m[1] ?? m[2])
+      ].map((t) => t.toLowerCase())
+    );
+    const decode = (url: string) => {
+      try {
+        return decodeURIComponent(url);
+      } catch {
+        return url;
+      }
+    };
+    const broken = links
+      .filter((l) => !targets.has(decode(l.url).toLowerCase()))
+      .map((l) => ({ line: l.line, message: `no heading for link #${l.url}` }));
+    return { anchors: links.length, broken };
   }
 
   /**
