@@ -10,6 +10,8 @@ export type Anchor = {
   within?: string;
   /** also take everything up to the next match of this text */
   through?: string;
+  /** an insert may name the heading of `within` itself, which the section body leaves out */
+  headingLine?: 'insert_before' | 'insert_after';
 };
 
 export function offsetToPosition(text: string, offset: number): Position1 {
@@ -126,15 +128,62 @@ function wholeLineNote(text: string, hits: number[], length: number): string {
   return `\noccurrence ${whole.slice(0, 5).join(', ')} ${verb}`;
 }
 
+const LISTED_MATCHES = 10;
+const AROUND = 40;
+
+/** One row per match: where it is, the occurrence that picks it, and its line */
 function describeMatches(text: string, hits: number[], length: number): string {
-  return hits
-    .slice(0, 5)
-    .map((h) => {
-      const p = offsetToPosition(text, h);
-      const around = text.slice(Math.max(0, h - 30), h + length + 30).replace(/\n/g, ' ');
-      return `  ${p.line}:${p.column}  ...${around}...`;
-    })
-    .join('\n');
+  const places = hits.slice(0, LISTED_MATCHES).map((h) => offsetToPosition(text, h));
+  const rows = places.map(({ line, column }, i) => {
+    const h = hits[i];
+    const before = text.slice(h - column + 1, h).slice(-AROUND);
+    const [match] = text.slice(h, h + length).split('\n');
+    const after = text
+      .slice(h + match.length)
+      .split('\n')[0]
+      .slice(0, AROUND);
+    // only matches that share a line need to be told apart inside it
+    const shared = places.filter((p) => p.line === line).length > 1;
+    const shown = shared ? `«${snippet(match)}»` : snippet(match);
+    return `  ${line}:${column}  occurrence ${i + 1}: ${before}${shown}${after}`;
+  });
+  if (hits.length > LISTED_MATCHES) rows.push(`  (${hits.length - LISTED_MATCHES} more)`);
+  return rows.join('\n');
+}
+
+interface HeadingLine {
+  line: number;
+  title: string;
+  text: string;
+  start: number;
+}
+
+function headingLineOf(documentId: string, text: string, within: string): HeadingLine {
+  const toc = tiptapClient.getTableOfContents(documentId);
+  const heading = toc[findHeadingIndex(toc, within)];
+  const lines = text.split('\n');
+  const start = lines.slice(0, heading.line - 1).reduce((n, l) => n + l.length + 1, 0);
+  const shown = lines[heading.line - 1].trimEnd();
+  return { line: heading.line, title: heading.text, text: shown, start };
+}
+
+/** Offset of `find` if it names the heading line itself and the insert stays off the heading */
+function onHeadingLine(documentId: string, text: string, anchor: Anchor): number[] {
+  const { find, within, headingLine, occurrence = 1 } = anchor;
+  if (!within || !headingLine || occurrence !== 1) return [];
+  const heading = headingLineOf(documentId, text, within);
+  const whole = find === heading.text;
+  const title = headingLine === 'insert_after' && find === heading.title;
+  if (!whole && !(title && heading.text.endsWith(find))) return [];
+  return [heading.start + heading.text.lastIndexOf(find)];
+}
+
+/** For a quote that is only in the heading line of `within`, which is not searched */
+function headingNote(documentId: string, text: string, { find, within }: Anchor): string {
+  if (!within) return '';
+  const heading = headingLineOf(documentId, text, within);
+  if (!heading.text.includes(find)) return '';
+  return `\nwithin searches below its heading; the quote is on the heading line L${heading.line}: drop within`;
 }
 
 function missHint(text: string, find: string, from: number, to: number, scope = text): string {
@@ -161,14 +210,15 @@ export function resolveAnchor(
   if (anchor.through === '') throw new Error('through is empty; quote the last words to include');
   const text = tiptapClient.getContent(documentId, 'text');
   const [lo, hi] = within ? sectionBounds(documentId, text, within) : [0, text.length];
-  const hits = findAll(text, find, lo, hi);
+  const found = findAll(text, find, lo, hi);
+  const hits = found.length > 0 ? found : onHeadingLine(documentId, text, anchor);
   if (hits.length === 0) {
-    const hint = missHint(text, find, lo, hi);
+    const hint = headingNote(documentId, text, anchor) || missHint(text, find, lo, hi);
     throw new Error(`no match for "${snippet(find)}"${within ? ` within "${within}"` : ''}${hint}`);
   }
   if (occurrence === undefined && hits.length > 1) {
     throw new Error(
-      `${hits.length} matches; pass occurrence (1-based) or add more context:\n${describeMatches(text, hits, find.length)}${wholeLineNote(text, hits, find.length)}`
+      `${hits.length} matches; pass occurrence (1-based) in params, or quote more of the line in find:\n${describeMatches(text, hits, find.length)}${wholeLineNote(text, hits, find.length)}`
     );
   }
   const n = occurrence ?? 1;

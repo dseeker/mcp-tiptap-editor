@@ -406,7 +406,7 @@ Edits end [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} next; don'
 
         case 'insert_before':
         case 'insert_after': {
-          const { from, to } = resolveAnchor(documentId, args);
+          const { from, to } = resolveAnchor(documentId, { ...args, headingLine: operation });
           const pos = operation === 'insert_before' ? from : to;
           tiptapClient.insertText(documentId, pos, args.text);
           const result = `inserted at ${at(pos)}${echo(documentId, pos, args.text)}`;

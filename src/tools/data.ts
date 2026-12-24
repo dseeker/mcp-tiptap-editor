@@ -564,8 +564,18 @@ function onlyHit(args: Args, lines: string[], hits: Hit[], text: string, hint: s
   return hits[0];
 }
 
+/** A line that holds a list item names it without its text */
+function findByLine(args: Args, lines: string[]): Hit {
+  if (args.line !== undefined) {
+    const { block, nth } = loadList(args);
+    const at = args.line - 1;
+    if (markerLines(lines, block).includes(at)) return { at, list: block, nth };
+  }
+  throw new UserError('list_toggle_task requires item or text, or the line of the item');
+}
+
 function findByText(args: Args, lines: string[]): Hit {
-  if (!args.text) throw new UserError('list_toggle_task requires item or text');
+  if (!args.text) return findByLine(args, lines);
   return onlyHit(args, lines, textHits(args, lines, args.text), args.text, 'use line + item');
 }
 

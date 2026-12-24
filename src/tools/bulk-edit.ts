@@ -229,6 +229,18 @@ export function bulkPreview(
   return `${hits.length} matches in ${lineCount(hits)} lines (dry run)\n${samples}\ntoken: ${token}`;
 }
 
+/** The params that apply a preview's replacement without a token */
+function again({ pattern, replacement, regex, caseSensitive, within }: BulkSpec): string {
+  return JSON.stringify({
+    pattern,
+    replacement,
+    ...(regex && { regex }),
+    ...(!caseSensitive && { caseSensitive }),
+    ...(within && { within }),
+    dryRun: false
+  });
+}
+
 function findPreview(documentId: string, token: string): Stored | null {
   const entry = previews.get(token);
   if (!entry || entry.documentId !== documentId) return null;
@@ -276,7 +288,9 @@ export function bulkCommit(documentId: string, token: string, sectionBounds: Bou
   }
   if (isStale(entry)) {
     previews.delete(token);
-    throw new UserError('document changed since preview; run dryRun again');
+    throw new UserError(
+      `document changed since preview; nothing applied. Redo in one call: edit bulk ${again(entry.spec)}`
+    );
   }
   const hits = scan(documentId, entry.spec, sectionBounds);
   const edits = hits.map((h) => ({

@@ -157,7 +157,7 @@ function assertNotSectionCopy({ operation, headingText, into, toDocumentId }: Ar
   const verb = operation === 'cut_block' ? 'move' : 'duplicate';
   const target = toDocumentId ? `, toDocumentId '${toDocumentId}', atEnd true` : '';
   throw new UserError(
-    `clipboard.${operation} does not use: into, toDocumentId; nothing applied. In one call: section ${verb}, path '${headingText}'${target} (or before/after a heading)`
+    `clipboard.${operation} does not use: into, toDocumentId; nothing applied. In one call: section ${verb}, path '${headingText ?? '<heading>'}'${target} (or before/after a heading)`
   );
 }
 

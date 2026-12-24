@@ -12,6 +12,17 @@ export interface ParamTable {
 /** Valid on every call: the wrapper reads `expect`, and `documentId` is harmless where unused */
 const COMMON = ['documentId', 'operation', 'expect'];
 
+const ANCHORED = ['replace_unique', 'insert_before', 'insert_after'].map((op) => `edit.${op}`);
+
+/** How to get the intended call, where the refused param says what was meant */
+function correction(call: string, unused: string[]): string {
+  if (ANCHORED.includes(call) && unused.includes('caseSensitive')) {
+    return '; it always matches case: drop caseSensitive';
+  }
+  if (call === 'search.find_text' && unused.includes('text')) return '; send text as searchText';
+  return '';
+}
+
 /** Names the params the operation would silently ignore, or null */
 export function unusedParams(
   tool: string,
@@ -27,7 +38,7 @@ export function unusedParams(
   const common = args.operation === undefined ? ['documentId', 'expect'] : COMMON;
   const accepted = [...new Set([...own, ...common])].join(', ');
   const call = args.operation === undefined ? tool : `${tool}.${operation}`;
-  return `${call} does not use: ${unused.join(', ')} (accepts: ${accepted})`;
+  return `${call} does not use: ${unused.join(', ')} (accepts: ${accepted})${correction(call, unused)}`;
 }
 
 /**

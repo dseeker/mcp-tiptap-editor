@@ -82,6 +82,17 @@ function nearestHeadings(toc: Heading[], path: string): string {
     .join('\n');
 }
 
+/** For a path that goes on below the one heading its start names: the part that works */
+function partOfPath(toc: Heading[], path: string): string {
+  const parts = path.split('>').map((part) => part.trim());
+  for (let n = parts.length - 1; n > 0; n--) {
+    const start = parts.slice(0, n).join(' > ');
+    if (matchPath(toc, start, false).length !== 1) continue;
+    return `no heading "${parts[n]}" under "${start}" (a path names headings only): use "${start}"`;
+  }
+  return '';
+}
+
 /** Index in `toc` of the one heading `path` names; throws when none or several do. */
 export function findHeadingIndex(
   toc: Heading[],
@@ -91,10 +102,10 @@ export function findHeadingIndex(
   const hits = matchPath(toc, path, literalToo);
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) {
-    const near = nearestHeadings(toc, path);
-    throw new UserError(
-      `heading not found: "${path}"${near ? `\nNearest headings:\n${near}` : ''}`
-    );
+    const stop = partOfPath(toc, path);
+    const near = stop || nearestHeadings(toc, path);
+    const label = stop ? '' : '\nNearest headings:';
+    throw new UserError(`heading not found: "${path}"${near ? `${label}\n${near}` : ''}`);
   }
   const shown = hits.slice(0, LISTED);
   const lines = shown.map((i) => toc[i].line).join(', ');

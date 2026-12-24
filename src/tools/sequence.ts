@@ -14,6 +14,7 @@ import { editTool } from './edit.js';
 import { expectFailed } from './rev-history.js';
 import { checkParams, unusedParams, RolledBackError, type ParamTable } from './validate.js';
 import { changedLines } from './changes.js';
+import { canonicalStep, operationHint, shortName } from './aliases.js';
 import { operationTools, coordsOf, isMutating, type Kind } from './registry.js';
 
 interface ToolGroup {
@@ -24,15 +25,11 @@ interface ToolGroup {
 
 const toolGroups: Record<string, ToolGroup> = operationTools;
 
-/** Clients show the tools as mcp__<server>__<tool>; a step may name them that way */
-const shortName = (tool: unknown): unknown =>
-  typeof tool === 'string' ? tool.replace(/^mcp__.+__/, '') : tool;
-
 /** Still a plain enum to clients and tools/list; only parsing also takes the client's name */
 const toolName = z.enum(Object.keys(operationTools) as [string, ...string[]]);
 const parseToolName = toolName._parse.bind(toolName);
 toolName._parse = (input) => {
-  input.data = shortName(input.data);
+  if (typeof input.data === 'string') input.data = shortName(input.data);
   return parseToolName(input);
 };
 
@@ -342,11 +339,6 @@ function isDeferredSave(documentId: string, { tool, operation, params = {} }: St
   );
 }
 
-const withShortNames = (steps: Step[]): Step[] =>
-  steps.map((step) =>
-    typeof step?.tool === 'string' ? { ...step, tool: shortName(step.tool) as string } : step
-  );
-
 /** Judged on the current document; a step that is invalid now is left to fail (or not) in its turn */
 function stepConfirmation(documentId: string, step: Step): Confirmation | null {
   if (step.tool !== 'edit') return null;
@@ -386,7 +378,7 @@ On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps (his
   /** Everything the steps would ask, in one prompt up front, so no step waits inside the batch */
   confirmation: ({ documentId, operations: steps }: Args): Confirmation | null => {
     if (!Array.isArray(steps)) return null;
-    const operations = withShortNames(steps);
+    const operations = steps.map(canonicalStep);
     if (staleCommitStep(documentId, operations)) return null;
     if (operations.some((step) => paramsProblem(documentId, step))) return null;
     const pending = operations
@@ -410,7 +402,7 @@ On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps (his
     if (!Array.isArray(args.operations)) {
       throw new UserError('execute_sequence requires: operations (array)');
     }
-    const operations = withShortNames(args.operations);
+    const operations = args.operations.map(canonicalStep);
     const staleStep = staleCommitStep(documentId, operations);
     if (staleStep) {
       throw new UserError(
@@ -430,6 +422,10 @@ On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps (his
       const op = operations[i];
       const toolGroup = toolGroups[op.tool];
       if (!toolGroup) throw new Error(`Unknown tool group: ${op.tool}`);
+      if (!toolGroup.inputSchema.shape.operation.options.includes(op.operation)) {
+        const hint = operationHint(op.tool, op.operation);
+        throw new Error(`Unknown operation: ${op.operation}; ${hint}`);
+      }
       checkStepExpect(documentId, op.expect, i + 1);
       let stepParams: Params = op.params || {};
       if (mapped) {

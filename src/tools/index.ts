@@ -28,6 +28,7 @@ import {
   expectFailed
 } from './rev-history.js';
 import { RolledBackError, type ParamTable } from './validate.js';
+import { canonicalArgs, operationHint } from './aliases.js';
 import { changedLines, echoChange, hunks, ranges } from './changes.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
@@ -434,14 +435,20 @@ function deferSchemaErrors(tool: ToolDefinition) {
   const problems = new WeakMap<object, string>();
   const standard = schema['~standard'];
   const validate = (value: unknown) => {
-    const parsed = schema.safeParse(value ?? {});
+    const named = canonicalArgs(tool.name, value ?? {});
+    const parsed = schema.safeParse(named);
     if (parsed.success) return { value: parsed.data };
-    const args = { ...(value as CallArgs) };
+    const args = { ...(named as CallArgs) };
     const issues = parsed.error.issues
       .map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`)
       .join('; ');
     const accepted = acceptedParams(tool, args).join(', ');
-    problems.set(args, `${issues} (accepts: ${accepted}); nothing applied`);
+    const unknown = parsed.error.issues.some((i) => i.path.join('.') === 'operation');
+    const hint =
+      unknown && typeof args.operation === 'string'
+        ? `; ${operationHint(tool.name, args.operation)}`
+        : '';
+    problems.set(args, `${issues} (accepts: ${accepted})${hint}; nothing applied`);
     return { value: args };
   };
   Object.defineProperty(schema, '~standard', { value: { ...standard, validate } });
