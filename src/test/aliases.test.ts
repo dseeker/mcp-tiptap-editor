@@ -142,6 +142,8 @@ describe('a name with more than one meaning is refused with the call to make', (
     await expect(step('search', 'find_text', { text: 'x' })).rejects.toThrow(
       'send text as searchText'
     );
+    const scoped = { searchText: 'x', within: 'Chapter 1' };
+    await expect(step('search', 'find_text', scoped)).rejects.toThrow('drop within');
   });
 
   test('a param the operation always implies is refused with the fix', async () => {
