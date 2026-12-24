@@ -13,8 +13,8 @@ function kind({ name, input }) {
   if (name === 'Edit' || name === 'Write') return 'edit';
   // heuristic: a command that redirects, moves or writes is an edit
   if (name === 'Bash') return /sed\s+-i|(^|[^0-9&>])>(?!\s*\/dev\/null)|\btee\b|\bmv\b|\bcp\b|write/.test(input.command ?? '') ? 'edit' : 'read';
-  if (!name.startsWith('mcp__tiptap__')) return 'other';
-  const tool = name.slice('mcp__tiptap__'.length);
+  if (!name.startsWith('mcp__')) return 'other';
+  const tool = name.split('__')[2];
   const op = input.operation ?? '';
   if (op === 'save_to_file') return 'save';
   if (op === 'load_from_file' || op === 'list_files') return 'load';
@@ -41,8 +41,8 @@ function gradeRun(dir) {
   const res = events.find((e) => e.type === 'result');
   const blocks = events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
   const calls = blocks.filter((b) => b.type === 'tool_use');
-  const server = calls.filter((c) => c.name.startsWith('mcp__tiptap__')).length;
-  const builtin = calls.filter((c) => !c.name.startsWith('mcp__') && c.name !== 'ToolSearch').length;
+  const server = calls.filter((c) => c.name.startsWith('mcp__')).length;
+  const builtin = calls.filter((c) => !c.name.startsWith('mcp__') && !['ToolSearch', 'Skill'].includes(c.name)).length;
   const init = events.find((e) => e.type === 'system' && e.subtype === 'init');
   const total = (u) => (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
   // input of the first request: tool definitions, system prompt and task

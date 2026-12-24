@@ -101,7 +101,25 @@ export const TASKS = {
       // "a method" may correctly become "an approach"
       const plain = got?.replace(/\b([Aa])n approach\b/g, '$1 approach') ?? null;
       return exact((s) => s.replace(/\bmethod\b/g, 'approach')).grade(o, plain);
-    } }
+    } },
+  // held-out structural tasks: never used to word a server text
+  drop: { prompt: "Chapter 8 is obsolete. Take it out, including its subsections.",
+    ...exact((o) => { const { parts, find } = split(o); parts.splice(find(8), 1); return parts.join(''); }) },
+  swap: { prompt: 'Chapters 2 and 5 are in the wrong order: put each where the other one is now, with their content.',
+    ...exact((o) => { const { parts, find } = split(o); const [a, b] = [find(2), find(5)]; [parts[a], parts[b]] = [parts[b], parts[a]]; return parts.join(''); }) },
+  extract: { prompt: 'Chapter 7 should live in its own file, chapter-7.md. Take it out of handbook.md and put it there, unchanged.',
+    grade: (o, got, read) => {
+      const { parts, find } = split(o); const [seven] = parts.splice(find(7), 1); const file = read('chapter-7.md');
+      return got !== null && file !== null && squash(got) === squash(parts.join('')) && squash(file) === squash(seven) ? 'exact' : 'fail';
+    } },
+  // over-eager use: the built-in tools are the better choice here
+  typo: { prompt: "In the intro paragraph, change 'its purpose' to 'its goals'.",
+    ...exact((o) => o.replace('its purpose.', 'its goals.')) },
+  code: { prompt: 'In app.js next to it, change the retry limit from 3 to 5.',
+    files: { 'app.js': 'const retryLimit = 3;\n\nexport function retry(fn) {\n  for (let i = 0; i < retryLimit; i++) fn(i);\n}\n' },
+    grade: (o, got, read) => (got === o && read('app.js') === TASKS.code.files['app.js'].replace('= 3', '= 5') ? 'exact' : 'fail') },
+  draft: { prompt: 'Write a new file onboarding.md: a one-page welcome for new team members, with three level-2 sections of one paragraph each. Leave handbook.md unchanged.',
+    grade: (o, got, read) => (got === o && (read('onboarding.md')?.match(/^## /gm)?.length ?? 0) === 3 ? 'exact' : 'fail') }
 };
 
 export const startText = (size, task) => (TASKS[task].setup ?? ((s) => s))(fixture(size));

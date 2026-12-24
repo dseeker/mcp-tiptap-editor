@@ -9,16 +9,22 @@ import packageJson from '../package.json' assert { type: 'json' };
 // mirrors document.ts: with auto-save off the caller has to save
 const saving =
   process.env.TIPTAP_AUTOSAVE?.trim().toLowerCase() === 'off'
-    ? 'Auto-save is off: call save_to_file to keep edits.'
-    : 'Successful edits are saved, so do not call save_to_file.';
+    ? 'auto-save is off: call save_to_file to keep edits'
+    : 'successful edits are saved';
 
-// Clients with tool search load only tool names and this text at session start
-const instructions = `Edit existing markdown and text files by reference: move, copy, cut, delete, rename or transform text already in a file by sending a heading path, quoted anchor or line range, never the text itself.
-Not for drafting: write new files and long new passages with your own file tools. For a one-line fix in a small file, your built-in edit takes fewer calls.
-Search here for: move/duplicate/delete/rename section, copy section to another file, sort table, table row, task list, table of contents, replace across a large file.
-Use the file path as documentId; it opens on first use. ${saving}
-If the request names the heading or text, edit directly. Otherwise use navigate outline, then document read with heading.
-The result shows what changed; do not re-read to verify. Put several edits in one execute_sequence.`;
+// Clients with tool search load only tool names and this text at session start, so it decides whether
+// the tools are used at all. "Before you read ..." is what makes haiku use them: re-measure with
+// scripts/eval/rc (default arm, --variant v230 is the earlier text) before rewording it.
+const instructions = `Edit existing .md and .txt files by reference, without sending their text.
+Before you read, script or edit such a file to move, copy, duplicate, delete, rename or reorder a section, or to change a table, task list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python: one call here works from the heading text alone.
+If the request names the heading, call section straight away: no load_from_file, no outline first.
+move/copy/delete/rename a section, also into another file -> section
+table row, table sort, task list item -> data
+table of contents, link check -> structure
+replace a word across a large file or in one section -> edit
+several edits -> execute_sequence
+documentId is the file path; it opens on first use, ${saving}. The result shows what changed; do not re-read to verify.
+Not for drafting: write new files and prose with your own tools. For a one-line fix, use your built-in edit.`;
 
 const server = new FastMCP({
   name: 'tiptap-editor',
