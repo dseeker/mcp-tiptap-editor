@@ -53,6 +53,19 @@ function categorize(calls) {
   return cats;
 }
 
+// token classes of a run, over every model the client called
+export function tokenClasses(modelUsage) {
+  const t = { input: 0, write5m: 0, write1h: 0, read: 0, output: 0 };
+  for (const u of Object.values(modelUsage ?? {})) {
+    t.input += u.inputTokens ?? 0;
+    t.write1h += u.cacheCreationEphemeral1hInputTokens ?? 0;
+    t.write5m += (u.cacheCreationInputTokens ?? 0) - (u.cacheCreationEphemeral1hInputTokens ?? 0);
+    t.read += u.cacheReadInputTokens ?? 0;
+    t.output += u.outputTokens ?? 0;
+  }
+  return t;
+}
+
 function gradeRun(dir) {
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
   const cwd = path.join(dir, 'cwd');
@@ -74,6 +87,11 @@ function gradeRun(dir) {
     ended: res?.subtype ?? 'no-result',
     cost: res?.total_cost_usd,
     out: res?.usage?.output_tokens,
+    tokens: tokenClasses(res?.modelUsage),
+    // API requests: several events carry one message id
+    requests: new Set(events.filter((e) => e.type === 'assistant').map((e) => e.message.id)).size,
+    // cache writes of the first request: what warm-up and ordering must keep equal between builds
+    firstWrite: first?.message?.usage?.cache_creation_input_tokens,
     think: res?.usage?.output_tokens_details?.thinking_tokens,
     calls: calls.length,
     ops: operations(calls),

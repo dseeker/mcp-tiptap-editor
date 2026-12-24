@@ -4,7 +4,9 @@ import { TASKS, startText, SIZES } from '../../scripts/eval/rc/tasks.mjs';
 // @ts-expect-error plain JS harness module without types
 import { operations, retyped } from '../../scripts/eval/rc/grade.mjs';
 // @ts-expect-error plain JS harness module without types
-import { operationCounts } from '../../scripts/eval/rc/sum.mjs';
+import { operationCounts, byBuild, paired } from '../../scripts/eval/rc/sum.mjs';
+// @ts-expect-error plain JS harness module without types
+import { tokenClasses } from '../../scripts/eval/rc/grade.mjs';
 
 type Files = Record<string, string>;
 type Edit = (files: Files) => void;
@@ -355,6 +357,43 @@ describe('harness summary', () => {
     expect(operationCounts(rows, (r: { arm: string }) => r.arm)).toEqual({
       'edit.bulk': { a: 1, b: 0 },
       'section.move': { a: 1, b: 0 }
+    });
+  });
+});
+
+describe('comparing two builds', () => {
+  const row = (build: string, run: number, cost: number) => ({
+    size: 'large',
+    arm: 'default',
+    model: 'sonnet',
+    task: 'rename',
+    run,
+    build,
+    cost,
+    grade: 'exact',
+    serverCalls: 1,
+    requests: 3,
+    tokens: tokenClasses({})
+  });
+
+  test('pairs runs by cell and repetition and leaves out runs that cost nothing', () => {
+    const rows = [row('old', 1, 0.05), row('new', 1, 0.03), row('old', 2, 0.04), row('new', 2, 0)];
+    expect(paired(rows, 'old', 'new')['large default sonnet']).toMatchObject({
+      pairs: 1,
+      meanDiff: -0.02,
+      cheaper: 1
+    });
+    expect(byBuild(rows)['large default sonnet new']).toMatchObject({ n: 1, notRun: 1 });
+  });
+
+  test('sums token classes over the models of a run', () => {
+    const use = { cacheCreationInputTokens: 10, cacheCreationEphemeral1hInputTokens: 4 };
+    expect(tokenClasses({ a: use, b: { ...use, outputTokens: 2 } })).toEqual({
+      input: 0,
+      write5m: 12,
+      write1h: 8,
+      read: 0,
+      output: 2
     });
   });
 });

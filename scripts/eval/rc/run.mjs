@@ -1,7 +1,7 @@
 // Real-client harness: headless Claude Code against dist/index.js. Spends model money.
 //
 //   node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt]
-//        [--variant NAME] [--server FILE]
+//        [--variant NAME] [--server FILE | --server old=FILE,new=FILE] [--warmup] [--budget USD]
 //
 // <filter> is a regex on the cell id size-arm-model-task ('.' is the full matrix).
 //   size  small | large
@@ -14,7 +14,10 @@
 //         the big-* group (blocks of 0.7-6.9k characters) by 'big-'
 // --save-prompt appends "Save results to disk when done." to the prompt, as in the runs up to 2.3.0.
 // --variant applies one lever from variants.mjs (server text, always-loaded tools, client settings, skill).
-// --server runs another build than dist/index.js, to compare two builds under the same harness.
+// --server runs another build than dist/index.js. Given as label=FILE,label=FILE, every cell runs on every build,
+// interleaved (the order alternates), and the run id and row carry the label; arms without the server run once.
+// --warmup first does one run per size, arm, model and build that writes the shared prompt cache; its row is
+// marked and left out of the summary. --budget starts no further run once that much is spent in --out.
 // One cell from a clean checkout (bun install first; dist/ is built if missing, rebuild it yourself after
 // source changes):
 //   node scripts/eval/rc/run.mjs '^small-server-haiku-rename$'
@@ -46,34 +49,56 @@ const ARMS = {
 
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
-  options: { runs: { type: 'string', default: '1' }, jobs: { type: 'string', default: '5' }, out: { type: 'string' }, list: { type: 'boolean' }, 'save-prompt': { type: 'boolean' }, variant: { type: 'string', default: 'current' }, server: { type: 'string' } }
+  options: { warmup: { type: 'boolean' }, budget: { type: 'string' }, runs: { type: 'string', default: '1' }, jobs: { type: 'string', default: '5' }, out: { type: 'string' }, list: { type: 'boolean' }, 'save-prompt': { type: 'boolean' }, variant: { type: 'string', default: 'current' }, server: { type: 'string' } }
 });
 const variant = VARIANTS[opts.variant];
 const [runs, jobs] = [Number(opts.runs), Number(opts.jobs)];
 if (positionals.length !== 1 || !(runs >= 1) || !(jobs >= 1) || !variant) {
-  console.error('usage: node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt] [--variant NAME] [--server FILE]');
+  console.error('usage: node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt] [--variant NAME] [--server [label=]FILE,...] [--warmup] [--budget USD]');
   process.exit(2);
 }
 
+const repo = path.resolve(import.meta.dirname, '../../..');
+const builds = (opts.server ?? path.join(repo, 'dist/index.js')).split(',').map((entry) => {
+  const [, label, file] = /^(?:(\w+)=)?(.+)$/.exec(entry);
+  return { label, file: path.resolve(file) };
+});
+
 const filter = new RegExp(positionals[0]);
-const queue = [];
+const cells = [];
 for (const size of SIZES)
   for (const arm of Object.keys(ARMS))
     for (const model of ['haiku', 'sonnet', 'opus'])
       for (const task of Object.keys(TASKS)) {
         const cell = `${size}-${arm}-${model}-${task}`;
-        if (!filter.test(cell)) continue;
-        for (let run = 1; run <= runs; run++) queue.push({ id: `${cell}-r${run}`, size, arm, model, task, run });
+        if (filter.test(cell)) cells.push({ cell, size, arm, model, task });
       }
-process.stderr.write(`${queue.length} runs\n`);
+// by task, so that arms and models are interleaved too (the sort is stable)
+const order = Object.keys(TASKS);
+cells.sort((a, b) => order.indexOf(a.task) - order.indexOf(b.task));
+const queue = [];
+for (let run = 1; run <= runs; run++)
+  cells.forEach(({ cell, ...r }, i) => {
+    const each = !ARMS[r.arm].server || builds.length === 1 ? [builds[0]] : (run + i) % 2 ? builds : [...builds].reverse();
+    for (const b of each) {
+      const build = ARMS[r.arm].server ? b.label : undefined;
+      queue.push({ id: `${cell}-r${run}${build ? `-${build}` : ''}`, ...r, run, build, server: b.file });
+    }
+  });
+// one run per shared prompt prefix, on the first task of the group; it pays the cold cache write
+const warmups = opts.warmup
+  ? [...new Map(queue.map((r) => [`${r.size}-${r.arm}-${r.model}-${r.build}`, r])).values()].map((r) => ({ ...r, id: `${r.size}-${r.arm}-${r.model}-warmup${r.build ? `-${r.build}` : ''}`, run: 0, warmup: true }))
+  : [];
+process.stderr.write(`${queue.length} runs${warmups.length ? ` after ${warmups.length} warm-ups` : ''}\n`);
 if (opts.list || !queue.length) {
-  for (const r of queue) console.log(r.id);
+  for (const r of [...warmups, ...queue]) console.log(r.id);
   process.exit(queue.length ? 0 : 1);
 }
 
-const repo = path.resolve(import.meta.dirname, '../../..');
-const server = opts.server ? path.resolve(opts.server) : path.join(repo, 'dist/index.js');
-if (!fs.existsSync(server)) execFileSync('bun', ['run', 'build'], { cwd: repo, stdio: 'inherit' });
+for (const b of builds) if (!fs.existsSync(b.file)) {
+  if (b.file !== path.join(repo, 'dist/index.js')) throw new Error(`no server at ${b.file}`);
+  execFileSync('bun', ['run', 'build'], { cwd: repo, stdio: 'inherit' });
+}
 
 const out = opts.out ? path.resolve(opts.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'tiptap-rc-'));
 if (!path.relative(repo, out).startsWith('..')) throw new Error(`--out must be outside the repo: ${out}`);
@@ -102,7 +127,12 @@ function claude(args, cwd, dir) {
   });
 }
 
-async function run(r) {
+// cost reported by the client for one finished run, 0 when it did not run
+const costOf = (text) => Number(/"total_cost_usd":([0-9.e-]+)/.exec(text)?.[1] ?? 0);
+const budget = Number(opts.budget ?? Infinity);
+let spent = 0;
+
+async function run({ server, ...r }) {
   const dir = path.join(out, r.id);
   const cwd = path.join(dir, 'cwd');
   const base = ARMS[r.arm];
@@ -129,17 +159,24 @@ async function run(r) {
     return claude(args, cwd, dir);
   };
   // transient under parallel load: retry once
-  if ((await attempt()).includes('Not logged in')) {
+  let text = await attempt();
+  if (text.includes('Not logged in')) {
     await new Promise((done) => setTimeout(done, 20000));
-    await attempt();
+    text = await attempt();
   }
+  spent += costOf(text);
 }
 
-await Promise.all(Array.from({ length: jobs }, async () => {
-  for (let r; (r = queue.shift()); ) {
-    await run(r);
-    process.stderr.write(`done ${r.id}\n`);
-  }
-}));
+async function drain(list) {
+  await Promise.all(Array.from({ length: jobs }, async () => {
+    for (let r; spent < budget && (r = list.shift()); ) {
+      await run(r);
+      process.stderr.write(`done ${r.id} ($${spent.toFixed(3)})\n`);
+    }
+  }));
+}
+await drain(warmups);
+await drain(queue);
+if (queue.length) process.stderr.write(`budget reached: ${queue.length} runs not started\n`);
 summarize(gradeAll(out));
 console.log(`results: ${path.join(out, 'results.json')}`);
