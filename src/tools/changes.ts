@@ -139,45 +139,87 @@ export interface Sides {
 const equalAt = (lines: string[], at: number, block: string[]): boolean =>
   block.every((line, i) => lines[at + i] === line);
 
-/** Whether `after` is `before` with whole copies of `block` put in, and nothing else */
-function isInsertion(before: string[], after: string[], block: string[]): boolean {
-  const extra = after.length - before.length;
-  if (block.length === 0 || extra <= 0 || extra % block.length !== 0) return false;
-  const copies = extra / block.length;
-  const failed = new Set<string>();
-  const walk = (start: number, used: number): boolean => {
-    let j = start;
-    for (;;) {
-      const i = j - used * block.length;
-      if (j === after.length) return used === copies && i === before.length;
-      const same = i < before.length && after[j] === before[i];
-      if (used < copies && equalAt(after, j, block)) {
-        if (!same) {
-          j += block.length;
-          used++;
-          continue;
-        }
-        const key = `${j}:${used}`;
-        if (failed.has(key)) return false;
-        if (walk(j + block.length, used + 1)) return true;
-        failed.add(key);
-      }
-      if (!same) return false;
-      j++;
-    }
-  };
-  return walk(0, 0);
-}
-
-/** The documents that `before` becomes when one occurrence of `block` is taken out */
-function removals(before: string[], block: string[]): string[][] {
-  const out: string[][] = [];
-  for (let i = 0; block.length > 0 && i + block.length <= before.length; i++) {
-    if (equalAt(before, i, block)) {
-      out.push([...before.slice(0, i), ...before.slice(i + block.length)]);
+/** flags[i] is 1 where `block` starts at `lines[i]`; linear (Knuth-Morris-Pratt) */
+function starts(lines: string[], block: string[]): Uint8Array {
+  const fail = new Int32Array(block.length);
+  for (let i = 1, n = 0; i < block.length; i++) {
+    while (n > 0 && block[i] !== block[n]) n = fail[n - 1];
+    if (block[i] === block[n]) n++;
+    fail[i] = n;
+  }
+  const flags = new Uint8Array(lines.length);
+  for (let i = 0, n = 0; i < lines.length; i++) {
+    while (n > 0 && lines[i] !== block[n]) n = fail[n - 1];
+    if (lines[i] === block[n]) n++;
+    if (n === block.length) {
+      flags[i - n + 1] = 1;
+      n = fail[n - 1];
     }
   }
-  return out;
+  return flags;
+}
+
+/** How many lines the two share at the start, and at the end */
+function shared(a: string[], b: string[]): [number, number] {
+  const max = Math.min(a.length, b.length);
+  let head = 0;
+  while (head < max && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < max && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return [head, tail];
+}
+
+/** Whether `after` is `before` with whole copies of `block` put in, and nothing else */
+function isInsertion(before: string[], after: string[], block: string[]): boolean {
+  const k = block.length;
+  const extra = after.length - before.length;
+  if (k === 0 || extra <= 0 || extra % k !== 0) return false;
+  const copies = extra / k;
+  const at = starts(after, block);
+  // reach[i]: the first i lines of `before`, with `used` copies, give the start of `after`
+  let reach = new Uint8Array(before.length + 1);
+  reach[0] = 1;
+  for (let used = 0; ; used++) {
+    const next = new Uint8Array(before.length + 1);
+    for (let i = 0; i <= before.length; i++) {
+      if (!reach[i]) continue;
+      const j = i + used * k;
+      if (i < before.length && after[j] === before[i]) reach[i + 1] = 1;
+      if (used < copies && at[j]) next[i] = 1;
+    }
+    if (used === copies) return reach[before.length] === 1;
+    reach = next;
+  }
+}
+
+/** Whether taking one occurrence of `block` out of `before` gives `after` */
+function isRemoval(before: string[], after: string[], block: string[]): boolean {
+  if (block.length === 0 || before.length - block.length !== after.length) return false;
+  const [head, tail] = shared(before, after);
+  const at = starts(before, block);
+  for (let i = Math.max(0, after.length - tail); i <= head; i++) {
+    if (at[i]) return true;
+  }
+  return false;
+}
+
+/** Whether `b` is `a` with one occurrence of `block` moved to a later place, or left where it is */
+function isMoveDown(a: string[], b: string[], block: string[]): boolean {
+  const k = block.length;
+  const n = a.length;
+  if (k === 0 || b.length !== n) return false;
+  const [head, tail] = shared(a, b);
+  const from = starts(a, block);
+  const to = starts(b, block);
+  // count[j]: the places before j where the block may land
+  const count = new Int32Array(n + 1);
+  for (let j = 0; j < n; j++) count[j + 1] = count[j] + (to[j] && j + k >= n - tail ? 1 : 0);
+  // run: how many lines from i on are those of `a` moved up by the block's length
+  for (let i = n - 1, run = 0; i >= 0; i--) {
+    run = i + k < n && a[i + k] === b[i] ? run + 1 : 0;
+    if (i <= head && from[i] && count[Math.min(n, i + run + 1)] > count[i]) return true;
+  }
+  return false;
 }
 
 const sameLines = (a: string[], b: string[]): boolean => a.length === b.length && equalAt(a, 0, b);
@@ -190,12 +232,12 @@ function holds(kind: Transfer, block: string[], source: Sides, target?: Sides): 
   if (target) {
     const put = isInsertion(target.before, target.after, block);
     if (kind !== 'move') return put && sameLines(before, after);
-    return put && removals(before, block).some((rest) => sameLines(rest, after));
+    return put && isRemoval(before, after, block);
   }
   if (kind === 'copy' || kind === 'paste') return isInsertion(before, after, block);
-  const rests = removals(before, block);
-  if (kind === 'cut') return rests.some((rest) => sameLines(rest, after));
-  return rests.some((rest) => isInsertion(rest, after, block));
+  if (kind === 'cut') return isRemoval(before, after, block);
+  // moving the block up is, read backwards, moving it down
+  return isMoveDown(before, after, block) || isMoveDown(after, before, block);
 }
 
 const VERB = { move: 'moved', copy: 'copied', cut: 'cut', paste: 'pasted' };

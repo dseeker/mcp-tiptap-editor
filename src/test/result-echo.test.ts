@@ -103,6 +103,62 @@ describe('preservation receipt', () => {
     );
   });
 
+  test('judges repeated lines as trying every position would', () => {
+    const lines = (max: number) => fc.array(fc.constantFrom('a', 'b'), { maxLength: max });
+    const without = (all: string[], k: number) =>
+      all.flatMap((_, i) =>
+        i + k <= all.length ? [{ i, rest: [...all.slice(0, i), ...all.slice(i + k)] }] : []
+      );
+    /** every way of taking `block` out of `all` */
+    const taken = (all: string[], block: string[]) =>
+      without(all, block.length)
+        .filter(({ i }) => block.every((l, n) => all[i + n] === l))
+        .map(({ rest }) => rest.join());
+    fc.assert(
+      fc.property(lines(8), lines(8), lines(3), (before, after, block) => {
+        fc.pre(block.length > 0);
+        const sides = { before, after };
+        const moved = taken(before, block).some((rest) => taken(after, block).includes(rest));
+        expect(receipt('move', block, sides) !== '').toBe(moved);
+        expect(receipt('cut', block, sides) !== '').toBe(
+          taken(before, block).includes(after.join())
+        );
+        // whole copies go between the lines of `before`, never inside another copy
+        const grown = (from: number, left: number): string[][] =>
+          left === 0
+            ? [before.slice(from)]
+            : before
+                .slice(from)
+                .concat('end')
+                .flatMap((_, gap) =>
+                  grown(from + gap, left - 1).map((rest) => [
+                    ...before.slice(from, from + gap),
+                    ...block,
+                    ...rest
+                  ])
+                );
+        const copies = (after.length - before.length) / block.length;
+        const copied =
+          copies > 0 &&
+          Number.isInteger(copies) &&
+          grown(0, copies).some((g) => g.join() === after.join());
+        expect(receipt('copy', block, sides) !== '').toBe(copied);
+      }),
+      { numRuns: 2000 }
+    );
+  });
+
+  test('stays linear when the block is repeated all through a long file', () => {
+    const before = Array.from({ length: 60_000 }, (_, i) => (i % 2 ? '}' : `line ${i}`));
+    const moved = [before[1], before[0], ...before.slice(2)];
+    const same = Array.from({ length: 60_000 }, () => 'x');
+    const started = performance.now();
+    expect(receipt('move', ['}'], { before, after: moved })).toContain('1 lines moved');
+    expect(receipt('cut', ['}'], { before, after: before.slice(0, -1) })).toContain('1 lines cut');
+    expect(receipt('copy', ['x'], { before: same, after: [...same, 'x'] })).toContain('copied');
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
   test('hunks cover every difference', () => {
     const lines = fc.array(fc.constantFrom('a', 'b', 'c'));
     fc.assert(
