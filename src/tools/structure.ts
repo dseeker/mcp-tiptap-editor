@@ -202,6 +202,23 @@ function neighbours(documentId: string, toc: { startLine: number; endLine: numbe
   return `; after ${quoted(above)}${below === undefined ? '' : `, before ${quoted(below)}`}`;
 }
 
+/** A longer listing than this is grouped by target */
+const LISTED_LINKS = 10;
+
+/** One row per link, or for a long list one per target with its line numbers */
+function linkRows(links: ReturnType<typeof tiptapClient.extractLinks>): string[] {
+  if (links.length <= LISTED_LINKS) {
+    return links.map((l) => `  Line ${l.line} (${l.type}): [${clip(l.text)}](${clip(l.url)})`);
+  }
+  const targets = new Map<string, number[]>();
+  for (const { url, line } of links) {
+    const lines = targets.get(url);
+    if (lines) lines.push(line);
+    else targets.set(url, [line]);
+  }
+  return [...targets].map(([url, lines]) => `  ${clip(url)}: ${clip(`L${lines.join(',')}`)}`);
+}
+
 const PARAMS: ParamTable = {
   required: REQUIRED,
   optional: {
@@ -370,10 +387,7 @@ Read-only except update_toc, validate autofix:true, auto_format_code.`,
             };
           }
 
-          const rows = links.map(
-            (link) => `  Line ${link.line} (${link.type}): [${clip(link.text)}](${clip(link.url)})`
-          );
-          const linkList = boundedRows(rows, 'use search find_text').join('\n');
+          const linkList = boundedRows(linkRows(links), 'use search find_text').join('\n');
 
           return {
             content: [
