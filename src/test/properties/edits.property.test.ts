@@ -5,7 +5,7 @@ import { tiptapClient } from '../../tiptap/client.js';
 import { decodeFileText, encodeFileText } from '../../tools/document.js';
 import { attempt, call, closeAll, runs, workspace } from './harness.js';
 
-const FOOTER = /\[rev \d+ \| lines (\d+)-(\d+) \| Δlines ([+-]\d+) \|/;
+const FOOTER = /\[rev \d+ \| lines (\d+-\d+(?:, \d+-\d+)*) \| Δlines ([+-]\d+) \|/;
 let ws: ReturnType<typeof workspace>;
 afterEach(() => ws?.remove());
 
@@ -16,7 +16,9 @@ afterEach(() => ws?.remove());
 function assertOutsideUnchanged(before: string, after: string, out: string): void {
   const footer = FOOTER.exec(out);
   expect(footer, `no footer range: ${out}`).not.toBeNull();
-  const [from, to, delta] = footer!.slice(1).map(Number);
+  const spans = footer![1].split(', ').map((span) => span.split('-').map(Number));
+  const [from, to] = [spans[0][0], spans[spans.length - 1][1]];
+  const delta = Number(footer![2]);
   const a = before.replace(/^\uFEFF/, '').split('\n');
   const b = after.replace(/^\uFEFF/, '').split('\n');
   const old = (j: number, now: string) => (j === a.length - 1 && now === `${a[j]}\r` ? now : a[j]);
@@ -28,6 +30,14 @@ function assertOutsideUnchanged(before: string, after: string, out: string): voi
   expect(below, 'lines below the reported range').toEqual(
     below.map((l, i) => old(to - delta + i, l))
   );
+  // between two reported ranges the lines are old ones, unaltered and in their old order
+  let at = from - 1;
+  spans.slice(1).forEach(([next], k) => {
+    const gap = b.slice(spans[k][1], next - 1);
+    while (at + gap.length <= a.length && !gap.every((l, i) => old(at + i, l) === l)) at++;
+    expect(at + gap.length, 'lines between the reported ranges').toBeLessThanOrEqual(a.length);
+    at += gap.length;
+  });
 }
 
 function assertEncodingKept(before: string, after: string, args: Record<string, unknown>): void {

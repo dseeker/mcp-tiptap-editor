@@ -9,7 +9,9 @@ import { UserError } from 'fastmcp';
 import { onDocumentLifecycle, parseHeadings, tiptapClient } from '../tiptap/client.js';
 import { assertLines } from '../tiptap/coords.js';
 import { resolveAnchor } from './anchor.js';
-import { cutOut, cutShort, isBlock, paste, transfer, type Selection } from './transfer.js';
+import { cutAway, cutShort, isBlock, paste, transfer, type Selection } from './transfer.js';
+import { receipt } from './changes.js';
+import { bodyOf } from './section.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 // Define range schema
@@ -135,7 +137,7 @@ function cutOrCopy(args: Args): string {
   const hint = range == null ? nextStep(documentId, text) : '';
   let left = '';
   if (cut && range != null) tiptapClient.deleteRange(documentId, range);
-  else if (cut) left = `; ${cutOut(documentId, selection)}`;
+  else if (cut) left = `; ${cutAway(documentId, selection)}`;
   return `${cut ? 'Cut' : 'Copied'} text from ${from.line}:${from.column} to ${to.line}:${to.column} (${text.length} characters)${left}${missing}${hint}`;
 }
 
@@ -219,13 +221,15 @@ A whole section: use the section tool; *_block needs several calls.`,
           const { headingText, level } = args;
           if (!headingText) throw new Error('headingText is required for cut_block');
 
+          const before = bodyOf(documentId).lines;
           const block = tiptapClient.cutBlock(documentId, headingText, level);
+          const proof = receipt('cut', block, { before, after: bodyOf(documentId).lines });
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Cut block "${parseHeadings(block)[0].text}" (${block.length} lines) to clipboard`
+                text: `Cut block "${parseHeadings(block)[0].text}" (${block.length} lines) to clipboard${proof}`
               }
             ]
           };
@@ -256,13 +260,16 @@ A whole section: use the section tool; *_block needs several calls.`,
             throw new UserError(`Clipboard is empty${hint}${next}`);
           }
 
+          const before = bodyOf(documentId).lines;
+          const block = tiptapClient.getClipboard(documentId)!.split('\n');
           tiptapClient.pasteBlock(documentId, line);
+          const proof = receipt('paste', block, { before, after: bodyOf(documentId).lines });
 
           return {
             content: [
               {
                 type: 'text',
-                text: `Pasted block at line ${line}`
+                text: `Pasted block at line ${line}${proof}`
               }
             ]
           };

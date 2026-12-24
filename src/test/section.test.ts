@@ -210,7 +210,9 @@ describe('section tool', () => {
   test('split_by_heading creates one doc per heading', async () => {
     tiptapClient.createDocument(A, DOC.replace('# Guide', '# Guide\n').concat('\n# Two\nbody'));
     const out = await msg({ operation: 'split_by_heading', idPrefix: 'part' });
-    expect(out).toBe('created 2 documents: part-1, part-2');
+    expect(out).toBe(
+      'created 2 documents: part-1, part-2\n12 non-blank lines split off unaltered, source unchanged'
+    );
     expect(text('part-2')).toBe('# Two\nbody');
     expect(text('part-1')).toContain('## Notes');
   });

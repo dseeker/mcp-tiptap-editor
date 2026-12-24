@@ -11,6 +11,7 @@ import { slugs } from '../utils/slug.js';
 import { lineEnding, literalFlags } from '../tiptap/literal.js';
 import { findHeadingIndex } from './headings.js';
 import { createFiles } from './document.js';
+import { receipt, splitReceipt } from './changes.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
 const REQUIRED: RequiredParams = {
@@ -379,8 +380,14 @@ function moveAcrossDocuments(args: Args, s: Section) {
     save(documentId, from.lines, from.eol);
     throw error;
   }
+  const proof = receipt(
+    'move',
+    chunk,
+    { before: from.lines, after: bodyOf(documentId).lines },
+    { before: to.lines, after: bodyOf(toDocumentId).lines }
+  );
   return reply(
-    `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}${neighbours(target.lines, placed.at)}${source.note}${target.note}`
+    `moved ${describe(s)} (${chunk.length} lines) -> ${placement(args)}${neighbours(target.lines, placed.at)}${source.note}${target.note}${proof}`
   );
 }
 
@@ -407,7 +414,8 @@ function move(args: Args) {
   assertHeadingsKept(placed.lines, lines);
   const result = relink(lines, placed.lines, order, args);
   save(documentId, result.lines, eol);
-  return reply(`${moved}${neighbours(result.lines, placed.at)}${result.note}`);
+  const proof = receipt('move', chunk, { before: lines, after: bodyOf(documentId).lines });
+  return reply(`${moved}${neighbours(result.lines, placed.at)}${result.note}${proof}`);
 }
 
 /** Drops '## ' markers a caller typed in front of a title. */
@@ -477,8 +485,12 @@ function duplicate(args: Args) {
   const added = sameDoc ? tiptapClient.getLineCount(target) - lineCount : chunk.length;
   const counted = `${added} lines${added > chunk.length ? ' incl. blank lines' : ''}`;
   const range = `L${placed.at + 1}-${placed.at + chunk.length}`;
+  const here = { before: lines, after: bodyOf(target).lines };
+  const proof = sameDoc
+    ? receipt('copy', chunk, here)
+    : receipt('copy', chunk, { before: source.lines, after: bodyOf(documentId).lines }, here);
   return reply(
-    `duplicated ${describe(s)} (${counted}) -> ${sameDoc ? '' : `'${target}' `}${range}${result.note}`
+    `duplicated ${describe(s)} (${counted}) -> ${sameDoc ? '' : `'${target}' `}${range}${result.note}${proof}`
   );
 }
 
@@ -680,8 +692,9 @@ function splitByHeading(args: Args) {
   const kind = args.toFiles ? 'files' : 'documents';
   const kept = args.toFiles ? `; '${documentId}' is unchanged` : '';
   const names = args.toFiles ? created.map((id, n) => `${id} '${starts[n].text}'`) : created;
+  const proof = splitReceipt({ before: lines, after: linesOf(documentId) }, created.map(linesOf));
   return reply(
-    `${args.toFiles ? 'saved' : 'created'} ${created.length} ${kind}: ${names.join(', ')}${kept}${note}${rest}`
+    `${args.toFiles ? 'saved' : 'created'} ${created.length} ${kind}: ${names.join(', ')}${kept}${note}${rest}${proof}`
   );
 }
 

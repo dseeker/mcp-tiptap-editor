@@ -183,7 +183,7 @@ describe('bulk_commit elicitation', () => {
     const before = await docText();
     const result = await commit(token);
     expect(result.isError).toBe(false);
-    expect(result.text).toStartWith('replaced 12 in 12 lines\n[rev ');
+    expect(result.text).toStartWith('replaced 12 in 12 lines\nL1: bar\nL2: bar\nL12: bar\n[rev ');
     await expectReplaced(LARGE, before);
   });
 

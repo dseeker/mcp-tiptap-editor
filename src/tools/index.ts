@@ -27,6 +27,7 @@ import {
   expectFailed
 } from './rev-history.js';
 import { RolledBackError } from './validate.js';
+import { echoChange, hunks, ranges } from './changes.js';
 
 onDocumentLifecycle((_event, documentId) => clearRevHistory(documentId));
 
@@ -96,11 +97,51 @@ interface Span {
   toLine: number;
 }
 
-function revisionFooter(documentId: string, span: Span | null, linesDelta: number): string {
-  const range = span ? `${span.fromLine}-${span.toLine}` : '?';
+const linesOf = (text: string) => text.split('\n');
+
+/** The changed line ranges: the lines that really differ, else the span the engine tracked */
+function revisionFooter(
+  documentId: string,
+  before: string,
+  span: Span | null,
+  linesDelta: number
+): string {
+  const lines = linesOf(textAtCurrentRev(documentId));
+  const changed = hunks(linesOf(before), lines);
+  const tracked = span ? `${span.fromLine}-${span.toLine}` : '?';
+  const range = changed.length ? ranges(changed, lines.length) : tracked;
   const delta = `${linesDelta >= 0 ? '+' : ''}${linesDelta}`;
   const rev = tiptapClient.getRevision(documentId);
   return `[rev ${rev} | lines ${range} | Δlines ${delta} | hash ${tiptapClient.getContentHash(documentId)}]`;
+}
+
+/** Results that already say or show what is new: a document loaded or set, a move's receipt */
+const NO_ECHO = /^(load_from_file|set_content|create)$/;
+const SHOWN = /\nL\d+: |nothing else changed|source unchanged/;
+
+/** Titles of the refreshed table of contents, from the range the result names */
+function tocEntries(lines: string[], said: string): string {
+  const range = /L(\d+)-(\d+)/.exec(said);
+  if (!range) return '';
+  const titles = lines
+    .slice(Number(range[1]) - 1, Number(range[2]))
+    .map((line) => /^\s*[-*+] \[(.*)\]\(/.exec(line)?.[1])
+    .filter(Boolean)
+    .join('; ');
+  return titles.length > 200 ? `entries: ${titles.slice(0, 200)}...` : `entries: ${titles}`;
+}
+
+/** Appends the changed text, so that nobody has to read it back */
+function appendEcho(result: unknown, operation: unknown, before: string, documentId: string): void {
+  const first = (result as ToolResult)?.content?.find((c) => c.type === 'text');
+  if (typeof first?.text !== 'string' || NO_ECHO.test(String(operation))) return;
+  if (SHOWN.test(first.text)) return;
+  const [old, lines] = [linesOf(before), linesOf(textAtCurrentRev(documentId))];
+  const echo =
+    operation === 'update_toc'
+      ? tocEntries(lines, first.text)
+      : echoChange(old, lines, hunks(old, lines));
+  if (echo) first.text += `\n${echo}`;
 }
 
 function appendFooter(result: unknown, footer: string): unknown {
@@ -261,7 +302,7 @@ export function wrapHandler(
     const textBefore = tracked ? textAtCurrentRev(documentId) : '';
     if (tracked) tiptapClient.beginChangeTracking(documentId);
     const footerFor = (id: string, span: Span | null) =>
-      revisionFooter(id, span, tiptapClient.getLineCount(id) - linesBefore);
+      revisionFooter(id, textBefore, span, tiptapClient.getLineCount(id) - linesBefore);
     const finish = (): string | null => {
       if (!tracked) return null;
       const span = tiptapClient.endChangeTracking(documentId);
@@ -328,7 +369,9 @@ export function wrapHandler(
       const note = treeOf(id) !== treesBefore[i] ? unsavedNote(id) : null;
       if (note) notes.push(note);
     });
-    const footer = joinFooter(finish(), finishTarget());
+    const edited = finish();
+    if (edited) appendEcho(result, args.operation, textBefore, documentId);
+    const footer = joinFooter(edited, finishTarget());
     return footer ? appendFooter(result, footer) : result;
   };
 

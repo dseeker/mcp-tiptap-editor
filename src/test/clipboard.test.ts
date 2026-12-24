@@ -95,7 +95,7 @@ describe('clipboard tool', () => {
     test('cut_block then paste_block relocates it', async () => {
       await run({ operation: 'cut_block', headingText: 'Details' }, 'blocks');
       const text = textOf(await run({ operation: 'paste_block', line: 1 }, 'blocks'));
-      expect(text).toBe('Pasted block at line 1');
+      expect(text).toBe('Pasted block at line 1\n4 lines pasted, nothing else changed');
       expect(docText('blocks')).toContain('Detail body');
     });
 

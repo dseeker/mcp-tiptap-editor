@@ -8,6 +8,7 @@ import { UserError } from 'fastmcp';
 import { tiptapClient } from '../tiptap/client.js';
 import { scanLiteral } from '../tiptap/literal.js';
 import { resolveAnchor, type Position1 } from './anchor.js';
+import { receipt, type Transfer } from './changes.js';
 import { headingPath } from './headings.js';
 import {
   blankAfter,
@@ -192,6 +193,13 @@ function landed(id: string, at: number[], block: string[]): string {
   return `${places.join(', ')}, set off by blank lines`;
 }
 
+/** A cut with no destination, with its receipt */
+export function cutAway(id: string, sel: Selection): string {
+  const whole = isBlock(id, sel);
+  const block = whole ? trimBlank(bodyOf(id).lines.slice(sel.from.line - 1, sel.to.line)) : null;
+  return proven('cut', block, id, id, () => cutOut(id, sel));
+}
+
 /** Takes the selection out, for a cut, and says what is left there */
 export function cutOut(id: string, sel: Selection): string {
   const { lines, eol } = bodyOf(id);
@@ -272,6 +280,29 @@ const excerpt = (text: string) => {
   return line.length > 80 ? `"${line.slice(0, 38)}...${line.slice(-38)}"` : `"${line}"`;
 };
 
+/** Runs `change` and returns its text with the receipt; only whole lines can be receipted */
+function proven(
+  kind: Transfer,
+  block: string[] | null,
+  id: string,
+  target: string,
+  change: () => string
+): string {
+  const source = bodyOf(id).lines;
+  const other = target === id ? undefined : bodyOf(target).lines;
+  const said = change();
+  if (!block) return said;
+  return (
+    said +
+    receipt(
+      kind,
+      block,
+      { before: source, after: bodyOf(id).lines },
+      other && { before: other, after: bodyOf(target).lines }
+    )
+  );
+}
+
 /** Copies or moves the selection in one call and says where it went */
 export function transfer(id: string, sel: Selection, to: Destination, cut: boolean): string {
   const target = to.toDocumentId ?? id;
@@ -279,20 +310,31 @@ export function transfer(id: string, sel: Selection, to: Destination, cut: boole
   const whole = isBlock(id, sel);
   const what = `L${sel.from.line}-${sel.to.line} ${excerpt(text)}`;
   const missing = cutShort(id, sel);
-  let where: string;
-  if (!cut || target !== id) {
-    where = place(target, text, whole, to);
-    if (cut) cutOut(id, sel);
-  } else if (!whole && to.after !== undefined) {
-    moveInline(id, sel, text.trim(), to);
-    where = `after ${excerpt(to.after)}, spaces adjusted`;
-  } else {
-    where = moveBlock(id, sel, whole, to);
-  }
-  return `${cut ? 'Moved' : 'Copied'} ${what} to ${where}${placeName(id, to)}${missing}`;
+  const block = whole ? trimBlank(bodyOf(id).lines.slice(sel.from.line - 1, sel.to.line)) : null;
+  return proven(cut ? 'move' : 'copy', block, id, target, () => {
+    let where: string;
+    if (!cut || target !== id) {
+      where = place(target, text, whole, to);
+      if (cut) cutOut(id, sel);
+    } else if (!whole && to.after !== undefined) {
+      moveInline(id, sel, text.trim(), to);
+      where = `after ${excerpt(to.after)}, spaces adjusted`;
+    } else {
+      where = moveBlock(id, sel, whole, to);
+    }
+    return `${cut ? 'Moved' : 'Copied'} ${what} to ${where}${placeName(id, to)}${missing}`;
+  });
 }
 
 /** Pastes text at the destination; `whole`: it was copied as whole lines */
 export function paste(id: string, text: string, whole: boolean, to: Destination): string {
-  return `Pasted ${excerpt(text)} at ${place(to.toDocumentId ?? id, text, whole, to)}${placeName(id, to)}`;
+  const target = to.toDocumentId ?? id;
+  const block = whole ? trimBlank(text.split('\n')) : null;
+  return proven(
+    'paste',
+    block,
+    target,
+    target,
+    () => `Pasted ${excerpt(text)} at ${place(target, text, whole, to)}${placeName(id, to)}`
+  );
 }

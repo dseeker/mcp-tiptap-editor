@@ -18,6 +18,7 @@ import {
   type BulkSpec
 } from './bulk-edit.js';
 import { bodyOf, save } from './section.js';
+import { receipt } from './changes.js';
 import { resolveAnchor, sectionBounds, type Position1 } from './anchor.js';
 import { LISTING_CHARS, windowLine } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
@@ -89,6 +90,7 @@ function transferLines(args: Args): string {
   const source = bodyOf(documentId);
   const chunk = source.lines.slice(startLine - 1, endLine);
   if (chunk.length === 0) throw new Error('no lines to transfer');
+  const before = bodyOf(target).lines;
   if (target === documentId) {
     tiptapClient.insertLines(documentId, targetLine, chunk);
   } else {
@@ -99,7 +101,11 @@ function transferLines(args: Args): string {
     if (!copy) save(documentId, rest, source.eol);
   }
   const where = target === documentId ? `line ${targetLine}` : `'${target}' line ${targetLine}`;
-  return `${copy ? 'Copied' : 'Moved'} lines ${startLine}-${endLine} (${chunk.length}) to ${where}`;
+  const from = { before: source.lines, after: bodyOf(documentId).lines };
+  const to = { before, after: bodyOf(target).lines };
+  const kind = copy ? 'copy' : 'move';
+  const proof = target === documentId ? receipt(kind, chunk, to) : receipt(kind, chunk, from, to);
+  return `${copy ? 'Copied' : 'Moved'} lines ${startLine}-${endLine} (${chunk.length}) to ${where}${proof}`;
 }
 
 const at = (p: Position1) => `${p.line}:${p.column}`;
@@ -369,6 +375,8 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
             return { content: [{ type: 'text', text: transferLines(args) }] };
           }
 
+          const before = bodyOf(documentId).lines;
+          const block = before.slice(startLine - 1, endLine);
           const moved = tiptapClient.moveLines(documentId, startLine, endLine, targetLine);
 
           return {
@@ -376,7 +384,7 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
               {
                 type: 'text',
                 text: moved
-                  ? `Moved lines ${startLine}-${endLine} to line ${targetLine}`
+                  ? `Moved lines ${startLine}-${endLine} to line ${targetLine}${receipt('move', block, { before, after: bodyOf(documentId).lines })}`
                   : `Lines ${startLine}-${endLine} are already at line ${targetLine}; unchanged`
               }
             ]

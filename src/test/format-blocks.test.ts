@@ -66,7 +66,9 @@ describe('format by heading and block', () => {
   test('the reply shows lines and start of the block, and the call is one undo step', async () => {
     create();
     const args = { operation: 'wrap_quote', within: 'Book > Setup', block: 1, toBlock: 2 };
-    expect(await call(args)).toMatch(/^Wrapped lines 7-10 in blockquote, block "first one"\n\[rev/);
+    expect(await call(args)).toMatch(
+      /^Wrapped lines 7-10 in blockquote, block "first one"\nL7: > first one\nL8: > goes on\nL10: > second\n\[rev/
+    );
     expect(text()).toBe(
       DOC.replace('first one\ngoes on\n\nsecond', '> first one\n> goes on\n>\n> second')
     );
