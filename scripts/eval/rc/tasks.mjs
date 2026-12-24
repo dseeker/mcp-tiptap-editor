@@ -132,4 +132,79 @@ export const TASKS = {
     grade: (o, got, read) => (got === o && (read('onboarding.md')?.match(/^## /gm)?.length ?? 0) === 3 ? 'exact' : 'fail') }
 };
 
+// ---- 'ops' group: tasks named ops-* reach operation families the tasks above do not.
+// Select them with a filter containing 'ops-'. `files` are extra files put next to handbook.md.
+
+const GLOSSARY = ['window', 'kernel', 'buffer', 'vector', 'cache', 'thread', 'matrix', 'packet', 'cursor', 'stream', 'arena', 'queue', 'socket', 'lexer'];
+const bullets = (items) => items.map((w) => `- ${w}\n`).join('');
+const withGlossary = (o) => o.replace('## Metrics\n', `## Glossary\n\n${bullets(GLOSSARY)}\n## Metrics\n`);
+
+const APPENDIX = '# Appendix\n\n## Sources\n\n- internal notes\n- design review\n';
+const EXTRA_GLOSSARY = '## Terms\n\n- latency: time to first byte\n- throughput: work per second\n';
+const CHANGELOG = '## History\n\n- 1.0 first edition\n- 1.1 added metrics\n';
+const PARTS = [
+  '## Setup\n\nInstall the tools.\n\n- node\n- bun\n',
+  '## Usage\n\nRun the server.\n\n```sh\nbun start\n```\n',
+  '## Support\n\nOpen an issue.\n'
+];
+
+// every listed file must match; a missing or extra final newline is not a difference
+function files(expected) {
+  return { grade: (orig, got, read) => {
+    let result = 'exact';
+    for (const [name, want] of Object.entries(expected(orig))) {
+      const have = name === 'handbook.md' ? got : read(name);
+      if (have === null) return 'fail';
+      if (noFinalNewlines(have) === noFinalNewlines(want)) continue;
+      if (squash(have) !== squash(want)) return 'fail';
+      result = 'blank-lines';
+    }
+    return result;
+  } };
+}
+const book = (edit) => files((o) => ({ 'handbook.md': edit(o) }));
+
+// apply `edit` to the text of "## Chapter i" only
+function inChapter(o, i, edit) {
+  const { parts, find } = split(o);
+  parts[find(i)] = edit(parts[find(i)]);
+  return parts.join('');
+}
+const INTRO_LINK = 'See [intro](#handbook) for context.\n';
+const sentenceOf = (i) => `The algorithm in chapter ${i} describes a method for processing data.`;
+
+const OPS = {
+  'ops-undo': { prompt: "Replace every occurrence of the word 'method' with 'approach'. Then, on second thought, take that change back, and instead replace the word 'algorithm' with 'heuristic' in Chapter 3 only.",
+    ...book((o) => o.replace('The algorithm in chapter 3 ', 'The heuristic in chapter 3 ')) },
+  'ops-redo': { prompt: "In the code block of Chapter 3, change the value 3 to 30. Then undo that change. After that, you decide it was right after all: bring it back.",
+    ...book((o) => o.replace('const x3 = 3;', 'const x3 = 30;')) },
+  'ops-restore': { prompt: "Make a restore point of the file first. Then delete the Chapter 5 section and rename the heading 'Chapter 6' to 'Chapter Six'. Now put the file back to the restore point, and after that only rename the heading 'Chapter 6' to 'Chapter Six'.",
+    ...book((o) => o.replace('## Chapter 6\n', '## Chapter Six\n')) },
+  'ops-cut': { prompt: "In Chapter 2, move the line 'See [intro](#handbook) for context.' from the end of the section to directly below the '## Chapter 2' heading, separated by blank lines.",
+    ...book((o) => inChapter(o, 2, (c) => c.replace(`\n${INTRO_LINK}`, '').replace('## Chapter 2\n\n', `## Chapter 2\n\n${INTRO_LINK}\n`))) },
+  'ops-copy': { prompt: 'Copy the code block of Chapter 2, including its fences, to the very end of the Chapter 5 section, separated by a blank line. Keep the original where it is.',
+    ...book((o) => inChapter(o, 5, (c) => c.replace(INTRO_LINK, `${INTRO_LINK}\n\`\`\`js\nconst x2 = 2;\n\`\`\`\n`))) },
+  'ops-upper': { prompt: "Put the sentence directly under the '## Chapter 4' heading, the one that starts 'The algorithm in chapter 4', entirely in capital letters. Change nothing else.",
+    ...book((o) => o.replace(sentenceOf(4), sentenceOf(4).toUpperCase())) },
+  'ops-sort': { prompt: 'Put the entries of the Glossary list in alphabetical order.',
+    setup: withGlossary,
+    ...book((o) => o.replace(bullets(GLOSSARY), bullets([...GLOSSARY].sort()))) },
+  'ops-numbered': { prompt: 'Turn the Glossary bullet list into a numbered list (1., 2., 3. and so on), keeping the order.',
+    setup: withGlossary,
+    ...book((o) => o.replace(bullets(GLOSSARY), GLOSSARY.map((w, i) => `${i + 1}. ${w}\n`).join(''))) },
+  'ops-quote': { prompt: "Format the sentence directly under the '## Chapter 2' heading, the one that starts 'The algorithm in chapter 2', as a block quote.",
+    ...book((o) => o.replace(sentenceOf(2), `> ${sentenceOf(2)}`)) },
+  'ops-crossmove': { prompt: 'Move the whole Chapter 7 section (including its subsections) out of handbook.md and put it at the end of appendix.md.',
+    files: { 'appendix.md': APPENDIX },
+    ...files((o) => { const { parts, find } = split(o); const [seven] = parts.splice(find(7), 1);
+      return { 'handbook.md': parts.join(''), 'appendix.md': `${APPENDIX}\n${seven}` }; }) },
+  'ops-concat': { prompt: 'Append the full contents of glossary.md and then of changelog.md to the end of handbook.md, with a blank line before each. Leave those two files unchanged.',
+    files: { 'glossary.md': EXTRA_GLOSSARY, 'changelog.md': CHANGELOG },
+    ...files((o) => ({ 'handbook.md': `${o}\n${EXTRA_GLOSSARY}\n${CHANGELOG}`, 'glossary.md': EXTRA_GLOSSARY, 'changelog.md': CHANGELOG })) },
+  'ops-split': { prompt: "Split guide.md into one file per '## ' section, named part-1.md, part-2.md and part-3.md in order, each starting with its heading. Leave guide.md and handbook.md unchanged.",
+    files: { 'guide.md': PARTS.join('\n') },
+    ...files((o) => ({ 'handbook.md': o, 'guide.md': PARTS.join('\n'), 'part-1.md': PARTS[0], 'part-2.md': PARTS[1], 'part-3.md': PARTS[2] })) }
+};
+Object.assign(TASKS, OPS);
+
 export const startText = (size, task) => (TASKS[task].setup ?? ((s) => s))(fixture(size));

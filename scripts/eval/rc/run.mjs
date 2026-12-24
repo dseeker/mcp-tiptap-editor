@@ -9,7 +9,7 @@
 //         | mixed (both, prompt names neither) | default (every built-in plus the server, prompt names neither,
 //         Claude Code's own tool search decides what is loaded)
 //   model haiku | sonnet
-//   task  see tasks.mjs
+//   task  see tasks.mjs; the ops-* group (history, clipboard, formatting, several files) is selected by 'ops-'
 // --save-prompt appends "Save results to disk when done." to the prompt, as in the runs up to 2.3.0.
 // --variant applies one lever from variants.mjs (server text, always-loaded tools, client settings, skill).
 // --server runs another build than dist/index.js, to compare two builds under the same harness.
