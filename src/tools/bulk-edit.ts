@@ -5,6 +5,7 @@ import { UserError } from 'fastmcp';
 import type { Confirmation } from '../elicitation.js';
 import { tiptapClient } from '../tiptap/client.js';
 import { buildRegex, escapeRegex } from './search.js';
+import { nearQuote } from './anchor.js';
 
 const MAX_MATCHES = 10_000;
 const MAX_TOKENS = 20;
@@ -174,6 +175,13 @@ function remember(entry: Stored): string {
 
 const lineCount = (hits: Hit[]) => new Set(hits.map((h) => h.line)).size;
 
+function quoteMiss(documentId: string, spec: BulkSpec, sectionBounds: Bounds): string {
+  if (spec.regex) return '';
+  const text = tiptapClient.getContent(documentId, 'text');
+  const [from, to] = spec.within ? sectionBounds(documentId, text, spec.within) : [0, text.length];
+  return nearQuote(text, spec.pattern, from, to, true);
+}
+
 export function bulkPreview(
   documentId: string,
   spec: BulkSpec,
@@ -181,7 +189,7 @@ export function bulkPreview(
   sectionBounds: Bounds
 ): string {
   const hits = scan(documentId, spec, sectionBounds);
-  if (hits.length === 0) return '0 matches';
+  if (hits.length === 0) return `0 matches${quoteMiss(documentId, spec, sectionBounds)}`;
   const token = remember({
     documentId,
     spec,

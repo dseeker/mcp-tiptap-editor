@@ -19,7 +19,7 @@ import {
 } from './bulk-edit.js';
 import { bodyOf, save } from './section.js';
 import { receipt } from './changes.js';
-import { resolveAnchor, sectionBounds, type Position1 } from './anchor.js';
+import { nearQuote, resolveAnchor, sectionBounds, type Position1 } from './anchor.js';
 import { LISTING_CHARS, windowLine } from './listing.js';
 import { checkParams, type ParamTable, type RequiredParams } from './validate.js';
 
@@ -291,11 +291,14 @@ Edits end with [rev N | lines a-b | Δlines d | hash]: pass expect {rev:N} on th
 
           const count = tiptapClient.replaceAll(documentId, searchText, replaceText, caseSensitive);
 
+          const miss =
+            count === 0 ? nearQuote(tiptapClient.getContent(documentId, 'text'), searchText) : '';
+
           return {
             content: [
               {
                 type: 'text',
-                text: `Replaced ${count} occurrence${count !== 1 ? 's' : ''} of "${searchText}" with "${replaceText}"`
+                text: `Replaced ${count} occurrence${count !== 1 ? 's' : ''} of "${searchText}" with "${replaceText}"${miss}`
               }
             ]
           };

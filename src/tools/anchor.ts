@@ -41,6 +41,62 @@ function findAll(text: string, find: string, from: number, to: number): number[]
 
 export const snippet = (s: string) => (s.length > 80 ? s.slice(0, 77) + '...' : s);
 
+/** Characters a quote often gets wrong: curly quotes, and any whitespace for any other */
+const plainChar = (c: string): string =>
+  /\s/.test(c) ? ' ' : /[\u2018-\u201B]/.test(c) ? "'" : /[\u201C-\u201F]/.test(c) ? '"' : c;
+
+/** `text` with plain quotes and single spaces; `at[i]` is where its i-th character came from */
+function plain(text: string, from: number, to: number): { out: string; at: number[] } {
+  let out = '';
+  const at: number[] = [];
+  for (let i = from; i < to; i++) {
+    const c = plainChar(text[i]);
+    if (c === ' ' && out.endsWith(' ')) continue;
+    out += c;
+    at.push(i);
+  }
+  return { out, at };
+}
+
+const MAX_QUOTED = 400;
+
+/** A JSON string that shows which quote and space characters are meant */
+const exact = (s: string): string =>
+  JSON.stringify(s).replace(
+    /[\u2018-\u201F]|[^\S ]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+
+/**
+ * For a quote with no match: where the text differs from it only in whitespace or quote characters,
+ * if that is one place. It is only reported, never used.
+ */
+export function nearQuote(
+  text: string,
+  find: string,
+  from = 0,
+  to = text.length,
+  oneLine = false
+): string {
+  const needle = plain(find, 0, find.length).out.trim();
+  if (!needle) return '';
+  const hay = plain(text, from, to);
+  const hit = hay.out.indexOf(needle);
+  if (hit === -1 || hay.out.indexOf(needle, hit + 1) !== -1) return '';
+  const start = hay.at[hit];
+  const end = hay.at[hit + needle.length - 1] + 1;
+  const found = text.slice(start, end);
+  if (oneLine && found.includes('\n')) return '';
+  const a = offsetToPosition(text, start);
+  const where = `${a.line}:${a.column}`;
+  const quoted = exact(found);
+  if (quoted.length > MAX_QUOTED) {
+    const b = offsetToPosition(text, end);
+    return `\nOnly whitespace or quote characters differ from the text at ${where} to ${b.line}:${b.column}`;
+  }
+  return `\nOnly whitespace or quote characters differ from the text at ${where}; send exactly ${quoted}`;
+}
+
 function nearestLines(text: string, find: string): string[] {
   const words = new Set(find.toLowerCase().split(/\s+/).filter(Boolean));
   return text
@@ -81,11 +137,17 @@ function describeMatches(text: string, hits: number[], length: number): string {
     .join('\n');
 }
 
+function missHint(text: string, find: string, from: number, to: number, scope = text): string {
+  const quote = nearQuote(text, find, from, to);
+  if (quote) return quote;
+  const near = nearestLines(scope, find);
+  return near.length ? `\nNearest candidates:\n${near.join('\n')}` : '';
+}
+
 function throughEnd(text: string, from: number, to: number, through: string): number {
   const [hit] = findAll(text, through, from, to);
   if (hit !== undefined) return hit + through.length;
-  const near = nearestLines(text.slice(from, to), through);
-  const hint = near.length ? `\nNearest candidates:\n${near.join('\n')}` : '';
+  const hint = missHint(text, through, from, to, text.slice(from, to));
   throw new Error(`no match for through "${snippet(through)}" after the start${hint}`);
 }
 
@@ -101,8 +163,7 @@ export function resolveAnchor(
   const [lo, hi] = within ? sectionBounds(documentId, text, within) : [0, text.length];
   const hits = findAll(text, find, lo, hi);
   if (hits.length === 0) {
-    const near = nearestLines(text, find);
-    const hint = near.length ? `\nNearest candidates:\n${near.join('\n')}` : '';
+    const hint = missHint(text, find, lo, hi);
     throw new Error(`no match for "${snippet(find)}"${within ? ` within "${within}"` : ''}${hint}`);
   }
   if (occurrence === undefined && hits.length > 1) {
