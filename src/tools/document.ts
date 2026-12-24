@@ -312,32 +312,50 @@ function reattach(documentId: string, safePath: string): string | null {
   return `[reloaded "${documentId}": ${safePath} is back${saveNote(unbound)}; edits made while it was missing are discarded; undo history reset; check line numbers]`;
 }
 
-/** Whether some file holds exactly this text, as far as the server has read or written it */
+/** Whether plain text would drop something: marks, or nodes other than paragraphs */
+function hasMarkup(node: { type?: string; marks?: unknown[]; content?: unknown[] }): boolean {
+  if (!['doc', 'paragraph', 'text'].includes(String(node.type)) || node.marks?.length) return true;
+  return (node.content ?? []).some((child) => hasMarkup(child as typeof node));
+}
+
+/** Whether some file holds the whole document, as far as the server has read or written it */
 function isOnDisk(documentId: string): boolean {
   const records = recordsByDoc.get(documentId);
   if (!records) return false;
-  const text = tiptapClient.getContent(documentId, 'text');
-  const encoding = encodingByDoc.get(documentId);
-  const content = encoding ? encodeFileText(text, encoding) : text;
-  const sha1 = createHash('sha1').update(content).digest('hex');
-  return [...records.values()].some((record) => record.sha1 === sha1);
+  const saved = new Set([...records.values()].map((record) => record.sha1));
+  const holds = (content: unknown) =>
+    saved.has(createHash('sha1').update(String(content)).digest('hex'));
+  const json = tiptapClient.getContent(documentId, 'json') as object;
+  // plain text holds all of a document only if it has no markup
+  if (!hasMarkup(json)) {
+    const text = tiptapClient.getContent(documentId, 'text');
+    const encoding = encodingByDoc.get(documentId);
+    if (holds(encoding ? encodeFileText(text, encoding) : text)) return true;
+  }
+  // an html or json export holds it either way
+  return holds(tiptapClient.getContent(documentId, 'html')) || holds(JSON.stringify(json, null, 2));
 }
 
-/** The save_to_file params for a document; never the overwrite of a file that is not its own */
+/**
+ * The save_to_file params for a document. It must be safe to send as it is: no plain text over a file
+ * for a document with markup, and no overwrite of a file that the document did not read or write.
+ */
 function saveHint(documentId: string): string {
+  if (hasMarkup(tiptapClient.getContent(documentId, 'json') as object)) {
+    return 'save_to_file with format "html" and a new filePath keeps its markup (format "text" drops it)';
+  }
   const source = sourceByDoc.get(documentId)?.path;
-  if (source) {
-    const inside = path.relative(process.cwd(), source);
-    const filePath = inside.startsWith('..') ? source : inside;
-    const overwrite = existsSync(source) ? ', overwrite: true' : '';
-    return `save_to_file {filePath: ${JSON.stringify(filePath)}${overwrite}} writes it`;
-  }
-  const named = hasAllowedExtension(documentId);
-  if (named && existsSync(path.resolve(documentId))) {
-    return 'save_to_file with a new filePath writes it';
-  }
-  const filePath = named ? documentId : `${documentId}.md`;
-  return `save_to_file {filePath: ${JSON.stringify(filePath)}} writes it`;
+  const named = hasAllowedExtension(documentId) ? documentId : `${documentId}.md`;
+  const inside = source && path.relative(process.cwd(), source);
+  const filePath = inside === undefined ? named : inside.startsWith('..') ? source! : inside;
+  const params = `filePath: ${JSON.stringify(filePath)}`;
+  // a loaded file may have an extension that save_to_file refuses
+  if (!hasAllowedExtension(filePath))
+    return 'save_to_file with a new .md or .txt filePath writes it';
+  if (!existsSync(path.resolve(filePath))) return `save_to_file {${params}} writes it`;
+  return source && recordsByDoc.get(documentId)?.has(source)
+    ? `save_to_file {${params}, overwrite: true} writes it`
+    : 'save_to_file with a new filePath writes it';
 }
 
 /**

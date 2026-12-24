@@ -360,6 +360,17 @@ export function wrapHandler(
     // the immutable tree: comparing is free, a content hash costs the whole document per call
     const treeOf = (id: string) => (documentExists(id) ? tiptapClient.getSnapshot(id) : null);
     const treesBefore = named.map(treeOf);
+    // what no file holds: said for every document named or made; after a failure, only for changes
+    const noteOffDisk = (failed: boolean, said?: unknown): void => {
+      const made = tiptapClient.listDocuments().filter((id) => !knownDocs.has(id));
+      for (const id of new Set([...referencedIds(args), ...made])) {
+        if (!documentExists(id) || created.includes(id) || saysUnsaved(said, id)) continue;
+        const i = named.indexOf(id);
+        const changed = i >= 0 && treeOf(id) !== treesBefore[i];
+        const note = failed && !changed && !made.includes(id) ? null : offDiskNote(id, changed);
+        if (note) notes.push(note);
+      }
+    };
     let result: unknown;
     try {
       result = await (handler as (...a: unknown[]) => Promise<unknown>)(args, ...rest);
@@ -373,6 +384,8 @@ export function wrapHandler(
         edited !== null &&
         (rolledBack || error instanceof RolledBackError) &&
         textAtCurrentRev(documentId) === textBefore;
+      // the steps before the failing one may have stayed, in memory only
+      if (!rolledBack && !undone) noteOffDisk(true);
       const main = undone
         ? `[rolled back; text unchanged; rev ${tiptapClient.getRevision(documentId)}]`
         : edited;
@@ -388,15 +401,7 @@ export function wrapHandler(
     }
     snapshotNewDocs();
     // the save says itself what it wrote, and settleCreated reports the targets it made
-    if (args.operation !== 'save_to_file') {
-      const made = tiptapClient.listDocuments().filter((id) => !knownDocs.has(id));
-      for (const id of new Set([...referencedIds(args), ...made])) {
-        if (!documentExists(id) || created.includes(id) || saysUnsaved(result, id)) continue;
-        const i = named.indexOf(id);
-        const note = offDiskNote(id, i >= 0 && treeOf(id) !== treesBefore[i]);
-        if (note) notes.push(note);
-      }
-    }
+    if (args.operation !== 'save_to_file') noteOffDisk(false, result);
     const edited = finish();
     if (edited) appendEcho(result, args.operation, textBefore, documentId);
     const footer = joinFooter(edited, finishTarget());
@@ -412,8 +417,8 @@ export function wrapHandler(
       notes.push(...settleCreated(created));
       return appendNotes(result, notes);
     } catch (error) {
-      // a failed call leaves no new file and no document for one
-      settleCreated(created);
+      // a failed call writes no new file; what is kept in memory for one is still reported
+      notes.push(...settleCreated(created));
       if (!notes.length) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new UserError([message, ...notes].join('\n'));

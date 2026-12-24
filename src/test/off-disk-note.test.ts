@@ -114,3 +114,93 @@ describe('with auto-save off', () => {
     expect(await document('read', file)).not.toContain('not on disk');
   });
 });
+
+describe('a document with markup', () => {
+  test('is on disk once exported, and not before', async () => {
+    const html = relative(process.cwd(), join(dir, 'x.html'));
+    const created = await document('create', 'x', {
+      format: 'html',
+      content: '<p><strong>hi</strong></p>'
+    });
+    expect(created).toContain('save_to_file with format "html"');
+    await document('save_to_file', 'x', { filePath: html, format: 'html' });
+    expect(await document('read', 'x')).not.toContain('not on disk');
+  });
+
+  test('is not on disk because its plain text is', async () => {
+    await document('read', file);
+    const content = ORIGINAL.split('\n')
+      .map((line) => `<p>${line && `<strong>${line}</strong>`}</p>`)
+      .join('');
+    await document('set_content', file, { format: 'html', content });
+    const said = await document('read', file);
+    expect(said).toContain('not on disk');
+    expect(said).toContain('save_to_file with format "html" and a new filePath');
+    expect(said).not.toContain('overwrite');
+  });
+});
+
+describe('after a failed call', () => {
+  const moveThenFail = (documentId: string) =>
+    call('execute_sequence', {
+      documentId,
+      operations: [
+        {
+          tool: 'clipboard',
+          operation: 'cut_text',
+          params: { find: 'one', toDocumentId: target }
+        },
+        { tool: 'edit', operation: 'replace_unique', params: { find: 'zzz', with: 'y' } }
+      ]
+    });
+
+  test('with auto-save off, both documents of a move are named', async () => {
+    process.env.TIPTAP_AUTOSAVE = 'off';
+    const error = moveThenFail(file);
+    await expect(error).rejects.toThrow(`[created "${target}" in memory only`);
+    expect(tiptapClient.getContent(target, 'text')).toContain('one');
+    expect(await document('read', file)).toContain('not on disk');
+    expect(existsSync(target)).toBe(false);
+  });
+
+  test('the steps kept in a document without a file are named', async () => {
+    await document('create', 'scratch', { content: 'two' });
+    const error = call('execute_sequence', {
+      documentId: 'scratch',
+      operations: [
+        { tool: 'edit', operation: 'replace_unique', params: { find: 'two', with: '2' } },
+        { tool: 'edit', operation: 'replace_unique', params: { find: 'zzz', with: 'y' } }
+      ]
+    });
+    await expect(error).rejects.toThrow('[not on disk: "scratch"');
+  });
+
+  test('with auto-save on, the new target is dropped and nothing is claimed', async () => {
+    await expect(moveThenFail(file)).rejects.not.toThrow('created');
+    expect(tiptapClient.listDocuments()).not.toContain(target);
+    expect(readFileSync(file, 'utf8')).toBe(ORIGINAL);
+  });
+});
+
+test('a file that save_to_file refuses is not offered for overwrite', async () => {
+  process.env.TIPTAP_AUTOSAVE = 'off';
+  const source = relative(process.cwd(), join(dir, 't.py'));
+  writeFileSync(source, 'x = 1\n');
+  await document('load_from_file', source, { filePath: source });
+  const said = await call('edit', {
+    operation: 'replace_unique',
+    documentId: source,
+    find: '1',
+    with: '2'
+  });
+  expect(said).toContain('save_to_file with a new .md or .txt filePath');
+});
+
+test('a file that appears where a new target would be saved is not offered for overwrite', async () => {
+  process.env.TIPTAP_AUTOSAVE = 'off';
+  await copyOne(target);
+  writeFileSync(target, 'theirs\n');
+  const said = await document('read', target);
+  expect(said).toContain('save_to_file with a new filePath writes it');
+  expect(said).not.toContain('overwrite');
+});
