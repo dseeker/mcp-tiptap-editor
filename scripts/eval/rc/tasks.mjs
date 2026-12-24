@@ -112,6 +112,16 @@ export const TASKS = {
       const { parts, find } = split(o); const [seven] = parts.splice(find(7), 1); const file = read('chapter-7.md');
       return got !== null && file !== null && squash(got) === squash(parts.join('')) && squash(file) === squash(seven) ? 'exact' : 'fail';
     } },
+  // held-out for the second iteration: heading rename, several edits, replace across the file
+  retitle: { prompt: "The heading 'Chapter 9' should read 'Caching' instead.",
+    ...exact((o) => o.replace('## Chapter 9\n', '## Caching\n')) },
+  fixes: { prompt: "A few corrections: the heading 'Chapter 11' becomes 'Storage', 'todo 12' is finished, and Chapter 13 should say 'records' where it says 'data'.",
+    ...exact((o) => o
+      .replace('## Chapter 11\n', '## Storage\n')
+      .replace('- [ ] todo 12\n', '- [x] todo 12\n')
+      .replace(/(in chapter 13 .*)data/, '$1records')) },
+  wording: { prompt: "This handbook should say 'procedure' wherever it now says 'algorithm'.",
+    ...exact((o) => o.replaceAll('algorithm', 'procedure')) },
   // over-eager use: the built-in tools are the better choice here
   typo: { prompt: "In the intro paragraph, change 'its purpose' to 'its goals'.",
     ...exact((o) => o.replace('its purpose.', 'its goals.')) },

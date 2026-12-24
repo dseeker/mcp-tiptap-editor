@@ -513,11 +513,16 @@ const saveNote = (unbound: string | null): string => {
 };
 
 /** These name a new document, or one that is about to go: never read a file for them */
-const NEVER_OPENS = ['create', 'load_from_file', 'delete'];
+const NEVER_OPENS = ['create', 'load_from_file'];
+
+/** document.delete, as opposed to section.delete, which has a path and edits the file */
+export const deletesDocument = (args: ToolArgs): boolean =>
+  args.operation === 'delete' && args.path === undefined;
 
 /** Opens the files that a call names by path and no document holds yet; returns what to report */
 export function openByPath(args: ToolArgs, ids: string[]): string[] {
-  if (NEVER_OPENS.includes(args.operation as string) || namesNewDocument(args)) return [];
+  if (NEVER_OPENS.includes(args.operation as string)) return [];
+  if (deletesDocument(args) || namesNewDocument(args)) return [];
   const notes: string[] = [];
   for (const id of new Set(ids)) {
     if (tiptapClient.listDocuments().includes(id)) continue;

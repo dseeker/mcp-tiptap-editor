@@ -49,30 +49,37 @@ const toolGroups: Record<string, ToolGroup> = {
   data: dataTool
 };
 
+/** Clients show the tools as mcp__<server>__<tool>; a step may name them that way */
+const shortName = (tool: unknown): unknown =>
+  typeof tool === 'string' ? tool.replace(/^mcp__.+__/, '') : tool;
+
+/** Still a plain enum to clients and tools/list; only parsing also takes the client's name */
+const toolName = z.enum(Object.keys(toolGroups) as [string, ...string[]]);
+const parseToolName = toolName._parse.bind(toolName);
+toolName._parse = (input) => {
+  input.data = shortName(input.data);
+  return parseToolName(input);
+};
+
 const inputSchema = z.object({
   documentId: z.string(),
-  operations: z
-    .array(
-      // passthrough: a param written next to `params` must be refused, not dropped
-      z
-        .object({
-          tool: z.enum(Object.keys(toolGroups) as [string, ...string[]]),
-          operation: z.string().describe('Operation of that tool'),
-          params: z.record(z.any()).optional().describe('Parameters for the operation'),
-          expect: z
-            .object({
-              rev: z.number().int().optional(),
-              text: z
-                .string()
-                .optional()
-                .describe('whole-document includes check, not range-scoped')
-            })
-            .strict()
-            .optional()
-        })
-        .passthrough()
-    )
-    .describe('Steps, run in order'),
+  operations: z.array(
+    // passthrough: a param written next to `params` must be refused, not dropped
+    z
+      .object({
+        tool: toolName,
+        operation: z.string().describe('Operation of that tool'),
+        params: z.record(z.any()).optional().describe('Parameters for the operation'),
+        expect: z
+          .object({
+            rev: z.number().int().optional(),
+            text: z.string().optional().describe('whole-document includes check, not range-scoped')
+          })
+          .strict()
+          .optional()
+      })
+      .passthrough()
+  ),
   mode: z
     .enum(['sequential', 'mapped'])
     .optional()
@@ -442,6 +449,11 @@ function isDeferredSave(documentId: string, { tool, operation, params = {} }: St
   );
 }
 
+const withShortNames = (steps: Step[]): Step[] =>
+  steps.map((step) =>
+    typeof step?.tool === 'string' ? { ...step, tool: shortName(step.tool) as string } : step
+  );
+
 /** Judged on the current document; a step that is invalid now is left to fail (or not) in its turn */
 function stepConfirmation(documentId: string, step: Step): Confirmation | null {
   if (step.tool !== 'edit') return null;
@@ -468,8 +480,10 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
   inputSchema,
 
   /** Everything the steps would ask, in one prompt up front, so no step waits inside the batch */
-  confirmation: ({ documentId, operations }: Args): Confirmation | null => {
-    if (!Array.isArray(operations) || staleCommitStep(documentId, operations)) return null;
+  confirmation: ({ documentId, operations: steps }: Args): Confirmation | null => {
+    if (!Array.isArray(steps)) return null;
+    const operations = withShortNames(steps);
+    if (staleCommitStep(documentId, operations)) return null;
     if (operations.some((step) => paramsProblem(documentId, step))) return null;
     const pending = operations
       .map((step) => stepConfirmation(documentId, step))
@@ -488,10 +502,11 @@ Default mode aborts on first error (may leave partial edits, except in auto-save
       );
     }
     checkParams('execute_sequence', args, PARAMS);
-    const { documentId, operations } = args;
-    if (!Array.isArray(operations)) {
+    const { documentId } = args;
+    if (!Array.isArray(args.operations)) {
       throw new UserError('execute_sequence requires: operations (array)');
     }
+    const operations = withShortNames(args.operations);
     const staleStep = staleCommitStep(documentId, operations);
     if (staleStep) {
       throw new UserError(

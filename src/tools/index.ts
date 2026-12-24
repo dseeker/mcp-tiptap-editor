@@ -12,6 +12,7 @@ import {
   createTargets,
   discardUnsaved,
   isBoundTarget,
+  deletesDocument,
   openByPath,
   unsavedNote,
   refreshFromDisk,
@@ -166,11 +167,11 @@ function referencedIds(value: unknown, key = ''): string[] {
 }
 
 /**
- * Reloads changed bound files. Not for load_from_file and delete, which must work on unreadable ones,
+ * Reloads changed bound files. Not for load_from_file and document.delete, which must work on unreadable ones,
  * nor for save_to_file onto the bound file, where the changed-on-disk guard refuses (or force wins).
  */
 function refreshAll(args: Record<string, unknown>, notes: string[]): void {
-  if (args.operation === 'load_from_file' || args.operation === 'delete') return;
+  if (args.operation === 'load_from_file' || deletesDocument(args)) return;
   if (args.operation === 'save_to_file' && isBoundTarget(String(args.documentId), args.filePath)) {
     return;
   }

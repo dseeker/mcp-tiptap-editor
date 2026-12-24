@@ -1,7 +1,7 @@
 // Real-client harness: headless Claude Code against dist/index.js. Spends model money.
 //
 //   node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt]
-//        [--variant NAME]
+//        [--variant NAME] [--server FILE]
 //
 // <filter> is a regex on the cell id size-arm-model-task ('.' is the full matrix).
 //   size  small | large
@@ -12,6 +12,7 @@
 //   task  see tasks.mjs
 // --save-prompt appends "Save results to disk when done." to the prompt, as in the runs up to 2.3.0.
 // --variant applies one lever from variants.mjs (server text, always-loaded tools, client settings, skill).
+// --server runs another build than dist/index.js, to compare two builds under the same harness.
 // One cell from a clean checkout (bun install first; dist/ is built if missing, rebuild it yourself after
 // source changes):
 //   node scripts/eval/rc/run.mjs '^small-server-haiku-rename$'
@@ -41,12 +42,12 @@ const ARMS = {
 
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
-  options: { runs: { type: 'string', default: '1' }, jobs: { type: 'string', default: '5' }, out: { type: 'string' }, list: { type: 'boolean' }, 'save-prompt': { type: 'boolean' }, variant: { type: 'string', default: 'current' } }
+  options: { runs: { type: 'string', default: '1' }, jobs: { type: 'string', default: '5' }, out: { type: 'string' }, list: { type: 'boolean' }, 'save-prompt': { type: 'boolean' }, variant: { type: 'string', default: 'current' }, server: { type: 'string' } }
 });
 const variant = VARIANTS[opts.variant];
 const [runs, jobs] = [Number(opts.runs), Number(opts.jobs)];
 if (positionals.length !== 1 || !(runs >= 1) || !(jobs >= 1) || !variant) {
-  console.error('usage: node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt] [--variant NAME]');
+  console.error('usage: node scripts/eval/rc/run.mjs <filter> [--runs N] [--jobs N] [--out DIR] [--list] [--save-prompt] [--variant NAME] [--server FILE]');
   process.exit(2);
 }
 
@@ -67,7 +68,7 @@ if (opts.list || !queue.length) {
 }
 
 const repo = path.resolve(import.meta.dirname, '../../..');
-const server = path.join(repo, 'dist/index.js');
+const server = opts.server ? path.resolve(opts.server) : path.join(repo, 'dist/index.js');
 if (!fs.existsSync(server)) execFileSync('bun', ['run', 'build'], { cwd: repo, stdio: 'inherit' });
 
 const out = opts.out ? path.resolve(opts.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'tiptap-rc-'));

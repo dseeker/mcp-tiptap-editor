@@ -16,15 +16,15 @@ const saving =
 // the tools are used at all. "Before you read ..." is what makes haiku use them: re-measure with
 // scripts/eval/rc (default arm, --variant v230 is the earlier text) before rewording it.
 const instructions = `Edit existing .md and .txt files by reference, without sending their text.
-Before you read, script or edit such a file to move, copy, duplicate, delete, rename or reorder a section, or to change a table, task list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python: one call here works from the heading text alone.
-If the request names the heading, call section straight away: no load_from_file, no outline first.
-move/copy/delete/rename a section, also into another file -> section
-table row, table sort, task list item -> data
+Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section, replace a word inside one section, make several edits, or change a table, list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python.
+If the request names the heading, edit straight away: no load_from_file, outline or preview first.
+rename a heading, move/copy/delete a section, also into a new file -> section
+table row, table sort, list item, task -> data
 table of contents, link check -> structure
-replace a word across a large file or in one section -> edit
-several edits -> execute_sequence
-documentId is the file path; it opens on first use, ${saving}. The result shows what changed; do not re-read to verify.
-Not for drafting: write new files and prose with your own tools. For a one-line fix, use your built-in edit.`;
+replace a word inside one section -> edit
+several edits -> one execute_sequence
+documentId is the file path; ${saving}. The result shows what changed; do not re-read to verify.
+Not for drafting: write new files and prose with your own tools. For a one-line fix or one added line, use your built-in edit.`;
 
 const server = new FastMCP({
   name: 'tiptap-editor',

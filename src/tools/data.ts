@@ -34,7 +34,7 @@ const PARAMS: ParamTable = {
     add_row: ['nth', 'within', 'line', 'at'],
     delete_row: ['nth', 'within', 'line'],
     sort_by: ['nth', 'within', 'line', 'desc', 'numeric'],
-    list_add_item: ['nth', 'within', 'line', 'at', 'task'],
+    list_add_item: ['nth', 'within', 'line', 'at', 'after', 'task'],
     list_toggle_task: ['nth', 'within', 'line', 'item', 'text'],
     list_sort: ['nth', 'within', 'line', 'desc']
   }
@@ -60,6 +60,7 @@ const inputSchema = z.object({
   value: z.string().optional(),
   values: z.union([z.array(z.string()), z.record(z.string(), z.string())]).optional(),
   at: z.number().optional(),
+  after: z.string().optional(),
   desc: z.boolean().optional(),
   numeric: z.boolean().optional(),
   maxRows: z.number().optional(),
@@ -522,32 +523,15 @@ function commitList(
   return reply(`${what} (list ${nth}, L${block.start + 1}-${block.start + out.length})`);
 }
 
-function listAddItem(args: Args) {
-  const { lines, block, nth } = loadList(args);
-  const list = parseItems(lines, block);
-  const { items, gaps, indent } = list;
-  if (/[\r\n]/.test(args.text!)) throw new UserError('text must be a single line');
-  const marker = LIST_ITEM.exec(items[0].lines[0])![2];
-  const task = args.task ? '[ ] ' : '';
-  const line = `${indent}${marker} ${task}${args.text}${lineEnding(lines)}`;
-  const at = Math.min(Math.max(args.at ?? items.length + 1, 1), items.length + 1);
-  const numbers = slotNumbers(numbersOf(items), at - 1);
-  const gap = gaps[Math.min(at - 1, gaps.length - 1)] ?? [];
-  gaps.splice(at - 1, 0, gap);
-  items.splice(at - 1, 0, itemOf(line));
-  renumber(items, numbers);
-  return commitList(args, block, list, nth, `list_add_item #${at} '${args.text}'`);
-}
-
 type Hit = { at: number; list: Block; nth: number };
 
 /** Items at any level whose text matches, in the selected list or else in every list in scope. */
-function textHits(args: Args, lines: string[]): Hit[] {
+function textHits(args: Args, lines: string[], text: string): Hit[] {
   const lists =
     args.line === undefined && args.nth === undefined
       ? findLists(lines, ...scope(args, lines)).map((list, i) => ({ list, nth: i + 1 }))
       : [loadList(args)].map(({ block, nth }) => ({ list: block, nth }));
-  const needle = args.text!.toLowerCase();
+  const needle = text.toLowerCase();
   return lists.flatMap(({ list, nth }) =>
     markerLines(lines, list)
       .filter((at) => itemOf(lines[at]).text.toLowerCase().includes(needle))
@@ -568,17 +552,60 @@ function candidates(args: Args, lines: string[], hits: Hit[]): string {
   return shown.join('\n');
 }
 
-function findByText(args: Args, lines: string[]): Hit {
-  if (!args.text) throw new UserError('list_toggle_task requires item or text');
-  const hits = textHits(args, lines);
-  if (hits.length === 0) throw new UserError(`no item matching '${args.text}'`);
+/** The one item matching `text`; `hint` says how to tell several apart */
+function onlyHit(args: Args, lines: string[], hits: Hit[], text: string, hint: string): Hit {
+  if (hits.length === 0) throw new UserError(`no item matching '${text}'`);
   if (hits.length > 1) {
     const where = hits.map((h) => h.at + 1).join(', ');
     throw new UserError(
-      `${hits.length} items match '${args.text}' (lines ${where}); use line + item:\n${candidates(args, lines, hits)}`
+      `${hits.length} items match '${text}' (lines ${where}); ${hint}:\n${candidates(args, lines, hits)}`
     );
   }
   return hits[0];
+}
+
+function findByText(args: Args, lines: string[]): Hit {
+  if (!args.text) throw new UserError('list_toggle_task requires item or text');
+  return onlyHit(args, lines, textHits(args, lines, args.text), args.text, 'use line + item');
+}
+
+/** The list to add to and the 1-based position of the new item in it (undefined: at the end) */
+function addTarget(args: Args) {
+  const { after } = args;
+  if (after === undefined) return { ...loadList(args), position: args.at };
+  if (args.at !== undefined) throw new UserError('pass after or at, not both; nothing applied');
+  // as in the file ('- [ ] text') or only the text
+  const wanted = (LIST_ITEM.test(after) ? itemOf(after).text : after).trim();
+  if (!wanted) throw new UserError('after must name an item; nothing applied');
+  const lines = linesOf(args.documentId);
+  const all = textHits(args, lines, wanted);
+  const same = all.filter((h) => itemOf(lines[h.at]).text.trim() === wanted);
+  const named = same.length > 0 ? same : all;
+  const onLine = named.filter((h) => h.at + 1 === args.line);
+  const hits = onLine.length > 0 ? onLine : named;
+  const { at, list, nth } = onlyHit(args, lines, hits, wanted, 'add within or line');
+  const index = siblingLines(lines, list).indexOf(at);
+  if (index < 0) {
+    throw new UserError(`'${after}' is a nested item (line ${at + 1}); use edit insert_lines`);
+  }
+  return { lines, block: list, nth, position: index + 2 };
+}
+
+function listAddItem(args: Args) {
+  const { lines, block, nth, position } = addTarget(args);
+  const list = parseItems(lines, block);
+  const { items, gaps, indent } = list;
+  if (/[\r\n]/.test(args.text!)) throw new UserError('text must be a single line');
+  const marker = LIST_ITEM.exec(items[0].lines[0])![2];
+  const task = args.task ? '[ ] ' : '';
+  const line = `${indent}${marker} ${task}${args.text}${lineEnding(lines)}`;
+  const at = Math.min(Math.max(position ?? items.length + 1, 1), items.length + 1);
+  const numbers = slotNumbers(numbersOf(items), at - 1);
+  const gap = gaps[Math.min(at - 1, gaps.length - 1)] ?? [];
+  gaps.splice(at - 1, 0, gap);
+  items.splice(at - 1, 0, itemOf(line));
+  renumber(items, numbers);
+  return commitList(args, block, list, nth, `list_add_item #${at} '${args.text}'`);
 }
 
 function findByIndex(args: Args, lines: string[]): Hit {
@@ -638,7 +665,7 @@ export const dataTool = {
   description: `Edit existing markdown tables and task lists by row, column or item text.
 Target: nth (default 1) [within heading path] or line.
 table_get{maxRows}; set_cell{row,col,value}; add_row{values:[..]|{col:v},at}; delete_row{row}; sort_by{col,desc,numeric}. col=index|header name.
-list_add_item{text,at,task}; list_toggle_task{item|text}; list_sort{desc}.`,
+list_add_item{text,after:item text|at,task}; list_toggle_task{item|text}; list_sort{desc}.`,
 
   inputSchema,
   params: PARAMS,

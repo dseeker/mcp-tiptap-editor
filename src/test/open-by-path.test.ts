@@ -36,6 +36,20 @@ describe('open by path on first use', () => {
     expect(bytes().indexOf('# B')).toBeLessThan(bytes().indexOf('# A'));
   });
 
+  test('section.delete opens the file, and later rereads it when it changed on disk', async () => {
+    const drop = (path: string) => call('section', { operation: 'delete', documentId: id, path });
+    expect(await drop('A')).toContain('opened');
+    expect(bytes()).toBe('# B\ntwo\n');
+    writeFileSync(file, '# B\ntwo\n\n# C\nkept\n');
+    await drop('B');
+    expect(bytes()).toBe('# C\nkept\n');
+  });
+
+  test('document.delete reads no file', async () => {
+    await expect(call('document', { operation: 'delete', documentId: id })).rejects.toThrow();
+    expect(bytes()).toBe(ORIGINAL);
+  });
+
   test('a sequence and a cross-document target open too', async () => {
     const other = join(dir, 'b.md');
     writeFileSync(other, '# C\nthree\n');

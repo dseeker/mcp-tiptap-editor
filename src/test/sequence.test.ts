@@ -13,6 +13,32 @@ describe('Execute Sequence Tool', () => {
     tiptapClient.cleanup();
   });
 
+  test('a step may name its tool as the client shows it', async () => {
+    tiptapClient.createDocument(testDocId, '# A\nteh end');
+    const step = (tool: string, operation: string, params: object) => ({ tool, operation, params });
+    await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [
+        step('mcp__text-refs__section', 'rename', { path: 'A', newTitle: 'B' }),
+        step('mcp__my__server__edit', 'replace_unique', { find: 'teh', with: 'the' })
+      ]
+    } as never);
+    expect(tiptapClient.getContent(testDocId, 'text').trimEnd()).toBe('# B\nthe end');
+  });
+
+  test('a large bulk step asks for confirmation under either name', () => {
+    tiptapClient.createDocument(testDocId, 'cat\n'.repeat(2000));
+    const ask = (tool: string) =>
+      sequenceTool.confirmation({
+        documentId: testDocId,
+        operations: [
+          { tool, operation: 'bulk', params: { pattern: 'cat', replacement: 'dog', dryRun: false } }
+        ]
+      } as never)?.question;
+    expect(ask('edit')).toBeTruthy();
+    expect(ask('mcp__tiptap__edit')).toBe(ask('edit')!);
+  });
+
   test('should execute multiple edit operations in sequence', async () => {
     // Create test document
     tiptapClient.createDocument(testDocId, 'Hello world\nThis is a test\nEnd of document');
@@ -275,5 +301,13 @@ describe('execute_sequence schema', () => {
     const tool = sequenceTool.inputSchema.shape.operations.element.shape.tool;
     expect(tool.options).toContain('edit');
     expect(tool.options).toHaveLength(10);
+  });
+
+  test('the schema also takes the name the client shows', () => {
+    const parsed = sequenceTool.inputSchema.parse({
+      documentId: 'd',
+      operations: [{ tool: 'mcp__text-refs__edit', operation: 'get_lines' }]
+    });
+    expect(parsed.operations[0].tool).toBe('edit');
   });
 });

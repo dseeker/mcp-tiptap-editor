@@ -128,6 +128,29 @@ describe('data tool: lists', () => {
     expect(text()).toBe(['intro', '', '- [ ] z', '- a', '- b', '- c', '', 'end'].join('\n'));
   });
 
+  test('list_add_item after names the item by its text, in any list', async () => {
+    make('- x', '', 'mid', '', '- item 1', '- item 10', '- [ ] todo');
+    await run({ operation: 'list_add_item', text: 'new', after: 'item 1' });
+    await run({ operation: 'list_add_item', text: 'last', after: '- [ ] TODO' });
+    expect(text()).toBe(
+      ['- x', '', 'mid', '', '- item 1', '- new', '- item 10', '- [ ] todo', '- last'].join('\n')
+    );
+  });
+
+  test('list_add_item after refuses an unclear anchor and changes nothing', async () => {
+    const lines = ['- a', '  - inner', '- b', '', 'mid', '', '1. a', '2. c'];
+    make(...lines);
+    const add = (params: object) => run({ operation: 'list_add_item', text: 'n', ...params });
+    await expect(add({ after: 'zzz' })).rejects.toThrow("no item matching 'zzz'");
+    await expect(add({ after: 'a' })).rejects.toThrow('2 items match');
+    await expect(add({ after: 'inner' })).rejects.toThrow('nested item (line 2)');
+    await expect(add({ after: 'b', at: 1 })).rejects.toThrow('not both');
+    await expect(add({ after: ' ' })).rejects.toThrow('must name an item');
+    expect(text()).toBe(lines.join('\n'));
+    await add({ after: 'a', line: 7 });
+    expect(text()).toEndWith('1. a\n2. n\n3. c');
+  });
+
   test('ordered lists are renumbered', async () => {
     make('1. x', '2. y');
     await run({ operation: 'list_add_item', text: 'w', at: 1 });

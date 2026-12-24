@@ -35,6 +35,33 @@ ${REST}
 ${EXAMPLE}
 `;
 
+// replace: 'all' | 'section' | '' (which word replacements it claims); sequence: one worked step
+function second({ replace = 'section', sequence = true } = {}) {
+  const word = { all: 'replace a word in one section or everywhere', section: 'replace a word inside one section' }[replace];
+  const several = sequence
+    ? 'several edits in one file -> one execute_sequence: [{"tool":"section","operation":"rename","params":{"path":"Old","newTitle":"New"}},...]'
+    : 'several edits in one file -> execute_sequence';
+  return `Edit existing .md and .txt files by reference, without sending their text.
+Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section, ${word ? `${word}, ` : ''}make several edits, or change a table, list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python: these work from the heading or text alone.
+rename a heading, move/copy/delete a section -> section
+table row, table sort, list item, task -> data
+table of contents, link check -> structure${word ? `\n${word} -> edit` : ''}
+${several}
+documentId is the file path; it opens on first use, successful edits are saved. The result shows what changed; do not re-read to verify.
+Not for drafting: write new files and prose with your own tools. For a one-line fix, use your built-in edit.`;
+}
+
+const third = (several, word, own = 'For a one-line fix, use your built-in edit.') => `Edit existing .md and .txt files by reference, without sending their text.
+Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section, replace a word inside one section, make several edits, or change a table, list or table of contents, load these tools with ToolSearch and use them. Do not start with Read, grep, sed or python.
+If the request names the heading or text, make the edit straight away: no load_from_file, outline, read or preview first. A name that does not match changes nothing.
+rename a heading, move/copy/delete a section -> section
+table row, table sort, list item, task -> data
+table of contents, link check -> structure
+replace a word inside one section -> edit${word}
+several edits -> ${several}
+documentId is the file path; successful edits are saved. The result shows what changed; do not re-read to verify.
+Not for drafting: write new files and prose with your own tools. ${own}`;
+
 export const VARIANTS = {
   current: {},
   // the shipped server under the name the README configures
@@ -67,5 +94,17 @@ ${REST}` } },
   // the same words through the other channels, and under the server name the README uses
   'claudemd-trigger': { patch: { instructions: V230 }, files: () => ({ 'CLAUDE.md': TRIGGER.replace('these tools', 'the tiptap MCP tools') + '\n' }) },
   'skill-trigger': { patch: { instructions: V230 }, files: () => ({ '.claude/skills/edit-by-reference/SKILL.md': skill('tiptap').replace(/description: .*/, `description: Before you read, script or edit a .md or .txt file to move, copy, duplicate, delete, rename or reorder a section, or to change a table, task list or table of contents, use this skill. Do not start with Read, grep, sed or python.`) }) },
-  'map-textrefs': { key: 'text-refs', patch: { instructions: `${TRIGGER}\n${MAP}\n${REST}` } }
+  'map-textrefs': { key: 'text-refs', patch: { instructions: `${TRIGGER}\n${MAP}\n${REST}` } },
+  // second iteration: heading rename, several edits and replace across a file named in the trigger
+  verbs: { patch: { instructions: second({ replace: 'all', sequence: false }) } },
+  'verbs-seq': { patch: { instructions: second({ replace: 'all' }) } },
+  'verbs-noreplace-seq': { patch: { instructions: second({ replace: '' }) } },
+  'verbs-section-seq': { patch: { instructions: second() } },
+  'verbs-section': { patch: { instructions: second({ sequence: false }) } },
+  // the same with "no outline first" back, which 'verbs' lost
+  'now-line': { patch: { instructions: third('one execute_sequence', '', 'For a one-line fix or one added line, use your built-in edit.').replace('names the heading or text, make the edit', 'names the heading, edit').replace('outline, read or preview first', 'outline or preview first') } },
+  'now-batch': { patch: { instructions: third('one execute_sequence with all steps, not a call per edit', '', 'For a one-line fix or one added line, use your built-in edit.').replace('names the heading or text, make the edit', 'names the heading, edit').replace('outline, read or preview first. A name that does not match changes nothing.', 'outline or preview first.') } },
+  now: { patch: { instructions: third('one execute_sequence', '') } },
+  'now-bulk': { patch: { instructions: third('one execute_sequence', ' bulk, within, dryRun:false') } },
+  'now-bulk-seq': { patch: { instructions: third('one execute_sequence: [{"tool":"section","operation":"rename","params":{...}},...]', ' bulk, within, dryRun:false') } }
 };
