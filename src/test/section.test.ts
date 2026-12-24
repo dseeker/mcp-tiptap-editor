@@ -262,18 +262,18 @@ describe('section tool', () => {
   test('cross-document move restores both docs if the second write fails', async () => {
     tiptapClient.createDocument(A, DOC);
     tiptapClient.createDocument(B, '# Other');
-    const real = tiptapClient.setContent.bind(tiptapClient);
+    const real = tiptapClient.setLines.bind(tiptapClient);
     let calls = 0;
-    tiptapClient.setContent = ((id: string, c: string, f?: 'text') => {
+    tiptapClient.setLines = ((id: string, c: string) => {
       if (++calls === 2) throw new Error('boom');
-      return real(id, c, f);
-    }) as typeof tiptapClient.setContent;
+      return real(id, c);
+    }) as typeof tiptapClient.setLines;
     try {
       await expect(
         run({ operation: 'move', path: 'Usage', toDocumentId: B, atEnd: true })
       ).rejects.toThrow(/boom/);
     } finally {
-      tiptapClient.setContent = real;
+      tiptapClient.setLines = real;
     }
     expect(text(B)).toBe('# Other');
     expect(text()).toBe(DOC);

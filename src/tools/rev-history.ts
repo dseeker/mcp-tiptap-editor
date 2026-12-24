@@ -72,7 +72,7 @@ export function findSnapshotText(documentId: string, rev: number): string {
   if (found) return found.text;
   const oldest = list.length > 0 ? list[0].rev : 'none';
   throw new UserError(
-    `snapshot for rev ${rev} no longer available; re-read the document (oldest available: ${oldest})`
+    `snapshot for rev ${rev} no longer available; re-read the document (oldest available: ${oldest}; documents over 1 MiB keep no snapshots)`
   );
 }
 

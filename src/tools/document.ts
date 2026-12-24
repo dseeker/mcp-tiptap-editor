@@ -925,7 +925,7 @@ Loaded/saved files auto-save on edit and reload if changed (TIPTAP_AUTOSAVE=off)
 load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json files under the allowed roots (list = open docs).
 save_to_file: only those extensions (TIPTAP_ALLOWED_EXTENSIONS adds more), never .git/; refuses existing files unless overwrite:true; checks for external changes (force:true skips).
 read: windowed "L<n>: text" output, prefer for large docs; page with cursor from "[truncated; next cursor=N]".
-changes: sinceRev from a [rev N] footer.
+changes: sinceRev from a [rev N] footer; docs up to 1 MiB.
 apply_patch: unified diff (matched by context, atomic) or {operations}.`,
 
   inputSchema,

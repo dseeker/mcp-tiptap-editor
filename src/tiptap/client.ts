@@ -523,8 +523,77 @@ function lineAt(doc: Transaction['doc'], pos: number): number {
   return Math.max(1, line);
 }
 
-/** Runs of `before` lines (index, count) and what replaces each, keeping a longest common subsequence */
-function lineGaps(before: string[], after: string[]) {
+interface Gap {
+  at: number;
+  removed: number;
+  added: string[];
+}
+
+/** Index pairs of the lines found exactly once on both sides, longest run in the same order */
+function uniqueAnchors(a: string[], b: string[]): Array<[number, number]> {
+  const seen = new Map<string, { a: number; b: number }>();
+  a.forEach((line, i) => seen.set(line, { a: seen.has(line) ? -1 : i, b: -2 }));
+  b.forEach((line, j) => {
+    const found = seen.get(line);
+    if (found) found.b = found.b === -2 ? j : -1;
+  });
+  const pairs: Array<[number, number]> = [];
+  for (const { a: i, b: j } of seen.values()) if (i >= 0 && j >= 0) pairs.push([i, j]);
+  pairs.sort((x, y) => x[0] - y[0]);
+  // longest increasing subsequence of the b indexes
+  const tails: number[] = [];
+  const previous: number[] = [];
+  pairs.forEach(([, j], n) => {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (pairs[tails[mid]][1] < j) low = mid + 1;
+      else high = mid;
+    }
+    previous[n] = low > 0 ? tails[low - 1] : -1;
+    tails[low] = n;
+  });
+  const out: Array<[number, number]> = [];
+  for (let n = tails[tails.length - 1] ?? -1; n >= 0; n = previous[n]) out.push(pairs[n]);
+  return out.reverse();
+}
+
+/** Appends the runs that turn `a` into `b` (both without common ends) by a longest common subsequence */
+function lcsGaps(a: string[], b: string[], offset: number, gaps: Gap[]): void {
+  const [n, m] = [a.length, b.length];
+  const width = m + 1;
+  const lcs = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * width + j] =
+        a[i] === b[j]
+          ? lcs[(i + 1) * width + j + 1] + 1
+          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+    }
+  }
+  let gap: Gap | null = null;
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      gap = null;
+      i++;
+      j++;
+      continue;
+    }
+    if (!gap) gaps.push((gap = { at: offset + i, removed: 0, added: [] }));
+    if (i >= n || (j < m && lcs[i * width + j + 1] > lcs[(i + 1) * width + j])) {
+      gap.added.push(b[j++]);
+    } else {
+      gap.removed++;
+      i++;
+    }
+  }
+}
+
+/** Runs of `before` lines (index, count) and what replaces each, in order */
+function lineGaps(before: string[], after: string[], offset = 0, gaps: Gap[] = []): Gap[] {
   let start = 0;
   let endA = before.length;
   let endB = after.length;
@@ -533,39 +602,23 @@ function lineGaps(before: string[], after: string[]) {
     endA--;
     endB--;
   }
-  const n = endA - start;
-  const m = endB - start;
-  const width = m + 1;
-  // ponytail: same LCS cap as changedLines; a larger middle is replaced as one run
-  const capped = n * m > 4_000_000;
-  const lcs = new Uint32Array(capped ? 0 : (n + 1) * width);
-  for (let i = n - 1; i >= 0 && !capped; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      lcs[i * width + j] =
-        before[start + i] === after[start + j]
-          ? lcs[(i + 1) * width + j + 1] + 1
-          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
-    }
+  if (start === endA && start === endB) return gaps;
+  const a = before.slice(start, endA);
+  const b = after.slice(start, endB);
+  // ponytail: same LCS cap as changedLines; above it, split at the lines unique to both sides
+  if (a.length * b.length <= 4_000_000) {
+    lcsGaps(a, b, offset + start, gaps);
+    return gaps;
   }
-  const gaps: Array<{ at: number; removed: number; added: string[] }> = [];
-  let gap: (typeof gaps)[number] | null = null;
-  let i = 0;
-  let j = 0;
-  while (i < n || j < m) {
-    if (!capped && i < n && j < m && before[start + i] === after[start + j]) {
-      gap = null;
-      i++;
-      j++;
-      continue;
-    }
-    if (!gap) gaps.push((gap = { at: start + i, removed: 0, added: [] }));
-    const skipAfter =
-      i >= n || (j < m && !capped && lcs[i * width + j + 1] > lcs[(i + 1) * width + j]);
-    if (skipAfter) gap.added.push(after[start + j++]);
-    else {
-      gap.removed++;
-      i++;
-    }
+  const anchors = uniqueAnchors(a, b);
+  if (anchors.length === 0) {
+    gaps.push({ at: offset + start, removed: a.length, added: b });
+    return gaps;
+  }
+  let [i, j] = [0, 0];
+  for (const [x, y] of [...anchors, [a.length, b.length]]) {
+    lineGaps(a.slice(i, x), b.slice(j, y), offset + start + i, gaps);
+    [i, j] = [x + 1, y + 1];
   }
   return gaps;
 }
@@ -747,6 +800,87 @@ function patchedLine(
   }
   const next = added.concat(paragraphsFor(texts));
   return [{ offset, node, next, ranges: [offset, node.nodeSize, size(next)] }];
+}
+
+/**
+ * Queue the changes that turn the lines of tr.doc into `after`: one step per run of changed lines,
+ * so history holds only what changed (one step in all for very many runs, which would be quadratic).
+ * A line that only moved is put back as the node it was, so it is shared, not copied.
+ */
+function queueLines(tr: Transaction, after: string[]): void {
+  const doc = tr.doc;
+  const nodes = lineNodes(doc);
+  const before = nodes.map((l) => l.node.textContent);
+  const gaps = lineGaps(before, after);
+  const removed = new Map<string, PMNode[]>();
+  for (const gap of gaps) {
+    for (let i = gap.at; i < gap.at + gap.removed; i++) {
+      if (nodes[i].node.type.name !== 'paragraph') continue;
+      const same = removed.get(before[i]);
+      if (same) same.push(nodes[i].node);
+      else removed.set(before[i], [nodes[i].node]);
+    }
+  }
+  const taken = new Map<string, number>();
+  const moved = (text: string): PMNode | undefined => {
+    const n = taken.get(text) ?? 0;
+    taken.set(text, n + 1);
+    return removed.get(text)?.[n];
+  };
+  const changes = gaps.map((gap) => gapChanges(doc, nodes, gap, moved));
+  if (gaps.length > BATCH_EDIT_THRESHOLD) return applyBlocks(tr, changes.flat());
+  // bottom-up, so earlier offsets stay valid
+  for (const run of changes.reverse()) applyBlocks(tr, run);
+}
+
+/** A line node made to read `text` (null: deleted) */
+function changedLine(
+  node: PMNode,
+  offset: number,
+  text: string | undefined,
+  moved: (text: string) => PMNode | undefined
+): BlockChange {
+  if (text === undefined) {
+    return { offset, node, next: null, ranges: [offset, node.nodeSize, 0] };
+  }
+  // an emptied heading would stop being a line
+  const emptied = !text && node.type.name === 'heading';
+  const whole = moved(text) ?? (emptied ? paragraphsFor([''])[0] : undefined);
+  if (whole) {
+    return { offset, node, next: whole, ranges: [offset, node.nodeSize, whole.nodeSize] };
+  }
+  const splice = lineSplice(node, text);
+  const ranges = [offset + 1 + splice.from, splice.to - splice.from, splice.text.length];
+  return { offset, node, next: spliceNode(node, [splice]), ranges };
+}
+
+/** One run of replaced lines; lines the run gains go after its last (or the preceding) line */
+function gapChanges(
+  doc: PMNode,
+  nodes: ReturnType<typeof lineNodes>,
+  gap: Gap,
+  moved: (text: string) => PMNode | undefined
+): BlockChange[] {
+  const changes: BlockChange[] = [];
+  for (let k = 0; k < gap.removed; k++) {
+    const { node, offset } = nodes[gap.at + k];
+    if (node.textContent === gap.added[k]) continue;
+    changes.push(changedLine(node, offset, gap.added[k], moved));
+  }
+  const extra = gap.added.slice(gap.removed).map((t) => moved(t) ?? paragraphsFor([t])[0]);
+  if (extra.length === 0) return changes;
+  const size = extra.reduce((sum, n) => sum + n.nodeSize, 0);
+  const anchor = nodes[gap.removed ? gap.at + gap.removed - 1 : gap.at - 1];
+  if (!anchor) {
+    const first = doc.child(0);
+    return [{ offset: 0, node: first, next: [...extra, first], ranges: [0, 0, size] }];
+  }
+  const { node, offset } = anchor;
+  const last = changes[changes.length - 1];
+  const own = last?.offset === offset ? changes.pop()! : { offset, node, next: node, ranges: [] };
+  const kept = own.next ? [own.next as PMNode] : [];
+  const ranges = [...own.ranges, offset + node.nodeSize, 0, size];
+  return [...changes, { offset, node, next: [...kept, ...extra], ranges }];
 }
 
 /** False (nothing queued) when an edit is not confined to one line */
@@ -1234,38 +1368,15 @@ class TipTapClient {
 
   /**
    * Make the text of the document `text` for an edit derived from getContent('text'). Unlike
-   * setContent, lines that stay keep their node, and blocks that are not lines (lists, code,
-   * rules in html documents) are never dropped.
+   * setContent, lines that stay keep their node (so history holds only what changed), and blocks
+   * that are not lines (lists, code, rules in html documents) are never dropped.
    */
   setLines(documentId: string, text: string): void {
     const editor = this.getEditor(documentId);
-    const { doc } = editor.state;
-    const current = this.getContent(documentId, 'text');
-    if (text === current) return;
-    if (doc.eq(textToDoc(current))) return this.setContent(documentId, text, 'text');
+    if (text === this.getContent(documentId, 'text')) return;
     this.assertWithinLimits(text, false);
-    const nodes = lineNodes(doc);
-    const before = nodes.map((l) => l.node.textContent);
     const tr = editor.state.tr;
-    // bottom-up, so earlier offsets stay valid
-    for (const gap of lineGaps(before, text.split('\n')).reverse()) {
-      const paired = Math.min(gap.removed, gap.added.length);
-      const extra = gap.added.slice(paired);
-      const last = gap.at + gap.removed - 1;
-      if (extra.length) {
-        const prev = nodes[gap.removed ? last : gap.at - 1];
-        tr.insert(prev ? prev.offset + prev.node.nodeSize : 0, paragraphsFor(extra));
-      }
-      for (let i = last; i >= gap.at; i--) {
-        const { node, offset } = nodes[i];
-        const next = gap.added[i - gap.at];
-        if (next === undefined) tr.delete(offset, offset + node.nodeSize);
-        // an emptied heading would stop being a line
-        else if (!next && node.type.name === 'heading') {
-          tr.replaceWith(offset, offset + node.nodeSize, paragraphsFor(['']));
-        } else rewriteLine(tr, offset, node, next);
-      }
-    }
+    queueLines(tr, text.split('\n'));
     editor.dispatch(tr);
   }
 
