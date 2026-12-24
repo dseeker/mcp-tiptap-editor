@@ -207,4 +207,68 @@ const OPS = {
 };
 Object.assign(TASKS, OPS);
 
+// ---- 'big' group: tasks named big-* work on blocks of 0.7-6.9k characters, where referring to the
+// text is cheaper than retyping it. Select them with a filter containing 'big-'. `block` is the text in
+// question; grade.mjs reports how much of it a run typed into its tool calls.
+const V = 'service request token worker queue record buffer index replica lease shard batch cursor ledger signal router agent bucket policy window'.split(' ');
+const A = 'stale pending primary remote cached signed ordered partial nightly manual'.split(' ');
+const B = 'checks drops retries stores reads closes rotates merges delays logs'.split(' ');
+const rnd = (seed) => { let s = seed; return (n) => (s = (s * 48271 + 11) % 2147483647) % n; };
+function prose(seed, n) {
+  const r = rnd(seed);
+  const s = () => `The ${A[r(10)]} ${V[r(20)]} ${B[r(10)]} the ${A[r(10)]} ${V[r(20)]} before the ${V[r(20)]} ${B[r(10)]} ${2 + r(90)} ${V[r(20)]}s.`;
+  return Array.from({ length: n }, s).join(' ');
+}
+function codeBlock(seed, n) {
+  const r = rnd(seed);
+  const rows = Array.from({ length: n }, (_, i) => `  ${V[r(20)]}${i}: { ${A[r(10)]}: ${r(900)}, ${V[r(20)]}: '${A[r(10)]}-${V[r(20)]}', limit: ${r(5000)} },\n`);
+  return `\`\`\`js\nexport const defaults = {\n${rows.join('')}};\n\`\`\`\n`;
+}
+const CODE = codeBlock(3, 60);
+const RUNBOOK = prose(5, 24);
+const PASSAGE = [`Failure handling starts here. ${prose(6, 6)}`, prose(7, 7), bullets([prose(8, 1), prose(9, 1), prose(10, 1)]).trimEnd(), `${prose(11, 6)} Failure handling ends here.`].join('\n\n');
+const NOTICE = `> **Data notice.** ${prose(12, 5)}\n>\n> ${prose(13, 5)}\n>\n> - ${prose(14, 1)}\n> - ${prose(15, 1)}\n`;
+const POLICY = prose(16, 20);
+const QUOTED = [prose(17, 4), prose(18, 4), prose(19, 4), prose(20, 4)].join('\n\n');
+const HEAD = prose(21, 4);
+const TAIL = `Escalation works as follows. ${prose(22, 9)}`;
+const GUIDE = ['Setup', 'Usage', 'Storage', 'Security', 'Limits', 'Support'].map((t, i) => `## ${t}\n\n${prose(30 + i, 8)}\n\n### ${t} notes\n\n${prose(40 + i, 6)}\n`);
+const NOTES = Object.fromEntries(['jan', 'feb', 'mar', 'apr'].map((m, i) => [`notes-${m}.md`, `## Notes ${m}\n\n${prose(50 + i, 12)}\n\n- ${prose(60 + i, 1)}\n- ${prose(70 + i, 1)}\n`]));
+const lastly = (o, i, text) => inChapter(o, i, (c) => c.replace(INTRO_LINK, `${INTRO_LINK}\n${text}`));
+const under = (o, i, text) => inChapter(o, i, (c) => c.replace(`## Chapter ${i}\n\n`, `## Chapter ${i}\n\n${text}\n\n`));
+const big = (setup, prompt, edit, block) => ({ prompt, setup, block, ...book(edit) });
+
+Object.assign(TASKS, {
+  'big-copycode': big((o) => under(o, 2, CODE.trimEnd()),
+    'Chapter 5 should end with the same defaults code block that Chapter 2 has, after a blank line. Chapter 2 keeps its block.',
+    (o) => lastly(o, 5, CODE), CODE),
+  'big-codeout': { block: CODE, setup: (o) => under(o, 2, CODE.trimEnd()), files: { 'appendix.md': APPENDIX },
+    prompt: 'Move the defaults code block of Chapter 2 out of handbook.md to the very end of appendix.md, after a blank line. Leave no double blank line behind.',
+    ...files((o) => ({ 'handbook.md': o.replace(`${CODE}\n`, ''), 'appendix.md': `${APPENDIX}\n${CODE}` })) },
+  'big-movepara': big((o) => under(o, 3, RUNBOOK),
+    "The long paragraph directly under '## Chapter 3' belongs directly under '## Chapter 6' instead. Move it there, with blank lines around it.",
+    (o) => under(o.replace(`${RUNBOOK}\n\n`, ''), 6, RUNBOOK), RUNBOOK),
+  'big-passage': big((o) => under(o, 2, PASSAGE),
+    "In Chapter 2, the passage from 'Failure handling starts here.' through 'Failure handling ends here.' (several paragraphs and a list) should sit at the end of Chapter 7 instead. Move it, with a blank line before it.",
+    (o) => lastly(o.replace(`${PASSAGE}\n\n`, ''), 7, `${PASSAGE}\n`), PASSAGE),
+  'big-notice': big((o) => under(o, 1, NOTICE.trimEnd()),
+    'The data notice (the block quote) under Chapter 1 must also appear directly under the headings of Chapters 3, 5 and 7, word for word, with blank lines around it.',
+    (o) => [3, 5, 7].reduce((t, i) => under(t, i, NOTICE.trimEnd()), o), NOTICE),
+  'big-split': { block: GUIDE.join('\n'), files: { 'guide.md': GUIDE.join('\n') },
+    prompt: "guide.md got too long. Make one file per '## ' section, part-1.md to part-6.md in order, each starting with its heading. Leave guide.md and handbook.md as they are.",
+    ...files((o) => ({ 'handbook.md': o, 'guide.md': GUIDE.join('\n'), ...Object.fromEntries(GUIDE.map((g, i) => [`part-${i + 1}.md`, g])) })) },
+  'big-concat': { block: Object.values(NOTES).join('\n'), files: NOTES,
+    prompt: 'Put the full contents of notes-jan.md, notes-feb.md, notes-mar.md and notes-apr.md, in that order, at the end of handbook.md, with a blank line before each. The four files stay as they are.',
+    ...files((o) => ({ 'handbook.md': `${o}\n${Object.values(NOTES).join('\n')}`, ...NOTES })) },
+  'big-upper': big((o) => under(o, 4, POLICY),
+    "Legal wants the long paragraph directly under '## Chapter 4' entirely in capital letters. Change nothing else.",
+    (o) => o.replace(POLICY, POLICY.toUpperCase()), POLICY),
+  'big-quote': big((o) => under(o, 6, QUOTED),
+    "Make the first four paragraphs under '## Chapter 6' one continuous block quote (blank lines between them become '>').",
+    (o) => o.replace(QUOTED, QUOTED.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')), QUOTED),
+  'big-tail': big((o) => under(under(o, 5, 'Contact the desk.'), 2, `${HEAD} ${TAIL}`),
+    "In Chapter 2, the first paragraph goes off topic from 'Escalation works as follows.' to its end. Move that part to the end of the paragraph 'Contact the desk.' in Chapter 5, after a space. Leave no trailing space behind.",
+    (o) => o.replace(` ${TAIL}`, '').replace('Contact the desk.', `Contact the desk. ${TAIL}`), TAIL)
+});
+
 export const startText = (size, task) => (TASKS[task].setup ?? ((s) => s))(fixture(size));

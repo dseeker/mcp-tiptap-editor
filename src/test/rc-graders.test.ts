@@ -1,6 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 // @ts-expect-error plain JS harness module without types
 import { TASKS, startText, SIZES } from '../../scripts/eval/rc/tasks.mjs';
+// @ts-expect-error plain JS harness module without types
+import { operations, retyped } from '../../scripts/eval/rc/grade.mjs';
 
 type Files = Record<string, string>;
 type Edit = (files: Files) => void;
@@ -157,4 +159,150 @@ describe('real-client harness: ops-* graders', () => {
       }
     });
   }
+});
+
+/** the text between two markers, both included */
+const span = (text: string, first: string, last: string) => {
+  const from = text.indexOf(first);
+  expect(from).toBeGreaterThanOrEqual(0);
+  return text.slice(from, text.indexOf(last, from) + last.length);
+};
+/** the paragraph directly under "## Chapter i" */
+const firstBlock = (text: string, i: number) =>
+  text.split(`## Chapter ${i}\n\n`)[1].split('\n\n')[0];
+const under =
+  (i: number, block: string): Edit =>
+  (f) =>
+    sub(`## Chapter ${i}\n\n`, `## Chapter ${i}\n\n${block}\n\n`)(f);
+const atEnd = (i: number, block: string): Edit => inChapter(i, link, `${link}\n${block}\n`);
+const code = (text: string) => span(text, '```js\nexport const defaults', '\n```');
+const notice = (text: string) => firstBlock(text, 1);
+const quoted = (text: string) =>
+  text.split('## Chapter 6\n\n')[1].split('\n\n').slice(0, 4).join('\n\n');
+const passage = (text: string) =>
+  span(text, 'Failure handling starts here.', 'Failure handling ends here.');
+const tailOf = (text: string) => firstBlock(text, 2).slice(firstBlock(text, 2).indexOf('Escal'));
+const on =
+  (make: (text: string, files: Files) => Edit): Edit =>
+  (f) =>
+    make(f['handbook.md'], f)(f);
+const quoteWith = (empty: string) =>
+  on((t) =>
+    sub(
+      quoted(t),
+      quoted(t)
+        .split('\n')
+        .map((l) => (l ? `> ${l}` : empty))
+        .join('\n')
+    )
+  );
+const sections = (f: Files) => f['guide.md'].split(/^(?=## )/m);
+const NOTE_FILES = ['jan', 'feb', 'mar', 'apr'].map((m) => `notes-${m}.md`);
+const append =
+  (names: string[]): Edit =>
+  (f) =>
+    names.forEach((n) => (f['handbook.md'] += `\n${f[n]}`));
+/** one word of the block typed wrongly, as a retype would */
+const typo = (file = 'handbook.md'): Edit => sub(' before the ', ' before a ', file);
+
+const bigCases: Record<string, { right: Edit; wrong: Edit[] }> = (() => {
+  const copycode = on((t) => atEnd(5, code(t)));
+  const codeout = on((t, f) => {
+    const block = code(t);
+    return all(sub(`${block}\n\n`, ''), () => (f['appendix.md'] += `\n${block}\n`));
+  });
+  const movepara = on((t) => {
+    const p = firstBlock(t, 3);
+    return all(sub(`${p}\n\n`, ''), under(6, p));
+  });
+  const movePassage = on((t) => all(sub(`${passage(t)}\n\n`, ''), atEnd(7, passage(t))));
+  const copyNotice = on((t) => all(...[3, 5, 7].map((i) => under(i, notice(t)))));
+  const split: Edit = (f) => sections(f).forEach((s, i) => (f[`part-${i + 1}.md`] = s));
+  const upper = on((t) => sub(firstBlock(t, 4), firstBlock(t, 4).toUpperCase()));
+  const tail = on((t) =>
+    all(sub(` ${tailOf(t)}`, ''), sub('Contact the desk.', `Contact the desk. ${tailOf(t)}`))
+  );
+  return {
+    'big-copycode': {
+      right: copycode,
+      wrong: [() => {}, all(copycode, sub('limit: ', 'limit:  '))]
+    },
+    'big-codeout': {
+      right: codeout,
+      // copied, not moved
+      wrong: [on((t, f) => () => (f['appendix.md'] += `\n${code(t)}\n`))]
+    },
+    'big-movepara': { right: movepara, wrong: [() => {}, all(movepara, typo())] },
+    'big-passage': { right: movePassage, wrong: [() => {}, all(movePassage, typo())] },
+    'big-notice': {
+      right: copyNotice,
+      wrong: [on((t) => all(under(3, notice(t)), under(5, notice(t)))), all(copyNotice, typo())]
+    },
+    'big-split': { right: split, wrong: [() => {}, all(split, typo('part-4.md'))] },
+    'big-concat': {
+      right: append(NOTE_FILES),
+      wrong: [append([...NOTE_FILES].reverse()), all(append(NOTE_FILES), typo())]
+    },
+    'big-upper': {
+      right: upper,
+      wrong: [() => {}, all(upper, sub(' BEFORE THE ', ' before the '))]
+    },
+    'big-quote': {
+      right: quoteWith('>'),
+      // separate quotes, not one
+      wrong: [quoteWith(''), all(quoteWith('>'), typo())]
+    },
+    'big-tail': { right: tail, wrong: [() => {}, all(tail, typo())] }
+  };
+})();
+
+describe('real-client harness: big-* graders', () => {
+  test('every big task has a case here', () => {
+    const big = Object.keys(TASKS).filter((t) => t.startsWith('big-'));
+    expect(big.sort()).toEqual(Object.keys(bigCases).sort());
+  });
+
+  for (const [task, { right, wrong }] of Object.entries(bigCases)) {
+    test(task, () => {
+      for (const size of SIZES as string[]) {
+        expect(gradeAfter(size, task, right)).toBe('exact');
+        for (const bad of wrong) expect(gradeAfter(size, task, bad)).toBe('fail');
+        const collateral = all(right, sub('# Handbook\n\nIntro', '# Handbook\n\nIntroductory'));
+        expect(gradeAfter(size, task, collateral)).toBe('fail');
+      }
+    });
+  }
+
+  test('a quote with a trailing space on empty lines is a blank-lines pass', () => {
+    expect(gradeAfter('small', 'big-quote', quoteWith('> '))).toBe('blank-lines');
+  });
+});
+
+describe('real-client harness: run metrics', () => {
+  const block = 'The first sentence is long enough to count. The second sentence also counts here.';
+
+  test('retyped counts the block text found in any tool input, ignoring case', () => {
+    const typed = [
+      { name: 'Edit', input: { new_string: ['x', block.split('. ')[1].toUpperCase()] } }
+    ];
+    const byReference = [{ name: 'Bash', input: { command: "sed -n '3,4p' a.md >> b.md" } }];
+    expect(retyped(block, typed)).toEqual({ retyped: 37, retypable: 80 });
+    expect(retyped(block, byReference)).toEqual({ retyped: 0, retypable: 80 });
+  });
+
+  test('operations lists server calls and the steps of a sequence', () => {
+    const calls = [
+      { name: 'Read', input: {} },
+      { name: 'mcp__tiptap__clipboard', input: { operation: 'copy_text' } },
+      {
+        name: 'mcp__tiptap__execute_sequence',
+        input: { operations: [{ tool: 'clipboard', operation: 'paste_text' }] }
+      }
+    ];
+    expect(operations(calls)).toEqual([
+      'clipboard.copy_text',
+      'execute_sequence',
+      'clipboard.paste_text'
+    ]);
+  });
 });

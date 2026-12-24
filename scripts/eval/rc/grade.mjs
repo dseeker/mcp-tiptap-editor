@@ -22,6 +22,27 @@ function kind({ name, input }) {
   return READ_OPS.test(op) && !input.autofix ? 'read' : 'edit';
 }
 
+// server operations in call order, as tool.operation; the steps of a sequence follow their sequence
+export function operations(calls) {
+  return calls.filter((c) => c.name.startsWith('mcp__')).flatMap(({ name, input }) => {
+    const tool = name.split('__')[2];
+    const steps = Array.isArray(input.operations) ? input.operations.map((o) => `${o.tool}.${o.operation}`) : [];
+    return [input.operation ? `${tool}.${input.operation}` : tool, ...steps];
+  });
+}
+
+const strings = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : []);
+
+// how much of a task's block went into tool inputs: the length of its sentences and lines (over 30
+// characters, matched on their first 60, case ignored) found in any string of any call. A long quote
+// used only to locate text counts too.
+export function retyped(block, calls) {
+  const typed = calls.flatMap((c) => strings(c.input)).join('\n').toLowerCase();
+  const parts = block.split(/(?<=\.) |\n/).map((p) => p.replace(/^[>\- ]+/, '')).filter((p) => p.length > 30);
+  const sum = (ps) => ps.reduce((n, p) => n + p.length, 0);
+  return { retyped: sum(parts.filter((p) => typed.includes(p.toLowerCase().slice(0, 60)))), retypable: sum(parts) };
+}
+
 // reads are split by position: before the first edit, between edits, after the last one
 function categorize(calls) {
   const kinds = calls.map(kind);
@@ -55,6 +76,8 @@ function gradeRun(dir) {
     out: res?.usage?.output_tokens,
     think: res?.usage?.output_tokens_details?.thinking_tokens,
     calls: calls.length,
+    ops: operations(calls),
+    ...(TASKS[meta.task].block ? retyped(TASKS[meta.task].block, calls) : {}),
     cats: categorize(calls),
     // tool search: whether the client offered ToolSearch (compare prefix to see that schemas stayed out)
     toolSearch: init?.tools?.includes('ToolSearch') ?? false,
