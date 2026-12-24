@@ -1,0 +1,6 @@
+{
+  "name": "weather station",
+  "readings": [1.5, 2.25, -3],
+  "note": "keys keep their order\nand escapes stay",
+  "empty": {}
+}
