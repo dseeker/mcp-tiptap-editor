@@ -8,6 +8,7 @@
 //   arm   base (Read,Edit,Write,Grep,Bash) | noshell (Read,Edit,Write,Grep) | server (tiptap only, no shell)
 //         | mixed (both, prompt names neither) | default (every built-in plus the server, prompt names neither,
 //         Claude Code's own tool search decides what is loaded)
+//         | noserver (the default arm without the server)
 //   model haiku | sonnet | opus
 //   task  see tasks.mjs; the ops-* group (history, clipboard, formatting, several files) is selected by 'ops-',
 //         the big-* group (blocks of 0.7-6.9k characters) by 'big-'
@@ -38,7 +39,9 @@ const ARMS = {
   noshell: { lead: 'Use your file tools. ', tools: NOSHELL, allowed: NOSHELL, server: false },
   server: { lead: 'Use only the tiptap MCP tools. ', tools: '', allowed: 'mcp__tiptap__*', server: true },
   mixed: { lead: '', tools: BUILTIN, allowed: `${BUILTIN},mcp__tiptap__*`, server: true },
-  default: { lead: '', tools: undefined, allowed: `${BUILTIN},Glob,ToolSearch,mcp__tiptap__*`, server: true }
+  default: { lead: '', tools: undefined, allowed: `${BUILTIN},Glob,ToolSearch,mcp__tiptap__*`, server: true },
+  // the fair baseline of the default arm: the same client without the server
+  noserver: { lead: '', tools: undefined, allowed: `${BUILTIN},Glob,ToolSearch`, server: false }
 };
 
 const { values: opts, positionals } = parseArgs({
