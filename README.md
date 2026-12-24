@@ -11,7 +11,7 @@ This is not a writing tool. An LLM that moves a section with a normal edit tool 
 
 `section {"operation":"move","documentId":"guide.md","path":"Appendix","before":"Usage"}` is the whole edit, whether Appendix has 5 lines or 500.
 
-Measured on a large file with this server only, against built-in file tools: moving or duplicating a section took 67-91% fewer output tokens with Claude Sonnet, 52-90% fewer with Claude Opus and 32-84% fewer with Claude Haiku. That is not true of every task, and next to a client's default tools a model often does not pick this server: see [Benchmark](#benchmark).
+Measured with the 2.3.0 server on a large file, using this server only, against built-in file tools: moving or duplicating a section took 67-91% fewer output tokens with Claude Sonnet, 52-90% fewer with Claude Opus and 32-84% fewer with Claude Haiku. That is not true of every task, and next to a client's default tools a model does not always pick this server: see [Benchmark](#benchmark).
 
 | Use it for | Do not use it for |
 |---|---|
@@ -283,6 +283,21 @@ Claude Haiku, large blocks of text (0.7-6.9k characters), both setups (this serv
 - All 2.5.0 verification runs gave exactly the expected files.
 - These are small samples, and the wording was tuned on these tasks.
 - **Known costs:** split and join in the default setup rose from $0.0030 to $0.0047 per run with Haiku, which used the shell before. In 18 runs of a one-word typo fix, where built-in Edit is the better choice, Haiku used the server once.
+
+### Sonnet and Opus on a newer build
+
+Measured after 2.5.0 (the 2.5.0 server plus edit receipts and error messages): the 13 tasks of the matrix below, large file, `default` and `server` setups, 2 runs per task, 104 runs, $6.32, all exact. The 2.3.0 figures are the same tasks with 3 runs each.
+
+| Model and setup | Runs that used the server, 2.3.0 → new | Mean output tokens, 2.3.0 → new |
+|---|---|---|
+| sonnet default | 16 of 39 → 23 of 26 | 735 → 765 |
+| opus default | 6 of 39 → 19 of 26 | 653 → 656 |
+| sonnet server | 39 of 39 → 26 of 26 | 681 → 696 |
+| opus server | 39 of 39 → 26 of 26 | 658 → 661 |
+
+- The model picks the server far more often than before. That did not lower output tokens in the `default` setup.
+- Single tasks moved both ways on 2 runs each. Moving a section with Sonnet and this server only took 473 output tokens here against 321 in the 2.3.0 matrix.
+- Built-in setups were not run again, and cost is not compared: with 2 runs per task it mostly reflects which run wrote the prompt cache.
 
 ### Output tokens and cost (2.3.0 matrix)
 

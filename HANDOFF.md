@@ -8,7 +8,7 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
 
 ## State
 
-- 2.4.0 is released (tag `v2.4.0`), published by `release.yml` with trusted publishing. 2.5.0 is the release candidate on branch `main-mbi260`. Any push to `main` runs semantic-release, which sets the version.
+- 2.4.0 is released (tag `v2.4.0`), published by `release.yml` with trusted publishing. 2.5.0 is published. Branch `main-mbi260` holds later work (phase A below), not pushed to `main`. Any push to `main` runs semantic-release, which sets the version.
 - In 2.4.0: server instructions reworded for tool search; `data.list_add_item {after}`; undo history keeps changed lines only; one line-coordinate validator; silently ignored values are used or reported; `section.move` no longer reads as nesting; `navigate.get_block` takes `line`; property suite, corpus, node suite and tarball check.
 - C3 matrix on the 2.3.0 server (large file, arms `base`, `noshell`, `server`, `default`; 13 tasks, 3 runs): Sonnet and Haiku 312 runs, $9.57 (`c3-large.json`); Opus 156 runs, $11.70 (`c3-opus.json`); all exact. Raw rows are in `scripts/eval/results/` (gitignored), tables in the README.
   - Server only against `base`/`noshell`, output: move 67%/91% (sonnet), 76%/90% (opus), 32%/80% (haiku) lower; duplicate 87%/91%, 52%/85%, 80%/84% lower.
@@ -29,6 +29,22 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - Instruction wording is sensitive. "quote or capitalise text" in the trigger sentence, or the `quote, capitals, numbered list` line below the clipboard line, made haiku use built-in Edit on `big-notice` in part of the runs. Re-run `big-notice`, `big-numbered` and the 22 tasks after any change.
   - Still little or unused: `clipboard` block operations (`section` does the same in one call), `history` get_history/list_checkpoints (nothing to ask), `section.duplicate`, `section.concat` with haiku (copies file by file).
   - `tools/list` is 20,856 characters; instructions are 996. The description of `expect` was dropped from the schema to make room.
+- Phase A of `scripts/eval/results/brainstorm/REPORT2.md` (gitignored) is committed: change echo and receipts, long-session replay test, whitespace/quote miss diagnosis, one registry, one error format, `--version`/`--help`.
+- Phase B, measured on that build (claude-sonnet-5-6 and claude-opus-5-6, client 2.1.358; large file, the 13 matrix tasks, `default` and `server` arms, 2 runs; 104 runs, $6.32, all exact; raw rows `phaseb-sonnet.json`, `phaseb-opus.json`). Compared with the 2.3.0 rows (3 runs, client 2.1.357). Calls are means per run.
+
+| Model, arm | Used server | Output tokens | $ | locate | edit | verify |
+|---|---|---|---|---|---|---|
+| sonnet default | 16/39 → 23/26 | 735 → 765 | 0.066 → 0.054 | 1.33 → 0.65 | 1.15 → 1.19 | 0.05 → 0.58 |
+| opus default | 6/39 → 19/26 | 653 → 656 | 0.081 → 0.089 | 1.41 → 0.96 | 1.13 → 1.15 | 0.00 → 0.23 |
+| sonnet server | 39/39 → 26/26 | 681 → 696 | 0.028 → 0.035 | 1.08 → 1.04 | 1.15 → 1.00 | 0.54 → 0.50 |
+| opus server | 39/39 → 26/26 | 658 → 661 | 0.054 → 0.065 | 1.77 → 1.38 | 1.03 → 1.08 | 0.54 → 0.73 |
+
+  - Opus `default` did not use the server on `bulk`, `stale`, `vague` (0 of 2 each) and 1 `list` run; Sonnet on `vague` and 1 `stale` run.
+  - The receipts did not measurably reduce verify calls: `toc` still takes about 5 in the `server` arm, and `anchors` went from 0 to 1 (sonnet) and 2 (opus).
+  - `$` is not comparable: the first runs of a cell write the prompt cache (opus `server` move: $0.121 and $0.022 for the same task).
+  - The build has the 2.4.0 and 2.5.0 wording changes too, so phase A alone is not measured.
+  - Item 5 (outline on a first-contact miss): **not warranted**. No first-contact miss in the 104 runs; the only server errors were two ambiguous `find_heading` calls, which list the candidates.
+  - Item 6 (plugin with opt-in hook): **warranted by the plan's rule** (adoption under about 80%) on Opus at 73%, not on Sonnet at 88%. It is marginal: 26 runs, and without the `vague` rewrite task Opus is at 79%. Using the server is not always cheaper (opus `default` five edits: 814 → 1145 output tokens).
 - Open tasks are below.
 
 ## Layout
@@ -133,7 +149,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,856 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
-- [ ] **2.3 (lane G) One registry.** S
+- [x] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.
   - Accept: `execute_sequence` builds its tool map from the registry. (`tool` is declared as an enum.)
 - [ ] **2.4 (lane H) Path addressing, remainder.** S. Opening by path, write-through and reload are done.
@@ -200,4 +216,4 @@ MCP roots for confinement; MCP registry listing; Windows and macOS CI; pinned ac
 
 ## Unverified observations
 
-Seen in earlier transcripts, not re-checked: inconsistent error formats; Sonnet ops-undo runs cost about $0.064 for 3-4 turns, well above the other operation tasks; cause unknown.
+Seen in earlier transcripts, not re-checked: Sonnet ops-undo runs cost about $0.064 for 3-4 turns, well above the other operation tasks; cause unknown.
