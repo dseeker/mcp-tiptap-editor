@@ -30,7 +30,7 @@ It is a local [MCP](https://modelcontextprotocol.io/) server (STDIO).
 
 ## Install
 
-Requires Node.js 22 or later. `npx` downloads and runs the latest release; there is nothing to build.
+Requires Node.js 22 or later. `npx` downloads and runs the latest release; there is nothing to build. `npx -y mcp-tiptap-editor --version` (or `--help`) prints and exits.
 
 **Claude Code**
 

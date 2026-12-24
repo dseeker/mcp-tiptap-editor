@@ -28,17 +28,39 @@ several edits -> one execute_sequence
 documentId is the file path; ${saving}.
 Never retype text a file has. Not for drafting or rewording: write new files and prose with your own tools. One-line fix or added line: built-in edit.`;
 
-const server = new FastMCP({
-  name: 'tiptap-editor',
-  instructions,
-  version: packageJson.version as `${number}.${number}.${number}`
-});
+const usage = `mcp-tiptap-editor ${packageJson.version}
+MCP server (STDIO) for editing markdown and text files by reference. An MCP client starts it; see
+${packageJson.homepage}
 
-registerTools(server);
-registerPrompts(server);
-registerResources(server);
-enableElicitation(server);
+Options:
+  --version  print the version and exit
+  --help     print this text and exit
 
-server.start({
-  transportType: 'stdio'
-});
+Environment:
+  TIPTAP_AUTOSAVE            off: write only on save_to_file
+  TIPTAP_ALLOWED_ROOTS       directories to read and write (default: the working directory)
+  TIPTAP_ALLOWED_EXTENSIONS  further writable extensions
+`;
+
+function serve(): void {
+  const server = new FastMCP({
+    name: 'tiptap-editor',
+    instructions,
+    version: packageJson.version as `${number}.${number}.${number}`
+  });
+
+  registerTools(server);
+  registerPrompts(server);
+  registerResources(server);
+  enableElicitation(server);
+
+  server.start({
+    transportType: 'stdio'
+  });
+}
+
+// the only writes to stdout besides JSON-RPC: the server is not started
+const flag = process.argv[2];
+if (flag === '--version') process.stdout.write(`${packageJson.version}\n`);
+else if (flag === '--help') process.stdout.write(usage);
+else serve();
