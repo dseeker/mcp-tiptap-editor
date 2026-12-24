@@ -45,6 +45,38 @@ A local STDIO MCP server for surgical markdown and plain-text editing. The model
   - The build has the 2.4.0 and 2.5.0 wording changes too, so phase A alone is not measured.
   - Item 5 (outline on a first-contact miss): **not warranted**. No first-contact miss in the 104 runs; the only server errors were two ambiguous `find_heading` calls, which list the candidates.
   - Item 6 (plugin with opt-in hook): **warranted by the plan's rule** (adoption under about 80%) on Opus at 73%, not on Sonnet at 88%. It is marginal: 26 runs, and without the `vague` rewrite task Opus is at 79%. Using the server is not always cheaper (opus `default` five edits: 814 → 1145 output tokens).
+- Cost round 3 (branch `main-mbi260`, unreleased): old is `14be78e`, new is `4e9b265`. Client 2.1.358, claude-haiku-5-5, claude-sonnet-5-6, claude-opus-5-6, large file, arms `default`, `server`, `noserver`; 13 matrix tasks plus `typo`, `code`, `draft` (no `server` arm for those three); builds interleaved, one warm-up per prompt prefix, 1-hour cache writes. Two full repetitions plus part of a third (tasks `rename` to `table`), 515 runs, $20.44; with pilot and re-run $23.90. Rows: `round3-main.json`, `round3-fix.json`, `round3-pilot.json`. No row had zero cost.
+
+  13 matrix tasks, mean of per-task means. "used" = runs that called the server. Tokens are per run; 5-minute writes were 0.
+
+  | Model, arm | Build | $/task | exact | used | turns | requests | 1h write | cache read | input | output |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | haiku default | old | 0.0053 | 30/31 | 27/31 | 5.6 | 5.0 | 15048 | 155192 | 10 | 1402 |
+  | haiku default | new | 0.0059 | 31/31 | 28/31 | 4.0 | 3.7 | 19996 | 125152 | 7 | 1377 |
+  | haiku noserver | - | 0.0072 | 30/30 | - | 4.4 | 3.9 | 25706 | 142572 | 8 | 1300 |
+  | sonnet default | old | 0.0462 | 31/31 | 27/31 | 4.1 | 3.8 | 7156 | 105739 | 8 | 703 |
+  | sonnet default | new | 0.0358 | 31/31 | 30/31 | 3.5 | 3.3 | 5185 | 91463 | 7 | 588 |
+  | sonnet noserver | - | 0.0611 | 30/30 | - | 3.8 | 3.4 | 10996 | 97003 | 7 | 737 |
+  | opus default | old | 0.0825 | 30/30 | 23/30 | 4.2 | 3.6 | 6177 | 98663 | 7 | 667 |
+  | opus default | new | 0.0676 | 31/31 | 26/31 | 3.3 | 2.9 | 5031 | 78617 | 6 | 578 |
+  | opus noserver | - | 0.0705 | 30/30 | - | 3.4 | 3.2 | 5021 | 84878 | 6 | 665 |
+  | haiku server | old | 0.0021 | 31/31 | 31/31 | 5.2 | 4.2 | 4269 | 57927 | 8 | 1243 |
+  | haiku server | new | 0.0019 | 30/31 | 31/31 | 4.9 | 3.8 | 3735 | 52602 | 8 | 1221 |
+  | sonnet server | old | 0.0253 | 31/31 | 31/31 | 4.4 | 3.8 | 3456 | 48219 | 8 | 662 |
+  | sonnet server | new | 0.0203 | 31/31 | 31/31 | 3.0 | 2.9 | 2826 | 37226 | 6 | 521 |
+  | opus server | old | 0.0480 | 31/31 | 31/31 | 4.2 | 2.9 | 3452 | 36597 | 6 | 650 |
+  | opus server | new | 0.0443 | 31/31 | 31/31 | 3.6 | 2.8 | 3210 | 35195 | 6 | 577 |
+
+  - Paired over tasks (95% bootstrap interval, $ per task), new minus old: sonnet default -0.0105 [-0.0184, -0.0031], opus default -0.0150 [-0.0224, -0.0087], sonnet server -0.0050 [-0.0087, -0.0020]; haiku default +0.0007 [-0.0017, +0.0031], haiku and opus server within noise.
+  - New against `noserver`: opus -0.0029 [-0.0094, +0.0038]; sonnet -0.0253 [-0.0556, -0.0018] from the mean, but -6% (12 tasks) once the runs that read the whole file are left out. Old against `noserver`: opus was 17% dearer.
+  - At 5-minute cache prices (recomputed, not measured): sonnet default 0.0355 -> 0.0280, no server 0.0446; opus 0.0640 -> 0.0525, no server 0.0554.
+  - The three unrelated tasks show no extra cost for the new build. Their large `$` gaps come from whole-file reads on `draft`, which happen by chance in every arm; claim nothing from them. The always-loaded tool adds about 850 tokens to the first request.
+  - Defect found and fixed (`fbe0c29`): the cheat sheet said `list_toggle_task{item}`, but `item` is a number, so `list` and `session` runs spent a request on the error. `list` and `session`, `default` arm, re-run old against fixed, 3 runs: sonnet 0.0494 -> 0.0344, opus 0.0925 -> 0.0689, haiku 0.0055 -> 0.0050 (noise); all exact. The main table is from before the fix. No commit was reverted.
+  - **Open: the error gate fails.** Failed calls per run rose (sonnet default 0.04 -> 0.45, haiku 0 -> 0.42). After the fix there remain guessed tool or operation names from the cheat sheet (`edit.list_toggle_task`, `search.find`, `document.outline`) and ambiguous `replace_unique` steps in `session`.
+  - **Open: Haiku reads the whole file** with built-in Read before `execute_sequence` on `table` and `toc` (4 of 5 new runs, 0 old). Probably because the sheet lets it skip ToolSearch.
+  - One server-arm Haiku `copyout` failed: it made `notes.md` with `document create`, copied into it and nothing was written, since a created document is not bound to a file and the result does not say so.
+  - Not tried this round: a Haiku subagent recipe, flattened sequence steps, stripping schema keys, user-side settings.
+  - Owner decision: `execute_sequence` is always loaded by default.
 - Open tasks are below.
 
 ## Layout
@@ -81,7 +113,7 @@ node scripts/eval/rc/run.mjs '^small-server-haiku-rename$' --list   # free: show
 node scripts/eval/rc/run.mjs '^small-server-haiku-rename$'          # one cell, spends money
 ```
 
-Cell id is `size-arm-model-task` (arms `base`, `noshell`, `server`, `mixed`, `default`); `--runs`, `--jobs`, `--out` (outside the repo). It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the matrices are in `scripts/eval/results/` (gitignored): `c3-large.json` and `c3-opus.json` (in the README) and `bench-3runs.json` (the earlier one, before 2.2.0). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
+Cell id is `size-arm-model-task` (arms `base`, `noshell`, `server`, `mixed`, `default`); `--runs`, `--jobs`, `--out` (outside the repo). `--server old=FILE,new=FILE` compares two builds interleaved, `--warmup` pays the cold cache write apart, `--budget USD` caps the spend. Arm `noserver` is the baseline of `default`. It needs a logged-in `claude` on PATH. Re-grade with `grade.mjs <outdir>`, summarise with `sum.mjs <outdir>/results.json`. Raw rows of the matrices are in `scripts/eval/results/` (gitignored): `c3-large.json` and `c3-opus.json` (in the README) and `bench-3runs.json` (the earlier one, before 2.2.0). The usage limit can cut a long run short: rows with zero cost did not run, so re-run those cells.
 
 ## Working rules
 
@@ -147,7 +179,7 @@ Effort: S = up to half a day, M = 1-2 days, L = 3-5 days. Tasks in different lan
 
 ### Phase 2: reshape the surface, keeping every operation
 
-The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,856 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
+The former tasks 2.1, 2.2 and 2.8 (surface cut and its 12,000-char budget) are dropped. Lanes G-K run in parallel. `tools/list` is 20,957 chars against a 21,000 cap in `src/test/e2e-stdio.test.ts`, so any added description text must be paid for by trimming elsewhere.
 
 - [x] **2.3 (lane G) One registry.** S
   - Files: `src/tools/index.ts`, `src/tools/tiptap-grouped.ts`, `src/tools/sequence.ts`.

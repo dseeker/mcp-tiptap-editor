@@ -268,7 +268,27 @@ Text and section resources are cut at 20,000 characters. Subscriptions are not o
 
 ## Benchmark
 
-**Output tokens are saved on moving and duplicating sections. No general saving of tokens or cost is claimed.**
+**Output tokens are saved on moving and duplicating sections. No general saving of tokens or cost over built-in tools is claimed.**
+
+### Cost per task, this build against the previous one
+
+The previous build is 2.5.0 plus edit receipts. This build also loads `execute_sequence` up front with a short list of common operations, places a table of contents by anchor, and has shorter descriptions. Measured with Claude Code 2.1.358 (Haiku 5.5, Sonnet 5.6, Opus 5.6) on the large file and the 13 tasks of the matrix below, both builds interleaved in one session, 2 to 3 runs per task, list prices with the 1-hour prompt cache. `default` is every built-in tool plus this server; the last column is the same client without the server. Dollars per task, lower is better:
+
+| Model, setup | Previous build | This build | No server |
+|---|---|---|---|
+| Sonnet, default | 0.046 | 0.036 (-23%) | 0.061 |
+| Opus, default | 0.083 | 0.068 (-18%) | 0.070 |
+| Haiku, default | 0.0053 | 0.0059 (no clear difference) | 0.0072 |
+| Sonnet, server only | 0.025 | 0.020 (-20%) | - |
+| Opus, server only | 0.048 | 0.044 (no clear difference) | - |
+| Haiku, server only | 0.0021 | 0.0019 (no clear difference) | - |
+
+- With Sonnet and Opus in the `default` setup the saving comes from fewer requests: 11 of 13 and 12 of 13 tasks were cheaper.
+- **Against no server, do not expect much.** Opus is level (-4%, within noise). Sonnet's gap comes mostly from a few runs without the server that read the whole file; without those runs it is -6%, also within noise.
+- All runs of this build in the `default` setup were exact. It made more failed tool calls than the previous build, each costing about one extra request.
+- **Haiku can cost more:** on the table and table of contents tasks it often read the whole file with its own Read before editing, which the previous build's runs did not.
+- The table was measured before a fix to one parameter name in that list. Re-run after it, the list and five-edits tasks in the `default` setup were 30% (Sonnet) and 26% (Opus) cheaper than the previous build.
+- One task set, one large file, three models: your numbers will differ.
 
 ### Using text by reference (2.5.0)
 
