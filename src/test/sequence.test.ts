@@ -26,6 +26,16 @@ describe('Execute Sequence Tool', () => {
     expect(tiptapClient.getContent(testDocId, 'text').trimEnd()).toBe('# B\nthe end');
   });
 
+  test('the param the cheat sheet shows for toggling a task takes the item text', async () => {
+    const param = /list_toggle_task\{(\w+)\}/.exec(sequenceTool.description)![1];
+    tiptapClient.createDocument(testDocId, '- [ ] todo 4\n- [ ] todo 5');
+    await sequenceTool.handler({
+      documentId: testDocId,
+      operations: [{ tool: 'data', operation: 'list_toggle_task', params: { [param]: 'todo 5' } }]
+    } as never);
+    expect(tiptapClient.getContent(testDocId, 'text').trimEnd()).toBe('- [ ] todo 4\n- [x] todo 5');
+  });
+
   test('a large bulk step asks for confirmation under either name', () => {
     tiptapClient.createDocument(testDocId, 'cat\n'.repeat(2000));
     const ask = (tool: string) =>
