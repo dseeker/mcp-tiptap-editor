@@ -749,7 +749,7 @@ const inputSchema = z.object({
   filePath: z
     .string()
     .optional()
-    .describe('load/save path; inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
+    .describe('load/save path, relative ok; inside TIPTAP_ALLOWED_ROOTS (default cwd)'),
   overwrite: z.boolean().optional().describe('save_to_file: replace existing file'),
   force: z.boolean().optional().describe('save_to_file: skip changed-on-disk check'),
   format: z

@@ -25,7 +25,7 @@ table, list, task -> data
 table of contents -> structure
 word in one section -> edit
 several edits -> one execute_sequence
-documentId is the file path; ${saving}.
+documentId is the file path (relative ok); ${saving}.
 Never retype text a file has. Not for drafting/rewording: own tools for new files and prose. One-line fix or added line: built-in edit.`;
 
 const usage = `mcp-tiptap-editor ${packageJson.version}
