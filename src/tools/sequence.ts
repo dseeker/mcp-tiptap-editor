@@ -362,16 +362,16 @@ export const sequenceTool = {
   meta: { 'anthropic/alwaysLoad': true },
   description: `Edit .md/.txt by reference: one or many steps, no ToolSearch needed for these.
 operations: [{tool, operation, params, expect?}], run in order.
-section rename{path,newTitle} move{path,before|after|atEnd,toDocumentId} delete{path} duplicate{path,newTitle}
+section rename{path,newTitle} (fixes links) move{path,before|after|atEnd,toDocumentId} delete{path} duplicate{path,newTitle}
 edit replace_unique{find,with,within} insert_after{find,text,within} delete_lines{startLine,endLine} bulk{pattern,replacement,within,dryRun:false}
-data set_cell{row,col,value} add_row{values} sort_by{col,desc} list_add_item{text,after} list_toggle_task{text}; nth (default 1) within picks the table/list
-structure update_toc{after:"intro"} (refresh: {levels}) validate{}
+data set_cell{row,col,value} add_row{values} sort_by{col,desc} list_add_item{text,after} list_toggle_task{text}; within: heading above the table/list; col: name|number; nth 1
+structure update_toc{after:"intro"} (reads the headings; refresh: {levels}) validate{}
 format wrap_quote{within,block,toBlock}
 clipboard copy_text{find,through,into|after} (cut_text moves)
 bulk matches inside words; dryRun:false skips the preview. Lines, rows, cols are 1-based.
-path/within: 'Parent > Child'; no match changes nothing.
-Load the tool for the rest, e.g. section split/concat, format case/lists.
-On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps (history.undo). mode "mapped": line/column refer to doc as of call; atomic.`,
+No Read first. path/within: 'Parent > Child'; a miss changes nothing.
+Load the tool for split, concat, case, lists etc.
+On error: stops, auto-saved file unwritten, unsaved doc keeps earlier steps. mode "mapped": line/column as of call; atomic.`,
 
   inputSchema,
 

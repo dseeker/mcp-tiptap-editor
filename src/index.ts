@@ -18,7 +18,7 @@ const saving =
 const instructions = `Edit existing .md and .txt files by reference, without sending their text.
 Before you read, script or edit such a file to rename a heading, move, copy, duplicate, delete or reorder a section or passage, replace a word inside one section, make several edits, or change a table, list or table of contents, use these tools. Do not start with Read, grep, sed or python.
 execute_sequence does the common ones at once (its description lists them), also a single edit; load other tools with ToolSearch.
-Request names the heading: edit now, no outline first.
+Request names a heading, table or list item: call now, no Read or outline first; update_toc reads the headings.
 documentId is the file path (relative ok); ${saving}.
 Never retype text a file has. Not for drafting/rewording: own tools for new files and prose. One-line fix or added line: built-in edit.`;
 

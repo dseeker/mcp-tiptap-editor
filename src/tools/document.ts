@@ -991,7 +991,7 @@ function applyUnifiedDiff(documentId: string, patch: string, dryRun: boolean): s
 
 export const documentTool = {
   name: 'document',
-  description: `Files open themselves on first use: no load call needed. Read, save; create: scratch/target docs, not drafting.
+  description: `Files open themselves on first use: no load call needed. Read, save; create: in-memory doc, not for drafting.
 Loaded/saved files auto-save on edit, reload if changed (TIPTAP_AUTOSAVE=off).
 load_from_file: max 5 MiB. list_files: .md/.mdx/.txt/.html/.json under allowed roots (list = open docs).
 save_to_file: those extensions only (TIPTAP_ALLOWED_EXTENSIONS adds), never .git/.
