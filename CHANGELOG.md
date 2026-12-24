@@ -1,3 +1,18 @@
+# [2.6.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.5.0...v2.6.0) (2026-12-24)
+
+
+### Bug Fixes
+
+* answer --version and --help instead of starting a server ([dcac17e](https://github.com/dseeker/mcp-tiptap-editor/commit/dcac17e1e1a6b48342f25d34f2a3045363eff607))
+* check the move and copy receipt in linear time ([52ba9b5](https://github.com/dseeker/mcp-tiptap-editor/commit/52ba9b53b3164cf137adfebffb1ae5dd009ef9c7))
+* report every failed call in one format, schema errors included ([486bd7c](https://github.com/dseeker/mcp-tiptap-editor/commit/486bd7cf819b8275680abb69f42873c3388190df))
+
+
+### Features
+
+* say when a quote misses only on whitespace or quote characters ([561131d](https://github.com/dseeker/mcp-tiptap-editor/commit/561131dc1939d02ca58dae045b94554a2d897576))
+* show what each edit changed and receipt moves, copies and splits ([4e6b8e1](https://github.com/dseeker/mcp-tiptap-editor/commit/4e6b8e143fb45337aea1f8dfcec78ec1f0adff26))
+
 # [2.5.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.4.0...v2.5.0) (2026-12-24)
 
 
