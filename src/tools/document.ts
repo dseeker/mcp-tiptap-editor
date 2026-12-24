@@ -312,12 +312,49 @@ function reattach(documentId: string, safePath: string): string | null {
   return `[reloaded "${documentId}": ${safePath} is back${saveNote(unbound)}; edits made while it was missing are discarded; undo history reset; check line numbers]`;
 }
 
-/** For a call that edited a document whose file is still missing */
-export function unsavedNote(documentId: string): string | null {
-  const safePath = autosaveEnabled() ? detachedByDoc.get(documentId) : undefined;
-  return safePath
-    ? `[not saved: ${safePath} is still missing; "${documentId}" is changed in memory only (save_to_file writes it)]`
-    : null;
+/** Whether some file holds exactly this text, as far as the server has read or written it */
+function isOnDisk(documentId: string): boolean {
+  const records = recordsByDoc.get(documentId);
+  if (!records) return false;
+  const text = tiptapClient.getContent(documentId, 'text');
+  const encoding = encodingByDoc.get(documentId);
+  const content = encoding ? encodeFileText(text, encoding) : text;
+  const sha1 = createHash('sha1').update(content).digest('hex');
+  return [...records.values()].some((record) => record.sha1 === sha1);
+}
+
+/** The save_to_file params for a document; never the overwrite of a file that is not its own */
+function saveHint(documentId: string): string {
+  const source = sourceByDoc.get(documentId)?.path;
+  if (source) {
+    const inside = path.relative(process.cwd(), source);
+    const filePath = inside.startsWith('..') ? source : inside;
+    const overwrite = existsSync(source) ? ', overwrite: true' : '';
+    return `save_to_file {filePath: ${JSON.stringify(filePath)}${overwrite}} writes it`;
+  }
+  const named = hasAllowedExtension(documentId);
+  if (named && existsSync(path.resolve(documentId))) {
+    return 'save_to_file with a new filePath writes it';
+  }
+  const filePath = named ? documentId : `${documentId}.md`;
+  return `save_to_file {filePath: ${JSON.stringify(filePath)}} writes it`;
+}
+
+/**
+ * What a successful call has to say about a document whose text no file holds: one that is not
+ * auto-saved and was never saved, or has changed since.
+ */
+export function offDiskNote(documentId: string, changed: boolean): string | null {
+  if (boundPath(documentId)) return null;
+  const missing = autosaveEnabled() ? detachedByDoc.get(documentId) : undefined;
+  if (missing) {
+    return changed
+      ? `[not saved: ${missing} is still missing; "${documentId}" is changed in memory only (save_to_file writes it)]`
+      : `[not on disk: ${missing} is missing; save_to_file writes "${documentId}" again]`;
+  }
+  if (isOnDisk(documentId)) return null;
+  const why = autosaveEnabled() ? 'has no auto-saved file' : 'is not auto-saved (auto-save is off)';
+  return `[not on disk: "${documentId}" ${why}; ${saveHint(documentId)}]`;
 }
 
 function reloadIfChanged(documentId: string): string | null {

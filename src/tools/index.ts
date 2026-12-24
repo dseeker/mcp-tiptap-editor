@@ -15,7 +15,7 @@ import {
   isBoundTarget,
   deletesDocument,
   openByPath,
-  unsavedNote,
+  offDiskNote,
   refreshFromDisk,
   saveBound,
   settleCreated
@@ -164,6 +164,15 @@ function appendFooter(result: unknown, footer: string): unknown {
   }
   return result;
 }
+
+/** set_content says itself how to write what it took out of auto-save */
+const saysUnsaved = (result: unknown, documentId: string): boolean =>
+  Boolean(
+    (result as ToolResult)?.content?.some(
+      (c) =>
+        c.text?.startsWith(`Set content of "${documentId}"`) && c.text.includes('not auto-saved')
+    )
+  );
 
 /** Checks `expect`; returns whether the call targets an existing document */
 function checkPreconditions(documentId: unknown, expect: Expect | undefined): boolean {
@@ -378,10 +387,16 @@ export function wrapHandler(
       throw new UserError(lines.filter(Boolean).join('\n'));
     }
     snapshotNewDocs();
-    named.forEach((id, i) => {
-      const note = treeOf(id) !== treesBefore[i] ? unsavedNote(id) : null;
-      if (note) notes.push(note);
-    });
+    // the save says itself what it wrote, and settleCreated reports the targets it made
+    if (args.operation !== 'save_to_file') {
+      const made = tiptapClient.listDocuments().filter((id) => !knownDocs.has(id));
+      for (const id of new Set([...referencedIds(args), ...made])) {
+        if (!documentExists(id) || created.includes(id) || saysUnsaved(result, id)) continue;
+        const i = named.indexOf(id);
+        const note = offDiskNote(id, i >= 0 && treeOf(id) !== treesBefore[i]);
+        if (note) notes.push(note);
+      }
+    }
     const edited = finish();
     if (edited) appendEcho(result, args.operation, textBefore, documentId);
     const footer = joinFooter(edited, finishTarget());
