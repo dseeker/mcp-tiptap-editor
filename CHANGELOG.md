@@ -1,3 +1,33 @@
+# [2.7.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.6.0...v2.7.0) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep bulk previews, rename receipts and link listings truthful ([4e9b265](https://github.com/dseeker/mcp-tiptap-editor/commit/4e9b265252dbdd081eae2de307c4f68afa00b9b1))
+* keep guessed names and retry hints from changing more than meant ([a1b3b78](https://github.com/dseeker/mcp-tiptap-editor/commit/a1b3b787e40846aa301329730a19131595c899a8))
+* keep haiku on the server for large edits, and make always-load opt-in ([6e19125](https://github.com/dseeker/mcp-tiptap-editor/commit/6e19125865a46389f8d8c95afca4a3ef16d17cb0))
+* name the text param of list_toggle_task in the cheat sheet ([fbe0c29](https://github.com/dseeker/mcp-tiptap-editor/commit/fbe0c292db4d620bd285c98f691acbee80695847))
+* say that find_text takes no within ([3b021a2](https://github.com/dseeker/mcp-tiptap-editor/commit/3b021a21e3aa91e3b4f8506576bb786f327db396))
+* say when a result's document is not on disk ([872b29c](https://github.com/dseeker/mcp-tiptap-editor/commit/872b29c676c08f9c8de9da98bd5142d60e5d059c))
+* take unambiguous guessed names and give the exact call for the rest ([9c69a75](https://github.com/dseeker/mcp-tiptap-editor/commit/9c69a7525795d07257622a947ffefc0dc414f5f8))
+* warn about every document that no file holds, with a safe save call ([9625407](https://github.com/dseeker/mcp-tiptap-editor/commit/96254078648885d9de6468be522f35f541f157a4))
+
+
+### Features
+
+* load execute_sequence up front with a cheat sheet of common operations ([c23bde2](https://github.com/dseeker/mcp-tiptap-editor/commit/c23bde2fea522375dc772ea783a1f5f7445bbdbd))
+* make receipts answer the verify question ([157564a](https://github.com/dseeker/mcp-tiptap-editor/commit/157564aa96db88fc431edc2049a5e03d8025076c))
+* place a new table of contents by anchor and check internal links ([0973490](https://github.com/dseeker/mcp-tiptap-editor/commit/0973490cfd9042cec9029e4f062ccf10522025b0))
+
+
+### Performance Improvements
+
+* group a long link listing by target ([d54e342](https://github.com/dseeker/mcp-tiptap-editor/commit/d54e3422ca96801fcefa18a582d304db2070d0cd))
+* say that files open themselves and name a failing step's params ([7bfd82e](https://github.com/dseeker/mcp-tiptap-editor/commit/7bfd82e087aab50bddfcfb8ec7fa8fe00df452cf))
+* say that relative paths are fine ([b57cddf](https://github.com/dseeker/mcp-tiptap-editor/commit/b57cddf21f97fb30e352ca61137e3ed706e97ffa))
+* shorten instructions, tool descriptions and param descriptions ([f3420e5](https://github.com/dseeker/mcp-tiptap-editor/commit/f3420e59a28321c21fc24978ec3062670a764578))
+* tell models that no read is needed before a table or TOC edit ([16c331d](https://github.com/dseeker/mcp-tiptap-editor/commit/16c331da228f2403c8fc4350b21423b335579943))
+
 # [2.6.0](https://github.com/dseeker/mcp-tiptap-editor/compare/v2.5.0...v2.6.0) (2026-12-24)
 
 
